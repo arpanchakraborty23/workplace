@@ -51,6 +51,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setTimeout(() => fetchProfile(session.user.id), 0);
         } else {
           setProfile(null);
+          setRoles([]);
         }
         setLoading(false);
       }
