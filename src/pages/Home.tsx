@@ -108,7 +108,7 @@ export default function Home() {
           value={today?.check_in ? fmtTime(today.check_in) : "Not in"}
           hint={today?.check_out ? `Out ${fmtTime(today.check_out)}` : today?.status ? `Status: ${today.status}` : "Check in to start"}
           icon={Clock}
-          tone={today?.check_in ? "success" : "muted" as "primary"}
+          tone={today?.check_in ? "success" : "primary"}
         />
         <StatCard label="Leave Balance" value={leaveLeft} hint="days remaining" icon={CalendarDays} tone="info" />
         <StatCard
