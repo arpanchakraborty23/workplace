@@ -1,4 +1,21 @@
-import { LayoutDashboard, Plus, Bug, BarChart3, Settings, LogOut, Search } from "lucide-react";
+import {
+  LayoutDashboard,
+  Plus,
+  Bug,
+  BarChart3,
+  Settings,
+  LogOut,
+  Search,
+  Home,
+  CheckSquare,
+  FolderKanban,
+  Users,
+  CalendarCheck,
+  CalendarDays,
+  NotebookPen,
+  FileText,
+  Video,
+} from "lucide-react";
 import { StackedLogo } from "./StackedLogo";
 import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
@@ -8,13 +25,48 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 
-export const navItems = [
-  { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
-  { icon: Plus, label: "Report Bug", path: "/bugs/new" },
-  { icon: Bug, label: "All Bugs", path: "/bugs" },
-  { icon: BarChart3, label: "Analytics", path: "/analytics" },
-  { icon: Settings, label: "Settings", path: "/settings" },
+export const navGroups = [
+  {
+    label: "Workspace",
+    items: [
+      { icon: Home, label: "Home", path: "/home" },
+      { icon: CheckSquare, label: "Tasks", path: "/tasks" },
+      { icon: FolderKanban, label: "Projects", path: "/projects" },
+      { icon: NotebookPen, label: "Daily Logs", path: "/logs" },
+    ],
+  },
+  {
+    label: "People",
+    items: [
+      { icon: Users, label: "Employees", path: "/team" },
+      { icon: CalendarCheck, label: "Attendance", path: "/attendance" },
+      { icon: CalendarDays, label: "Leave & WFH", path: "/leaves" },
+    ],
+  },
+  {
+    label: "Collaboration",
+    items: [
+      { icon: FileText, label: "Files", path: "/files" },
+      { icon: Video, label: "Meetings", path: "/meetings" },
+    ],
+  },
+  {
+    label: "Bug Tracker",
+    items: [
+      { icon: LayoutDashboard, label: "Overview", path: "/dashboard" },
+      { icon: Plus, label: "Report Bug", path: "/bugs/new" },
+      { icon: Bug, label: "All Bugs", path: "/bugs" },
+      { icon: BarChart3, label: "Analytics", path: "/analytics" },
+    ],
+  },
+  {
+    label: "System",
+    items: [{ icon: Settings, label: "Settings", path: "/settings" }],
+  },
 ];
+
+export const navItems = navGroups.flatMap((g) => g.items);
+
 
 export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const location = useLocation();
