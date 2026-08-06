@@ -20,7 +20,8 @@ import { toast } from "sonner";
 
 type Task = Tables<"tasks">;
 
-const priorityTone = (p: string) => (p === "high" ? "destructive" : p === "medium" ? "warning" : "muted") as const;
+const priorityTone = (p: string): "destructive" | "warning" | "muted" =>
+  p === "high" ? "destructive" : p === "medium" ? "warning" : "muted";
 
 export default function Tasks() {
   const { user, isManager } = useAuth();
