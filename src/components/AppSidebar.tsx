@@ -1,4 +1,21 @@
-import { LayoutDashboard, Plus, Bug, BarChart3, Settings, LogOut, Search } from "lucide-react";
+import {
+  LayoutDashboard,
+  Plus,
+  Bug,
+  BarChart3,
+  Settings,
+  LogOut,
+  Search,
+  Home,
+  CheckSquare,
+  FolderKanban,
+  Users,
+  CalendarCheck,
+  CalendarDays,
+  NotebookPen,
+  FileText,
+  Video,
+} from "lucide-react";
 import { StackedLogo } from "./StackedLogo";
 import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
@@ -8,13 +25,48 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 
-export const navItems = [
-  { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
-  { icon: Plus, label: "Report Bug", path: "/bugs/new" },
-  { icon: Bug, label: "All Bugs", path: "/bugs" },
-  { icon: BarChart3, label: "Analytics", path: "/analytics" },
-  { icon: Settings, label: "Settings", path: "/settings" },
+export const navGroups = [
+  {
+    label: "Workspace",
+    items: [
+      { icon: Home, label: "Home", path: "/home" },
+      { icon: CheckSquare, label: "Tasks", path: "/tasks" },
+      { icon: FolderKanban, label: "Projects", path: "/projects" },
+      { icon: NotebookPen, label: "Daily Logs", path: "/logs" },
+    ],
+  },
+  {
+    label: "People",
+    items: [
+      { icon: Users, label: "Employees", path: "/team" },
+      { icon: CalendarCheck, label: "Attendance", path: "/attendance" },
+      { icon: CalendarDays, label: "Leave & WFH", path: "/leaves" },
+    ],
+  },
+  {
+    label: "Collaboration",
+    items: [
+      { icon: FileText, label: "Files", path: "/files" },
+      { icon: Video, label: "Meetings", path: "/meetings" },
+    ],
+  },
+  {
+    label: "Bug Tracker",
+    items: [
+      { icon: LayoutDashboard, label: "Overview", path: "/dashboard" },
+      { icon: Plus, label: "Report Bug", path: "/bugs/new" },
+      { icon: Bug, label: "All Bugs", path: "/bugs" },
+      { icon: BarChart3, label: "Analytics", path: "/analytics" },
+    ],
+  },
+  {
+    label: "System",
+    items: [{ icon: Settings, label: "Settings", path: "/settings" }],
+  },
 ];
+
+export const navItems = navGroups.flatMap((g) => g.items);
+
 
 export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const location = useLocation();
@@ -31,34 +83,45 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
         <StackedLogo size={16} color="currentColor" />
         {!collapsed && (
           <span className="font-bold uppercase tracking-[0.08em] text-[14px] text-sidebar-accent-foreground">
-            Triage
+            Markom Workplace
           </span>
         )}
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 py-1.5 px-1.5 space-y-px">
-        {navItems.map((item) => {
-          const isActive = location.pathname === item.path || 
-            (item.path !== "/" && location.pathname.startsWith(item.path));
-          return (
-            <Link
-              key={item.path}
-              to={item.path}
-              onClick={onNavigate}
-              className={cn(
-                "flex items-center gap-2 px-2 py-1.5 rounded text-[13px] transition-colors",
-                isActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              )}
-            >
-              <item.icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>{item.label}</span>}
-            </Link>
-          );
-        })}
+      <nav className="flex-1 overflow-y-auto py-1.5 px-1.5 space-y-2">
+        {navGroups.map((group) => (
+          <div key={group.label} className="space-y-px">
+            {!collapsed && (
+              <div className="px-2 pt-1 pb-0.5 text-[10px] uppercase tracking-wide text-sidebar-foreground/50">
+                {group.label}
+              </div>
+            )}
+            {group.items.map((item) => {
+              const isActive =
+                location.pathname === item.path ||
+                (item.path !== "/" && location.pathname.startsWith(item.path));
+              return (
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  onClick={onNavigate}
+                  className={cn(
+                    "flex items-center gap-2 px-2 py-1.5 rounded text-[13px] transition-colors",
+                    isActive
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                      : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  )}
+                >
+                  <item.icon className="h-4 w-4 shrink-0" />
+                  {!collapsed && <span>{item.label}</span>}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
       </nav>
+
 
       {/* Footer */}
       <div className="border-t border-sidebar-border p-2">

@@ -1,0 +1,3 @@
+CREATE POLICY "Authenticated can read workplace files" ON storage.objects FOR SELECT TO authenticated USING (bucket_id = 'workplace-files');
+CREATE POLICY "Authenticated can upload workplace files" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'workplace-files' AND auth.uid()::text = (storage.foldername(name))[1]);
+CREATE POLICY "Owners can delete workplace files" ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'workplace-files' AND auth.uid()::text = (storage.foldername(name))[1]);
