@@ -93,6 +93,45 @@ export type Database = {
           },
         ]
       }
+      attendance: {
+        Row: {
+          check_in: string | null
+          check_out: string | null
+          created_at: string
+          id: string
+          notes: string
+          status: string
+          updated_at: string
+          user_id: string
+          work_date: string
+          work_mode: string
+        }
+        Insert: {
+          check_in?: string | null
+          check_out?: string | null
+          created_at?: string
+          id?: string
+          notes?: string
+          status?: string
+          updated_at?: string
+          user_id: string
+          work_date?: string
+          work_mode?: string
+        }
+        Update: {
+          check_in?: string | null
+          check_out?: string | null
+          created_at?: string
+          id?: string
+          notes?: string
+          status?: string
+          updated_at?: string
+          user_id?: string
+          work_date?: string
+          work_mode?: string
+        }
+        Relationships: []
+      }
       bugs: {
         Row: {
           actual_behavior: string | null
@@ -235,6 +274,80 @@ export type Database = {
         }
         Relationships: []
       }
+      daily_logs: {
+        Row: {
+          blockers: string
+          created_at: string
+          id: string
+          log_date: string
+          plan_tomorrow: string
+          project_id: string | null
+          updated_at: string
+          user_id: string
+          worked_on: string
+        }
+        Insert: {
+          blockers?: string
+          created_at?: string
+          id?: string
+          log_date?: string
+          plan_tomorrow?: string
+          project_id?: string | null
+          updated_at?: string
+          user_id: string
+          worked_on?: string
+        }
+        Update: {
+          blockers?: string
+          created_at?: string
+          id?: string
+          log_date?: string
+          plan_tomorrow?: string
+          project_id?: string | null
+          updated_at?: string
+          user_id?: string
+          worked_on?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_logs_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      employee_documents: {
+        Row: {
+          created_at: string
+          doc_type: string
+          file_name: string
+          file_path: string
+          id: string
+          uploaded_by: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          doc_type?: string
+          file_name: string
+          file_path: string
+          id?: string
+          uploaded_by: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          doc_type?: string
+          file_name?: string
+          file_path?: string
+          id?: string
+          uploaded_by?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       invitations: {
         Row: {
           created_at: string
@@ -264,6 +377,177 @@ export type Database = {
           status?: string
         }
         Relationships: []
+      }
+      leave_balances: {
+        Row: {
+          created_at: string
+          id: string
+          leave_type_id: string
+          total: number
+          updated_at: string
+          used: number
+          user_id: string
+          year: number
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          leave_type_id: string
+          total?: number
+          updated_at?: string
+          used?: number
+          user_id: string
+          year?: number
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          leave_type_id?: string
+          total?: number
+          updated_at?: string
+          used?: number
+          user_id?: string
+          year?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leave_balances_leave_type_id_fkey"
+            columns: ["leave_type_id"]
+            isOneToOne: false
+            referencedRelation: "leave_types"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      leave_requests: {
+        Row: {
+          approver_comment: string
+          approver_id: string | null
+          created_at: string
+          decided_at: string | null
+          from_date: string
+          id: string
+          is_wfh: boolean
+          leave_type_id: string | null
+          reason: string
+          status: string
+          to_date: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          approver_comment?: string
+          approver_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          from_date: string
+          id?: string
+          is_wfh?: boolean
+          leave_type_id?: string | null
+          reason?: string
+          status?: string
+          to_date: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          approver_comment?: string
+          approver_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          from_date?: string
+          id?: string
+          is_wfh?: boolean
+          leave_type_id?: string | null
+          reason?: string
+          status?: string
+          to_date?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leave_requests_leave_type_id_fkey"
+            columns: ["leave_type_id"]
+            isOneToOne: false
+            referencedRelation: "leave_types"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      leave_types: {
+        Row: {
+          created_at: string
+          default_annual_quota: number
+          id: string
+          is_paid: boolean
+          name: string
+        }
+        Insert: {
+          created_at?: string
+          default_annual_quota?: number
+          id?: string
+          is_paid?: boolean
+          name: string
+        }
+        Update: {
+          created_at?: string
+          default_annual_quota?: number
+          id?: string
+          is_paid?: boolean
+          name?: string
+        }
+        Relationships: []
+      }
+      meetings: {
+        Row: {
+          agenda: string
+          created_at: string
+          created_by: string
+          duration_minutes: number
+          id: string
+          meeting_link: string
+          project_id: string | null
+          recording_url: string
+          scheduled_at: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          agenda?: string
+          created_at?: string
+          created_by: string
+          duration_minutes?: number
+          id?: string
+          meeting_link?: string
+          project_id?: string | null
+          recording_url?: string
+          scheduled_at?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          agenda?: string
+          created_at?: string
+          created_by?: string
+          duration_minutes?: number
+          id?: string
+          meeting_link?: string
+          project_id?: string | null
+          recording_url?: string
+          scheduled_at?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meetings_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       notification_preferences: {
         Row: {
@@ -304,62 +588,245 @@ export type Database = {
         }
         Relationships: []
       }
+      notifications: {
+        Row: {
+          body: string
+          created_at: string
+          id: string
+          is_read: boolean
+          kind: string
+          link: string
+          title: string
+          user_id: string
+        }
+        Insert: {
+          body?: string
+          created_at?: string
+          id?: string
+          is_read?: boolean
+          kind?: string
+          link?: string
+          title: string
+          user_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          id?: string
+          is_read?: boolean
+          kind?: string
+          link?: string
+          title?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
           created_at: string
+          department: string | null
+          designation: string | null
+          email: string | null
+          employment_type: string | null
           full_name: string
           id: string
           job_title: string | null
+          join_date: string | null
+          manager_id: string | null
+          phone: string | null
           updated_at: string
           user_id: string
         }
         Insert: {
           avatar_url?: string | null
           created_at?: string
+          department?: string | null
+          designation?: string | null
+          email?: string | null
+          employment_type?: string | null
           full_name?: string
           id?: string
           job_title?: string | null
+          join_date?: string | null
+          manager_id?: string | null
+          phone?: string | null
           updated_at?: string
           user_id: string
         }
         Update: {
           avatar_url?: string | null
           created_at?: string
+          department?: string | null
+          designation?: string | null
+          email?: string | null
+          employment_type?: string | null
           full_name?: string
           id?: string
           job_title?: string | null
+          join_date?: string | null
+          manager_id?: string | null
+          phone?: string | null
           updated_at?: string
           user_id?: string
         }
         Relationships: []
       }
-      projects: {
+      project_members: {
         Row: {
           created_at: string
-          created_by: string | null
-          description: string | null
           id: string
-          name: string
-          updated_at: string
+          project_id: string
+          role_in_project: string
+          user_id: string
         }
         Insert: {
           created_at?: string
-          created_by?: string | null
-          description?: string | null
           id?: string
-          name: string
-          updated_at?: string
+          project_id: string
+          role_in_project?: string
+          user_id: string
         }
         Update: {
           created_at?: string
+          id?: string
+          project_id?: string
+          role_in_project?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_members_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      projects: {
+        Row: {
+          client_name: string | null
+          created_at: string
+          created_by: string | null
+          description: string | null
+          end_date: string | null
+          id: string
+          name: string
+          start_date: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          client_name?: string | null
+          created_at?: string
           created_by?: string | null
           description?: string | null
+          end_date?: string | null
+          id?: string
+          name: string
+          start_date?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          client_name?: string | null
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          end_date?: string | null
           id?: string
           name?: string
+          start_date?: string | null
+          status?: string
           updated_at?: string
         }
         Relationships: []
+      }
+      task_comments: {
+        Row: {
+          created_at: string
+          id: string
+          note: string
+          task_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          note: string
+          task_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          note?: string
+          task_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "task_comments_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tasks: {
+        Row: {
+          assigned_to: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string
+          description: string
+          due_date: string | null
+          id: string
+          priority: string
+          project_id: string | null
+          status: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          assigned_to?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by: string
+          description?: string
+          due_date?: string | null
+          id?: string
+          priority?: string
+          project_id?: string | null
+          status?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          assigned_to?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string
+          description?: string
+          due_date?: string | null
+          id?: string
+          priority?: string
+          project_id?: string | null
+          status?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tasks_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       user_roles: {
         Row: {
@@ -379,11 +846,69 @@ export type Database = {
         }
         Relationships: []
       }
+      workplace_files: {
+        Row: {
+          created_at: string
+          file_name: string
+          file_path: string
+          file_size: number
+          id: string
+          mime_type: string
+          project_id: string | null
+          task_id: string | null
+          uploaded_by: string
+          version: number
+        }
+        Insert: {
+          created_at?: string
+          file_name: string
+          file_path: string
+          file_size?: number
+          id?: string
+          mime_type?: string
+          project_id?: string | null
+          task_id?: string | null
+          uploaded_by: string
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          file_name?: string
+          file_path?: string
+          file_size?: number
+          id?: string
+          mime_type?: string
+          project_id?: string | null
+          task_id?: string | null
+          uploaded_by?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workplace_files_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workplace_files_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      can_view_user: {
+        Args: { _user: string; _viewer: string }
+        Returns: boolean
+      }
       get_team_members: {
         Args: never
         Returns: {
@@ -399,6 +924,10 @@ export type Database = {
           _role: Database["public"]["Enums"]["app_role"]
           _user_id: string
         }
+        Returns: boolean
+      }
+      is_manager_of: {
+        Args: { _manager: string; _user: string }
         Returns: boolean
       }
     }
