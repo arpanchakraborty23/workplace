@@ -1,0 +1,207 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { navGroups, navItems } from "./AppSidebar";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbSeparator,
+  BreadcrumbPage,
+} from "@/components/ui/breadcrumb";
+import { Search, Video, Bell, LogOut } from "lucide-react";
+
+function useBreadcrumbs() {
+  const location = useLocation();
+  const path = location.pathname;
+  const item = navItems.find((i) => path === i.path || (i.path !== "/" && path.startsWith(i.path)));
+  const group = navGroups.find((g) => g.items.some((i) => i.path === item?.path));
+  const fallback = path.startsWith("/projects") ? "Project" : path.startsWith("/clients") ? "Client" : path.replace("/", "");
+  return { group: group?.label, page: item?.label ?? fallback };
+}
+
+const INITIAL_NOTIFICATIONS = [
+  { id: 1, title: "New meeting invitation", body: "Priya Patel invited you to a team stand-up.", time: "5m ago", unread: true },
+  { id: 2, title: "Comment on your task", body: "Alex Rivera commented on 'Checkout flow implementation'.", time: "1h ago", unread: true },
+  { id: 3, title: "Leave request approved", body: "Maya Rao approved your WFH request.", time: "3h ago", unread: false },
+];
+
+export function AppTopBar() {
+  const { group, page } = useBreadcrumbs();
+  const navigate = useNavigate();
+  const { profile, signOut } = useAuth();
+  const [focus, setFocus] = useState(false);
+  const [query, setQuery] = useState("");
+  const [notifs, setNotifs] = useState(INITIAL_NOTIFICATIONS);
+  const ref = useRef<HTMLDivElement>(null);
+  const unread = notifs.filter((n) => n.unread).length;
+
+  const results = useMemo(
+    () =>
+      query.trim()
+        ? navGroups.flatMap((g) =>
+            g.items
+              .filter((i) => i.label.toLowerCase().includes(query.toLowerCase()))
+              .map((i) => ({ icon: i.icon, label: i.label, path: i.path, group: g.label })),
+          )
+        : navGroups.flatMap((g) => g.items.map((i) => ({ icon: i.icon, label: i.label, path: i.path, group: g.label }))),
+    [query],
+  );
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setFocus(false);
+    };
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, []);
+
+  const go = (path: string) => {
+    navigate(path);
+    setFocus(false);
+    setQuery("");
+  };
+
+  const initials = profile?.full_name
+    ? profile.full_name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2)
+    : "U";
+
+  return (
+    <div className="relative z-30 sticky top-0 shrink-0 rounded-xl border border-border bg-background h-11 flex items-center justify-between gap-3 px-3">
+      {/* Breadcrumbs */}
+      <div className="min-w-0 hidden sm:block">
+        <Breadcrumb>
+          <BreadcrumbList className="text-[13px]">
+            <BreadcrumbItem className="uppercase tracking-wide text-[11px] text-muted-foreground">{group ?? "App"}</BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem>
+              <BreadcrumbPage className="text-foreground text-[13px]">{page}</BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+      </div>
+
+      <div className={cn("flex items-center gap-2", focus ? "w-full justify-between" : "ml-auto")}>
+        {/* Search */}
+        <div ref={ref} className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+          <Input
+            placeholder="Search pages…"
+            className="w-40 md:w-56 pl-8 h-8 text-[12px]"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setFocus(true)}
+          />
+          {focus && (
+            <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+              <ScrollArea className="max-h-[320px]">
+                {results.length === 0 && <p className="text-[12px] text-muted-foreground py-4 text-center">No matches.</p>}
+                {results.map((r) => (
+                  <button
+                    key={r.path}
+                    onClick={() => go(r.path)}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-[13px] hover:bg-muted text-left"
+                  >
+                    <r.icon className="h-4 w-4 text-muted-foreground" />
+                    <span>{r.label}</span>
+                    <span className="ml-auto text-[10px] uppercase text-muted-foreground">{r.group}</span>
+                  </button>
+                ))}
+              </ScrollArea>
+            </div>
+          )}
+        </div>
+
+        {/* Call */}
+        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Start a call" onClick={() => navigate("/meetings")}>
+          <Video className="h-4 w-4" />
+        </Button>
+
+        {/* Notifications */}
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon" className="h-8 w-8 relative" aria-label="Notifications">
+              <Bell className="h-4 w-4" />
+              {unread > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-destructive text-[8px] text-white leading-none">
+                  {unread}
+                </span>
+              )}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-80 p-0">
+            <div className="flex items-center justify-between border-b border-border px-3 h-9">
+              <span className="text-[12px] font-medium">Notifications</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 text-[11px] gap-1"
+                onClick={() => setNotifs((prev) => prev.map((n) => ({ ...n, unread: false })))}
+              >
+                Mark all read
+              </Button>
+            </div>
+            <ScrollArea className="max-h-[300px]">
+              {notifs.length === 0 ? (
+                <p className="text-[12px] text-muted-foreground p-4 text-center">You're all caught up.</p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {notifs.map((n) => (
+                    <div key={n.id} className="flex w-full flex-col gap-1 px-3 py-2 text-left">
+                      <div className="flex items-center gap-2">
+                        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", n.unread ? "bg-primary" : "bg-transparent")} />
+                        <span className={cn("text-[12px]", n.unread ? "font-medium" : "text-muted-foreground")}>{n.title}</span>
+                        <span className="ml-auto text-[10px] text-muted-foreground">{n.time}</span>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground pl-3.5">{n.body}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </ScrollArea>
+          </PopoverContent>
+        </Popover>
+
+        {/* Profile */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full" aria-label="Profile">
+              <Avatar className="h-7 w-7">
+                <AvatarFallback className="bg-primary/15 text-primary text-[11px] leading-none">{initials}</AvatarFallback>
+              </Avatar>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuLabel>
+              <div className="flex flex-col">
+                <span className="text-[12px] font-medium">{profile?.full_name || "User"}</span>
+                <span className="text-[11px] text-muted-foreground">{profile?.email || profile?.full_name || ""}</span>
+              </div>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-[12px] gap-2" onSelect={() => navigate("/settings")}>
+              Settings
+            </DropdownMenuItem>
+            <DropdownMenuItem className="text-[12px] gap-2 text-destructive" onSelect={signOut}>
+              <LogOut className="h-3.5 w-3.5" /> Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}

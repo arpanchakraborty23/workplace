@@ -125,7 +125,7 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
                   to={item.path}
                   onClick={onNavigate}
                   className={cn(
-                    "flex items-center gap-2 px-2 py-1.5 rounded text-[13px] transition-colors",
+                    "flex items-center gap-2 px-2 py-1.5 rounded-none text-[13px] transition-colors",
                     isActive
                       ? "bg-sidebar-accent text-sidebar-accent-foreground"
                       : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
@@ -172,7 +172,7 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
 
 export function AppSidebar() {
   return (
-    <aside className="hidden md:flex flex-col bg-sidebar border-r border-sidebar-border h-screen sticky top-0 w-52">
+    <aside className="hidden md:flex flex-col self-start sticky top-0 h-[calc(100vh-1.5rem)] w-52 rounded-xl border border-sidebar-border bg-sidebar overflow-hidden">
       <div className="flex flex-col flex-1 overflow-hidden">
         <SidebarContent />
       </div>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AppSidebar, SidebarContent } from "./AppSidebar";
+import { AppTopBar } from "./AppTopBar";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Menu } from "lucide-react";
@@ -9,12 +10,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen gap-3 p-3">
       <AppSidebar />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col gap-3 min-w-0">
         {/* Mobile header */}
-        <header className="sticky top-0 z-40 flex md:hidden items-center justify-between h-11 border-b border-border bg-background px-3">
+        <header className="sticky top-0 z-40 flex md:hidden items-center justify-between rounded-xl border border-border bg-background px-3 h-11">
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="h-7 w-7">
@@ -34,7 +35,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <div className="w-7" />
         </header>
 
-        <main className="flex-1 overflow-auto">
+        <AppTopBar />
+
+        <main className="flex-1 overflow-hidden rounded-xl border border-border bg-background">
           {children}
         </main>
       </div>
