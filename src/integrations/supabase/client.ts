@@ -348,6 +348,76 @@ function createProfile(user: MockAuthUser) {
   const roles = readRows<"user_roles">("user_roles").filter((r) => r.user_id !== user.id);
   roles.push({ id: uid(), user_id: user.id, role: "admin" });
   writeRows("user_roles", roles);
+
+  seedWorksheet(user.id);
+}
+
+// Demo worksheet entries so the personal Worksheet page isn't empty on first login.
+function seedWorksheet(userId: string) {
+  const existing = readRows<"daily_logs">("daily_logs").some((l) => l.user_id === userId);
+  if (existing) return;
+
+  const projects = readRows<"projects">("projects");
+  const projectId = (name: string) => projects.find((p) => p.name === name)?.id ?? null;
+
+  const seedDays: { back: number; worked: { time: string; description: string }[]; blockers: string }[] = [
+    {
+      back: 3,
+      worked: [
+        { time: "09:15", description: "Stand-up and sprint review" },
+        { time: "10:00", description: "Homepage hero redesign" },
+        { time: "14:30", description: "Brand tokens in Tailwind config" },
+      ],
+      blockers: "",
+    },
+    {
+      back: 2,
+      worked: [
+        { time: "09:00", description: "Reviewed PRs from the team" },
+        { time: "11:00", description: "Checkout flow implementation" },
+        { time: "15:00", description: "SEO meta strategy doc" },
+      ],
+      blockers: "Awaiting design sign-off on hero",
+    },
+    {
+      back: 1,
+      worked: [
+        { time: "08:45", description: "Bug triage and QA review" },
+        { time: "10:30", description: "Usage analytics module" },
+      ],
+      blockers: "",
+    },
+  ];
+
+  seedDays.forEach((day) => {
+    const d = new Date();
+    d.setDate(d.getDate() - day.back);
+    if (d.getDay() === 0 || d.getDay() === 6) return;
+    const logId = uid();
+    const created = d.toISOString();
+    writeRows("daily_logs", [
+      ...readRows<"daily_logs">("daily_logs"),
+      {
+        id: logId,
+        user_id: userId,
+        log_date: created.slice(0, 10),
+        project_id: projectId("Website Redesign"),
+        worked_on: day.worked.map((w) => `${w.time} ${w.description}`).join("\n"),
+        blockers: day.blockers,
+        plan_tomorrow: "Continue checkout flow, prep launch notes.",
+        created_at: created,
+        updated_at: created,
+      },
+    ]);
+    const entries = day.worked.map((w) => ({
+      id: uid(),
+      log_id: logId,
+      time: w.time,
+      description: w.description,
+      created_at: created,
+    }));
+    writeRows("log_entries", [...readRows<"log_entries">("log_entries"), ...entries]);
+  });
 }
 
 function seedDemoData() {
@@ -404,15 +474,18 @@ function seedDemoData() {
   ];
 
   // Tasks across projects (drives task + project-health analytics).
-  const taskDefs: { title: string; project_id: string; assigned_to: string; status: string; priority: string; due_date: string | null }[] = [
-    { title: "Homepage hero redesign", project_id: projects[0].id, assigned_to: teamProfiles[3].user_id, status: "done", priority: "high", due_date: "2026-07-20" },
-    { title: "Brand tokens in Tailwind config", project_id: projects[0].id, assigned_to: teamProfiles[1].user_id, status: "done", priority: "medium", due_date: "2026-07-18" },
-    { title: "Checkout flow implementation", project_id: projects[0].id, assigned_to: teamProfiles[1].user_id, status: "in_progress", priority: "high", due_date: "2026-08-02" },
-    { title: "SEO meta strategy", project_id: projects[0].id, assigned_to: teamProfiles[2].user_id, status: "todo", priority: "medium", due_date: "2026-08-05" },
-    { title: "Offline sync for route plans", project_id: projects[1].id, assigned_to: teamProfiles[2].user_id, status: "in_progress", priority: "high", due_date: "2026-07-25" },
-    { title: "Push notifications", project_id: projects[1].id, assigned_to: teamProfiles[1].user_id, status: "blocked", priority: "medium", due_date: "2026-07-10" },
-    { title: "Driver onboarding screens", project_id: projects[1].id, assigned_to: teamProfiles[3].user_id, status: "todo", priority: "low", due_date: "2026-08-10" },
-    { title: "Usage analytics module", project_id: projects[2].id, assigned_to: teamProfiles[0].user_id, status: "done", priority: "medium", due_date: "2026-06-25" },
+  // task_type lets a project track non-technical work (design, marketing, sales, ops, HR) too.
+  const taskDefs: { title: string; project_id: string; assigned_to: string; status: string; priority: string; task_type: string; due_date: string | null }[] = [
+    { title: "Homepage hero redesign", project_id: projects[0].id, assigned_to: teamProfiles[3].user_id, status: "done", priority: "high", task_type: "design", due_date: "2026-07-20" },
+    { title: "Brand tokens in Tailwind config", project_id: projects[0].id, assigned_to: teamProfiles[1].user_id, status: "done", priority: "medium", task_type: "engineering", due_date: "2026-07-18" },
+    { title: "Checkout flow implementation", project_id: projects[0].id, assigned_to: teamProfiles[1].user_id, status: "in_progress", priority: "high", task_type: "engineering", due_date: "2026-08-02" },
+    { title: "SEO meta strategy", project_id: projects[0].id, assigned_to: teamProfiles[2].user_id, status: "todo", priority: "medium", task_type: "marketing", due_date: "2026-08-05" },
+    { title: "Product launch announcement", project_id: projects[0].id, assigned_to: teamProfiles[4].user_id, status: "todo", priority: "low", task_type: "marketing", due_date: "2026-08-12" },
+    { title: "Offline sync for route plans", project_id: projects[1].id, assigned_to: teamProfiles[2].user_id, status: "in_progress", priority: "high", task_type: "engineering", due_date: "2026-07-25" },
+    { title: "Push notifications", project_id: projects[1].id, assigned_to: teamProfiles[1].user_id, status: "blocked", priority: "medium", task_type: "engineering", due_date: "2026-07-10" },
+    { title: "Driver onboarding screens", project_id: projects[1].id, assigned_to: teamProfiles[3].user_id, status: "todo", priority: "low", task_type: "design", due_date: "2026-08-10" },
+    { title: "Field pilot rollout plan", project_id: projects[1].id, assigned_to: teamProfiles[4].user_id, status: "todo", priority: "high", task_type: "operations", due_date: "2026-08-15" },
+    { title: "Usage analytics module", project_id: projects[2].id, assigned_to: teamProfiles[0].user_id, status: "done", priority: "medium", task_type: "engineering", due_date: "2026-06-25" },
   ];
   // Spread completion dates across the last 30 days so completion trends chart.
   let doneIdx = 0;
@@ -428,7 +501,7 @@ function seedDemoData() {
     }
     return {
       id: mkId(), title: t.title, project_id: t.project_id, assigned_to: t.assigned_to, status: t.status,
-      priority: t.priority, due_date: t.due_date, description: "", created_by: teamProfiles[0].user_id,
+      priority: t.priority, task_type: t.task_type, due_date: t.due_date, description: "", created_by: teamProfiles[0].user_id,
       completed_at, created_at: now, updated_at: now,
     };
   });

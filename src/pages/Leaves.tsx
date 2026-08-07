@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Progress } from "@/components/ui/progress";
 import { Plus, Check, X, CalendarDays } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
@@ -47,9 +48,19 @@ export default function Leaves() {
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [user]);
 
+  const balanceFor = (typeId: string) =>
+    balances.find((b) => b.leave_type_id === typeId);
+
   const submit = async () => {
     if (!user) return;
     if (!form.is_wfh && !form.leave_type_id) return toast.error("Pick a leave type");
+    if (form.to_date < form.from_date) return toast.error("To date can't be before from date");
+    if (!form.is_wfh) {
+      const bal = balanceFor(form.leave_type_id);
+      const needed = daysBetween(form.from_date, form.to_date);
+      if (bal && needed > Number(bal.total) - Number(bal.used))
+        return toast.error(`Only ${Number(bal.total) - Number(bal.used)} day(s) available for ${typeName(form.leave_type_id)}`);
+    }
     const { error } = await supabase.from("leave_requests").insert({
       user_id: user.id,
       leave_type_id: form.is_wfh ? null : form.leave_type_id,
@@ -115,13 +126,26 @@ export default function Leaves() {
                       {types.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
                     </SelectContent>
                   </Select>
+                  {form.leave_type_id && (() => {
+                    const bal = balanceFor(form.leave_type_id);
+                    const avail = bal ? Number(bal.total) - Number(bal.used) : null;
+                    return (
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                          <span>{bal ? `Available: ${avail} day(s)` : "No balance configured"}</span>
+                          {bal ? <span>{Math.round((avail / Number(bal.total)) * 100)}%</span> : null}
+                        </div>
+                        {bal && <Progress value={Number(bal.total) ? (avail / Number(bal.total)) * 100 : 0} className="h-1.5" />}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div><Label className="text-[11px]">From</Label>
-                  <Input type="date" className="h-8 text-[12px]" value={form.from_date} onChange={(e) => setForm({ ...form, from_date: e.target.value })} /></div>
+                  <Input type="date" className="h-8 text-[12px]" value={form.from_date} min={todayISO()} onChange={(e) => setForm({ ...form, from_date: e.target.value })} /></div>
                 <div><Label className="text-[11px]">To</Label>
-                  <Input type="date" className="h-8 text-[12px]" value={form.to_date} onChange={(e) => setForm({ ...form, to_date: e.target.value })} /></div>
+                  <Input type="date" className="h-8 text-[12px]" value={form.to_date} min={form.from_date} onChange={(e) => setForm({ ...form, to_date: e.target.value })} /></div>
               </div>
               <div><Label className="text-[11px]">Reason</Label>
                 <Textarea rows={3} className="text-[12px]" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></div>
@@ -144,6 +168,7 @@ export default function Leaves() {
               hint={`${b.used} used of ${b.total}`}
               icon={CalendarDays}
               tone={Number(b.total) - Number(b.used) <= 1 ? "warning" : "success"}
+              delta={Number(b.total) ? `${Math.round(((Number(b.total) - Number(b.used)) / Number(b.total)) * 100)}% left` : undefined}
             />
           ))
         )}

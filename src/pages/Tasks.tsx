@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, todayISO } from "@/hooks/use-workplace";
+import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, TASK_TYPES, TASK_TYPE_LABELS, todayISO } from "@/hooks/use-workplace";
 import { PageShell, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,16 +30,19 @@ export default function Tasks() {
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<"kanban" | "list">("kanban");
-  const [scope, setScope] = useState<"mine" | "all">(isManager ? "all" : "mine");
+  // Employees see only their own tasks; managers can switch to all.
+  const canSeeAll = isManager;
+  const [scope, setScope] = useState<"mine" | "all">("mine");
   const [filterProject, setFilterProject] = useState("all");
   const [filterAssignee, setFilterAssignee] = useState("all");
+  const [filterType, setFilterType] = useState("all");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<Task | null>(null);
   const [comments, setComments] = useState<Tables<"task_comments">[]>([]);
   const [note, setNote] = useState("");
 
   const [form, setForm] = useState({
-    title: "", description: "", priority: "medium", status: "todo",
+    title: "", description: "", priority: "medium", status: "todo", task_type: "engineering",
     due_date: "", project_id: "none", assigned_to: "none",
   });
 
@@ -69,15 +72,18 @@ export default function Tasks() {
       .then(({ data }) => setComments(data || []));
   }, [active]);
 
+  const effectiveScope: "mine" | "all" = canSeeAll ? scope : "mine";
+
   const filtered = useMemo(
     () =>
       tasks.filter((t) => {
-        if (scope === "mine" && t.assigned_to !== user?.id) return false;
+        if (effectiveScope === "mine" && t.assigned_to !== user?.id) return false;
         if (filterProject !== "all" && t.project_id !== filterProject) return false;
         if (filterAssignee !== "all" && t.assigned_to !== filterAssignee) return false;
+        if (filterType !== "all" && t.task_type !== filterType) return false;
         return true;
       }),
-    [tasks, scope, filterProject, filterAssignee, user]
+    [tasks, effectiveScope, filterProject, filterAssignee, filterType, user]
   );
 
   const createTask = async () => {
@@ -87,6 +93,7 @@ export default function Tasks() {
       description: form.description,
       priority: form.priority,
       status: form.status,
+      task_type: form.task_type,
       due_date: form.due_date || null,
       project_id: form.project_id === "none" ? null : form.project_id,
       assigned_to: form.assigned_to === "none" ? null : form.assigned_to,
@@ -104,7 +111,7 @@ export default function Tasks() {
     }
     toast.success("Task created");
     setOpen(false);
-    setForm({ title: "", description: "", priority: "medium", status: "todo", due_date: "", project_id: "none", assigned_to: "none" });
+    setForm({ title: "", description: "", priority: "medium", status: "todo", task_type: "engineering", due_date: "", project_id: "none", assigned_to: "none" });
     load();
   };
 
@@ -188,6 +195,15 @@ export default function Tasks() {
                     </Select>
                   </div>
                   <div>
+                    <Label className="text-[11px]">Type</Label>
+                    <Select value={form.task_type} onValueChange={(v) => setForm({ ...form, task_type: v })}>
+                      <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {TASK_TYPES.map((p) => <SelectItem key={p} value={p}>{TASK_TYPE_LABELS[p]}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
                     <Label className="text-[11px]">Priority</Label>
                     <Select value={form.priority} onValueChange={(v) => setForm({ ...form, priority: v })}>
                       <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
@@ -212,13 +228,15 @@ export default function Tasks() {
     >
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={scope} onValueChange={(v) => setScope(v as "mine" | "all")}>
-          <SelectTrigger className="h-7 w-32 text-[12px]"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="mine">My tasks</SelectItem>
-            <SelectItem value="all">All tasks</SelectItem>
-          </SelectContent>
-        </Select>
+        {canSeeAll && (
+          <Select value={scope} onValueChange={(v) => setScope(v as "mine" | "all")}>
+            <SelectTrigger className="h-7 w-32 text-[12px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="mine">My tasks</SelectItem>
+              <SelectItem value="all">All tasks</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
         <Select value={filterProject} onValueChange={setFilterProject}>
           <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Project" /></SelectTrigger>
           <SelectContent>
@@ -226,13 +244,22 @@ export default function Tasks() {
             {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={filterAssignee} onValueChange={setFilterAssignee}>
-          <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Employee" /></SelectTrigger>
+        <Select value={filterType} onValueChange={setFilterType}>
+          <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Type" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Everyone</SelectItem>
-            {people.map((p) => <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"}</SelectItem>)}
+            <SelectItem value="all">All types</SelectItem>
+            {TASK_TYPES.map((t) => <SelectItem key={t} value={t}>{TASK_TYPE_LABELS[t]}</SelectItem>)}
           </SelectContent>
         </Select>
+        {effectiveScope === "all" && (
+          <Select value={filterAssignee} onValueChange={setFilterAssignee}>
+            <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Employee" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Everyone</SelectItem>
+              {people.map((p) => <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
       </div>
 
       {loading ? (
@@ -255,8 +282,11 @@ export default function Tasks() {
                     className="w-full text-left rounded border border-border bg-background p-2 hover:border-primary transition-colors"
                   >
                     <div className="text-[12px] leading-snug">{t.title}</div>
-                    <div className="mt-1.5 flex items-center justify-between gap-1">
-                      <Chip tone={priorityTone(t.priority)}>{t.priority}</Chip>
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
+                      <div className="flex items-center gap-1">
+                        <Chip tone={priorityTone(t.priority)}>{t.priority}</Chip>
+                        <Chip tone="info">{t.task_type ? TASK_TYPE_LABELS[t.task_type] : "Task"}</Chip>
+                      </div>
                       <span className="text-[10px] text-muted-foreground truncate">{nameOf(t.assigned_to)}</span>
                     </div>
                     <div className="mt-1 text-[10px] text-muted-foreground truncate">
@@ -274,6 +304,7 @@ export default function Tasks() {
             <thead className="bg-muted/50">
               <tr className="text-left text-[11px] text-muted-foreground">
                 <th className="px-3 py-2 font-medium">Task</th>
+                <th className="px-3 py-2 font-medium hidden lg:table-cell">Type</th>
                 <th className="px-3 py-2 font-medium hidden md:table-cell">Project</th>
                 <th className="px-3 py-2 font-medium hidden md:table-cell">Assignee</th>
                 <th className="px-3 py-2 font-medium">Status</th>
@@ -284,6 +315,7 @@ export default function Tasks() {
               {filtered.map((t) => (
                 <tr key={t.id} onClick={() => setActive(t)} className="border-t border-border cursor-pointer hover:bg-muted/50">
                   <td className="px-3 py-2">{t.title}</td>
+                  <td className="px-3 py-2 hidden lg:table-cell text-muted-foreground">{t.task_type ? TASK_TYPE_LABELS[t.task_type] : "—"}</td>
                   <td className="px-3 py-2 hidden md:table-cell text-muted-foreground">{projectName(t.project_id)}</td>
                   <td className="px-3 py-2 hidden md:table-cell text-muted-foreground">{nameOf(t.assigned_to)}</td>
                   <td className="px-3 py-2"><Chip tone={t.status === "done" ? "success" : t.status === "blocked" ? "destructive" : "info"}>{TASK_STATUS_LABELS[t.status]}</Chip></td>
@@ -307,6 +339,7 @@ export default function Tasks() {
                   <div><span className="text-muted-foreground">Project</span><div>{projectName(active.project_id)}</div></div>
                   <div><span className="text-muted-foreground">Assignee</span><div>{nameOf(active.assigned_to)}</div></div>
                   <div><span className="text-muted-foreground">Priority</span><div>{active.priority}</div></div>
+                  <div><span className="text-muted-foreground">Type</span><div>{active.task_type ? TASK_TYPE_LABELS[active.task_type] : "—"}</div></div>
                   <div><span className="text-muted-foreground">Due</span><div>{active.due_date || "—"}</div></div>
                 </div>
                 <div>

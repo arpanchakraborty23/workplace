@@ -41,8 +41,9 @@ export const navGroups: NavGroup[] = [
     label: "Workspace",
     items: [
       { icon: Home, label: "Home", path: "/home" },
-      { icon: CheckSquare, label: "Tasks", path: "/tasks" },
-      { icon: NotebookPen, label: "Daily Logs", path: "/logs" },
+      { icon: BarChart3, label: "Analytics", path: "/analytics" },
+      { icon: CheckSquare, label: "My Tasks", path: "/tasks" },
+      { icon: NotebookPen, label: "Worksheet", path: "/logs" },
     ],
   },
   {
@@ -68,11 +69,6 @@ export const navGroups: NavGroup[] = [
       { icon: CalendarCheck, label: "Attendance", path: "/attendance" },
       { icon: CalendarDays, label: "Leave & WFH", path: "/leaves" },
     ],
-  },
-  {
-    label: "Insights",
-    roles: ["admin", "manager"],
-    items: [{ icon: BarChart3, label: "Analytics", path: "/analytics" }],
   },
   {
     label: "System",

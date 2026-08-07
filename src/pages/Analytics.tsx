@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppLayout } from "@/components/AppLayout";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, ChartLegend, ChartLegendContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { format, subDays, parseISO, startOfDay } from "date-fns";
 import type { Tables } from "@/integrations/supabase/types";
-import { useNeonCharts } from "@/hooks/use-neon-charts";
-import { NeonPatternDefs, neonPatternId } from "@/components/NeonPatternDefs";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   PieChart, Pie, Cell,
@@ -18,6 +16,7 @@ type TaskRow = Tables<"tasks">;
 type IssueRow = Tables<"issues">;
 type ProjectRow = Tables<"projects">;
 type AttendanceRow = Tables<"attendance">;
+type DailyLogRow = Tables<"daily_logs">;
 
 const TASK_STATUS_LABELS: Record<string, string> = { todo: "To Do", in_progress: "In Progress", blocked: "Blocked", done: "Done" };
 const TASK_STATUS_COLORS: Record<string, string> = {
@@ -37,21 +36,13 @@ const PROJECT_STATUS_COLORS: Record<string, string> = {
   active: "hsl(142, 70%, 40%)", "on-hold": "hsl(38, 92%, 50%)", completed: "hsl(234, 55%, 60%)",
 };
 
-const NEON_COLORS = [
-  ...Object.values(TASK_STATUS_COLORS),
-  ...Object.values(ISSUE_STATUS_COLORS),
-  ...Object.values(SEVERITY_COLORS),
-  ...Object.values(PROJECT_STATUS_COLORS),
-  "hsl(280, 60%, 55%)",
-];
-
 export default function Analytics() {
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [issues, setIssues] = useState<IssueRow[]>([]);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRow[]>([]);
+  const [dailyLogs, setDailyLogs] = useState<DailyLogRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const { getFill } = useNeonCharts();
 
   useEffect(() => {
     Promise.all([
@@ -59,11 +50,13 @@ export default function Analytics() {
       supabase.from("issues").select("*"),
       supabase.from("projects").select("*"),
       supabase.from("attendance").select("*"),
-    ]).then(([t, i, p, a]) => {
+      supabase.from("daily_logs").select("*"),
+    ]).then(([t, i, p, a, dl]) => {
       setTasks(t.data ?? []);
       setIssues(i.data ?? []);
       setProjects(p.data ?? []);
       setAttendance(a.data ?? []);
+      setDailyLogs(dl.data ?? []);
       setLoading(false);
     });
   }, []);
@@ -162,6 +155,26 @@ export default function Analytics() {
   }, [issues]);
   const openVsResolvedConfig: ChartConfig = { open: { label: "Open", color: "hsl(0, 72%, 51%)" }, resolved: { label: "Resolved", color: "hsl(142, 70%, 40%)" } };
 
+  const logActivity = useMemo(() => {
+    const days: { date: string; label: string; logs: number; blockers: number }[] = [];
+    for (let i = 29; i >= 0; i--) {
+      const d = format(subDays(new Date(), i), "yyyy-MM-dd");
+      days.push({ date: d, label: d.slice(5), logs: 0, blockers: 0 });
+    }
+    dailyLogs.forEach((l) => {
+      const found = days.find((d) => d.date === l.log_date);
+      if (found) {
+        found.logs += 1;
+        if (l.blockers?.trim()) found.blockers += 1;
+      }
+    });
+    return days;
+  }, [dailyLogs]);
+  const logActivityConfig: ChartConfig = {
+    logs: { label: "Logs", color: "hsl(234, 55%, 60%)" },
+    blockers: { label: "Blockers", color: "hsl(0, 72%, 51%)" },
+  };
+
   if (loading) {
     return (
       <AppLayout>
@@ -187,136 +200,208 @@ export default function Analytics() {
         </div>
 
         <div className="flex-1 overflow-auto">
-          <NeonPatternDefs colors={NEON_COLORS} />
-          <div className="p-4 md:p-6 space-y-6 max-w-[1400px]">
+          <div className="p-4 md:p-6 space-y-4 max-w-[1400px]">
             {/* Stats */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-px bg-border rounded-md overflow-hidden">
-              {[
-                { label: "Tasks", value: stats.totalTasks },
-                { label: "Task completion", value: `${stats.completionRate}%` },
-                { label: "Open issues", value: stats.openIssues },
-                { label: "Active projects", value: stats.activeProjects },
-                { label: "Attendance rate", value: `${stats.attendanceRate}%` },
-              ].map((stat) => (
-                <div key={stat.label} className="bg-background p-4">
-                  <p className="text-[12px] text-muted-foreground">{stat.label}</p>
-                  <p className="text-2xl font-medium mt-1">{stat.value}</p>
-                </div>
-              ))}
+            <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="grid grid-cols-2 lg:grid-cols-5 divide-x divide-y lg:divide-y-0 divide-border">
+                {[
+                  { label: "Tasks", value: stats.totalTasks },
+                  { label: "Task completion", value: `${stats.completionRate}%` },
+                  { label: "Open issues", value: stats.openIssues },
+                  { label: "Active projects", value: stats.activeProjects },
+                  { label: "Attendance rate", value: `${stats.attendanceRate}%` },
+                ].map((stat) => (
+                  <div key={stat.label} className="px-4 py-3">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stat.label}</p>
+                    <p className="text-[22px] font-medium mt-1.5 leading-none">{stat.value}</p>
+                  </div>
+                ))}
+              </div>
             </div>
 
             {/* Charts grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-px bg-border rounded-md overflow-hidden">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {/* Task status Bar */}
-              <div className="bg-background p-4">
-                <p className="text-[13px] font-medium mb-1">Task status</p>
-                <p className="text-[12px] text-muted-foreground mb-4">Distribution across workflow stages</p>
-                <ChartContainer config={taskStatusConfig} className="h-[220px] w-full">
-                  <BarChart data={taskStatusData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis dataKey="status" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Bar dataKey="count" radius={0}>
-                      {taskStatusData.map((e, i) => <Cell key={i} {...getFill(e.fill)} />)}
-                    </Bar>
-                  </BarChart>
-                </ChartContainer>
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Task status</p>
+                  <p className="text-[10px] text-muted-foreground">across workflow stages</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={taskStatusConfig} className="h-[220px] w-full">
+                    <BarChart data={taskStatusData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="status" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} width={28} />
+                      <ChartTooltip content={<ChartTooltipContent />} cursor={{ fill: "hsl(var(--muted)/0.3)" }} />
+                      <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={42}>
+                        {taskStatusData.map((e, i) => <Cell key={i} fill={e.fill} />)}
+                      </Bar>
+                    </BarChart>
+                  </ChartContainer>
+                </div>
               </div>
 
               {/* Issue severity Pie */}
-              <div className="bg-background p-4">
-                <p className="text-[13px] font-medium mb-1">Issue severity</p>
-                <p className="text-[12px] text-muted-foreground mb-4">Breakdown of reported issues by severity</p>
-                <ChartContainer config={issueSeverityConfig} className="h-[220px] w-full">
-                  <PieChart>
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Pie data={issueSeverityData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={2}>
-                      {issueSeverityData.map((e, i) => <Cell key={i} {...getFill(e.fill)} />)}
-                    </Pie>
-                  </PieChart>
-                </ChartContainer>
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Issue severity</p>
+                  <p className="text-[10px] text-muted-foreground">by reported issues</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={issueSeverityConfig} className="h-[220px] w-full">
+                    <PieChart>
+                      <ChartTooltip content={<ChartTooltipContent />} />
+                      <Pie data={issueSeverityData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={52} outerRadius={84} paddingAngle={3}>
+                        {issueSeverityData.map((e, i) => <Cell key={i} fill={e.fill} stroke="hsl(var(--card))" strokeWidth={2} />)}
+                      </Pie>
+                      <ChartLegend content={<ChartLegendContent nameKey="name" className="text-[11px] flex-wrap" />} verticalAlign="bottom" />
+                    </PieChart>
+                  </ChartContainer>
+                </div>
               </div>
 
               {/* Completion trend Line */}
-              <div className="bg-background p-4">
-                <p className="text-[13px] font-medium mb-1">Task completion trend</p>
-                <p className="text-[12px] text-muted-foreground mb-4">Tasks completed per day (last 30 days)</p>
-                <ChartContainer config={completionTrendConfig} className="h-[220px] w-full">
-                  <LineChart data={completionTrend}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={4} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Line type="monotone" dataKey="count" stroke="hsl(142, 70%, 40%)" strokeWidth={1.5} dot={{ r: 2 }} />
-                  </LineChart>
-                </ChartContainer>
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Task completion trend</p>
+                  <p className="text-[10px] text-muted-foreground">last 30 days</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={completionTrendConfig} className="h-[220px] w-full">
+                    <LineChart data={completionTrend}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={4} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} width={28} />
+                      <ChartTooltip content={<ChartTooltipContent />} cursor={{ stroke: "hsl(var(--border))" }} />
+                      <Line type="monotone" dataKey="count" stroke="hsl(142, 70%, 40%)" strokeWidth={2} dot={{ r: 2, fill: "hsl(142, 70%, 40%)", strokeWidth: 0 }} activeDot={{ r: 4 }} />
+                    </LineChart>
+                  </ChartContainer>
+                </div>
               </div>
 
               {/* Attendance trend */}
-              <div className="bg-background p-4">
-                <p className="text-[13px] font-medium mb-1">Attendance trend</p>
-                <p className="text-[12px] text-muted-foreground mb-4">Present vs late over the last 14 working days</p>
-                <ChartContainer config={attendanceConfig} className="h-[220px] w-full">
-                  <AreaChart data={attendanceTrend}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={1} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Area type="monotone" dataKey="present" stackId="1" stroke="hsl(142, 70%, 40%)" fill={`url(#${neonPatternId("hsl(142, 70%, 40%)")})`} fillOpacity={1} strokeWidth={1.5} />
-                    <Area type="monotone" dataKey="late" stackId="1" stroke="hsl(38, 92%, 50%)" fill={`url(#${neonPatternId("hsl(38, 92%, 50%)")})`} fillOpacity={1} strokeWidth={1.5} />
-                  </AreaChart>
-                </ChartContainer>
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Attendance trend</p>
+                  <p className="text-[10px] text-muted-foreground">present vs late</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={attendanceConfig} className="h-[220px] w-full">
+                    <AreaChart data={attendanceTrend}>
+                      <defs>
+                        <linearGradient id="fillPresent" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="hsl(142, 70%, 40%)" stopOpacity={0.35} />
+                          <stop offset="95%" stopColor="hsl(142, 70%, 40%)" stopOpacity={0.02} />
+                        </linearGradient>
+                        <linearGradient id="fillLate" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="hsl(38, 92%, 50%)" stopOpacity={0.35} />
+                          <stop offset="95%" stopColor="hsl(38, 92%, 50%)" stopOpacity={0.02} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={1} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} width={28} />
+                      <ChartTooltip content={<ChartTooltipContent />} cursor={{ stroke: "hsl(var(--border))" }} />
+                      <Area type="monotone" dataKey="present" stackId="1" stroke="hsl(142, 70%, 40%)" fill="url(#fillPresent)" strokeWidth={2} />
+                      <Area type="monotone" dataKey="late" stackId="1" stroke="hsl(38, 92%, 50%)" fill="url(#fillLate)" strokeWidth={2} />
+                      <ChartLegend content={<ChartLegendContent nameKey="name" className="text-[12px]" />} verticalAlign="bottom" />
+                    </AreaChart>
+                  </ChartContainer>
+                </div>
               </div>
 
               {/* Project health */}
-              <div className="bg-background p-4">
-                <p className="text-[13px] font-medium mb-1">Project health</p>
-                <p className="text-[12px] text-muted-foreground mb-4">Task completion rate per project</p>
-                <ChartContainer config={projectHealthConfig} className="h-[220px] w-full">
-                  <BarChart data={projectHealth} layout="vertical" margin={{ left: 8, right: 8 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" horizontal={false} />
-                    <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Bar dataKey="completion" radius={0}>
-                      {projectHealth.map((e, i) => <Cell key={i} {...getFill(e.fill)} />)}
-                    </Bar>
-                  </BarChart>
-                </ChartContainer>
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Project health</p>
+                  <p className="text-[10px] text-muted-foreground">completion per project</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={projectHealthConfig} className="h-[260px] w-full">
+                    <BarChart data={projectHealth} layout="vertical" margin={{ left: 8, right: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" horizontal={false} />
+                      <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <ChartTooltip content={<ChartTooltipContent />} cursor={{ fill: "hsl(var(--muted))" }} />
+                      <Bar dataKey="completion" radius={[0, 4, 4, 0]} maxBarSize={16}>
+                        {projectHealth.map((e, i) => <Cell key={i} fill={e.fill} />)}
+                      </Bar>
+                    </BarChart>
+                  </ChartContainer>
+                </div>
               </div>
 
               {/* Open vs resolved */}
-              <div className="bg-background p-4">
-                <p className="text-[13px] font-medium mb-1">Issue open vs resolved</p>
-                <p className="text-[12px] text-muted-foreground mb-4">Cumulative counts over the last 30 days</p>
-                <ChartContainer config={openVsResolvedConfig} className="h-[220px] w-full">
-                  <AreaChart data={openVsResolved}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={4} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Area type="monotone" dataKey="open" stackId="1" stroke="hsl(0, 72%, 51%)" fill={`url(#${neonPatternId("hsl(0, 72%, 51%)")})`} fillOpacity={1} strokeWidth={1.5} />
-                    <Area type="monotone" dataKey="resolved" stackId="1" stroke="hsl(142, 70%, 40%)" fill={`url(#${neonPatternId("hsl(142, 70%, 40%)")})`} fillOpacity={1} strokeWidth={1.5} />
-                  </AreaChart>
-                </ChartContainer>
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Issue open vs resolved</p>
+                  <p className="text-[10px] text-muted-foreground">last 30 days</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={openVsResolvedConfig} className="h-[220px] w-full">
+                    <AreaChart data={openVsResolved}>
+                      <defs>
+                        <linearGradient id="fillOpen" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="hsl(0, 72%, 51%)" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="hsl(0, 72%, 51%)" stopOpacity={0.02} />
+                        </linearGradient>
+                        <linearGradient id="fillResolved" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="hsl(142, 70%, 40%)" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="hsl(142, 70%, 40%)" stopOpacity={0.02} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={4} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} width={28} />
+                      <ChartTooltip content={<ChartTooltipContent />} cursor={{ stroke: "hsl(var(--border))" }} />
+                      <Area type="monotone" dataKey="open" stackId="1" stroke="hsl(0, 72%, 51%)" fill="url(#fillOpen)" strokeWidth={2} />
+                      <Area type="monotone" dataKey="resolved" stackId="1" stroke="hsl(142, 70%, 40%)" fill="url(#fillResolved)" strokeWidth={2} />
+                    </AreaChart>
+                  </ChartContainer>
+                </div>
               </div>
 
               {/* Issue status */}
-              <div className="bg-background p-4 lg:col-span-2">
-                <p className="text-[13px] font-medium mb-1">Issues by status</p>
-                <p className="text-[12px] text-muted-foreground mb-4">Distribution across the issue lifecycle</p>
-                <ChartContainer config={issueStatusConfig} className="h-[220px] w-full">
-                  <BarChart data={issueStatusData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis dataKey="status" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Bar dataKey="count" radius={0}>
-                      {issueStatusData.map((e, i) => <Cell key={i} {...getFill(e.fill)} />)}
-                    </Bar>
-                  </BarChart>
-                </ChartContainer>
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Issues by status</p>
+                  <p className="text-[10px] text-muted-foreground">across the lifecycle</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={issueStatusConfig} className="h-[220px] w-full">
+                    <BarChart data={issueStatusData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="status" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} width={28} />
+                      <ChartTooltip content={<ChartTooltipContent />} cursor={{ fill: "hsl(var(--muted))" }} />
+                      <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={42}>
+                        {issueStatusData.map((e, i) => <Cell key={i} fill={e.fill} />)}
+                      </Bar>
+                    </BarChart>
+                  </ChartContainer>
+                </div>
+              </div>
+
+              {/* Daily log activity */}
+              <div className="overflow-hidden rounded-md border border-border bg-card">
+                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                  <p className="text-[12px] font-medium">Daily log activity</p>
+                  <p className="text-[10px] text-muted-foreground">last 30 days · logs vs blockers</p>
+                </div>
+                <div className="p-3">
+                  <ChartContainer config={logActivityConfig} className="h-[220px] w-full">
+                    <BarChart data={logActivity} margin={{ left: 8, right: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={4} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} width={28} />
+                      <ChartTooltip content={<ChartTooltipContent />} cursor={{ fill: "hsl(var(--muted))" }} />
+                      <ChartLegend content={<ChartLegendContent nameKey="name" className="text-[12px]" />} verticalAlign="bottom" />
+                      <Bar dataKey="logs" fill="hsl(234, 55%, 60%)" radius={[4, 4, 0, 0]} maxBarSize={16} />
+                      <Bar dataKey="blockers" fill="hsl(0, 72%, 51%)" radius={[4, 4, 0, 0]} maxBarSize={16} />
+                    </BarChart>
+                  </ChartContainer>
+                </div>
               </div>
             </div>
           </div>

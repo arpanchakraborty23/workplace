@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## What this repo is
-React 18 + TypeScript + Vite single-page app ("Markom Workplace") built as a Lovable project. It's a Workplace / HRMS app with a sidebar covering WORKSPACE (Home, Tasks, Daily Logs), PROJECTS (Projects, Clients), COLLABORATION (Chat, Meetings, Files), PEOPLE (Employees, Attendance, Leave & WFH — role-gated to manager/admin), INSIGHTS (Analytics — role-gated), and SYSTEM (Settings). Routes: `/home`, `/tasks`, `/projects`, `/projects/:id`, `/logs`, `/clients`, `/clients/:id`, `/chat`, `/files`, `/meetings`, `/team`, `/attendance`, `/leaves`, `/analytics`, `/settings`, `/auth`, `/`.
+React 18 + TypeScript + Vite single-page app ("Markom Workplace") built as a Lovable project. It's a Workplace / HRMS app with a sidebar covering WORKSPACE (Home, Analytics, Tasks, Worksheet — a personal, table-first daily work log with multi-time entries), PROJECTS (Projects, Clients), COLLABORATION (Chat, Meetings, Files), PEOPLE (Employees, Attendance, Leave & WFH — role-gated to manager/admin), and SYSTEM (Settings). Routes: `/home`, `/analytics`, `/tasks`, `/projects`, `/projects/:id`, `/logs`, `/clients`, `/clients/:id`, `/chat`, `/files`, `/meetings`, `/team`, `/attendance`, `/leaves`, `/settings`, `/auth`, `/`.
 
 The old Bug Tracker is **removed from the sidebar and routes**; `src/pages/{Dashboard,BugList,BugCreate,BugDetail}.tsx` and the `bugs`/`comments`/`attachments`/`activity_log` tables in the type shims remain as unrouted dead code (kept so nothing else breaks).
 
@@ -23,12 +23,12 @@ The old Bug Tracker is **removed from the sidebar and routes**; `src/pages/{Dash
 - Env: `.env` at repo root, tracked in git. No Supabase keys. LiveKit keys (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`) are read by the token server; the frontend reads `VITE_TOKEN_SERVER_URL` (defaults to `http://localhost:7881`).
 
 ## Auth
-- Auth is local-only for now: `AuthContext` (`src/contexts/AuthContext.tsx`) drives `user`/`session` from `supabase.auth`, which persists a mock session to `localStorage`. `signIn`/`signUp` accept any email/password and create a local session; the mock seeds a demo **admin** role in `user_roles` on sign-in (so `isAdmin`/`isManager` are true in demo, showing the role-gated PEOPLE/INSIGHTS/Clients sections). Same exported interface as before (`user`, `profile`, `roles`, `isAdmin`, `isManager`, `signIn`, `signUp`, `signOut`, `refreshProfile`).
+- Auth is local-only for now: `AuthContext` (`src/contexts/AuthContext.tsx`) drives `user`/`session` from `supabase.auth`, which persists a mock session to `localStorage`. `signIn`/`signUp` accept any email/password and create a local session; the mock seeds a demo **admin** role in `user_roles` on sign-in (so `isAdmin`/`isManager` are true in demo, showing the role-gated PEOPLE/Clients sections). Same exported interface as before (`user`, `profile`, `roles`, `isAdmin`, `isManager`, `signIn`, `signUp`, `signOut`, `refreshProfile`).
 - No Google OAuth (the `lovable.auth` / `@lovable.dev/cloud-auth-js` integration was removed from `src/pages/Auth.tsx`).
 - RBAC tables (`user_roles` etc.) no longer exist in a real DB; the type shims still declare them so page code compiles.
 
 ## Routing & UI conventions
-- Routes: `src/App.tsx`. Nav groups: `navGroups` in `src/components/AppSidebar.tsx` — add new pages to **both**. Groups/items can carry a `roles` array (`["admin", "manager"]`) to role-gate them (Clients item, PEOPLE group, INSIGHTS group). Protected pages wrap children in `<ProtectedRoute />` (redirects to `/auth`).
+- Routes: `src/App.tsx`. Nav groups: `navGroups` in `src/components/AppSidebar.tsx` — add new pages to **both**. Groups/items can carry a `roles` array (`["admin", "manager"]`) to role-gate them (Clients item, PEOPLE group). Protected pages wrap children in `<ProtectedRoute />` (redirects to `/auth`).
 - UI: shadcn/ui (slate base, CSS variables), dark theme default via `next-themes`. Tailwind adds `success`, `warning`, `info`, `sidebar-*`, `severity-*` colors.
 - Existing workplace pages use a dense style: tiny text (`text-[11px]`–`text-[13px]`), uppercase micro-labels, and the shared `PageShell` / `StatCard` / `SectionCard` / `Chip` / `EmptyState` components from `src/components/workplace/PageShell.tsx`. Reuse these rather than building new layout primitives.
 - Data access pattern: pages call `supabase.from(...)` directly in `useEffect` and type rows as `Tables<"table">` (TanStack Query, react-hook-form, and zod are installed but largely unused). Shared helpers like `todayISO()`, `fmtTime()`, status labels live in `src/hooks/use-workplace.ts`.

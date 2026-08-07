@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { useDirectory, TASK_STATUS_LABELS } from "@/hooks/use-workplace";
+import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPE_LABELS, TASK_TYPES, PRIORITIES } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -10,7 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, UserPlus, X, Download, Upload, Bug, CheckCircle2 } from "lucide-react";
+import { Loader2, UserPlus, X, Download, Upload, Bug, CheckCircle2, Plus } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 
@@ -36,6 +36,10 @@ export default function ProjectDetail() {
   const [issueAssignee, setIssueAssignee] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [taskForm, setTaskForm] = useState({
+    title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none",
+  });
 
   const load = async () => {
     if (!id) return;
@@ -134,6 +138,37 @@ export default function ProjectDetail() {
     load();
   };
 
+  const isMember = !!user && members.some((m) => m.user_id === user.id);
+  const canManageTasks = isManager || isMember;
+
+  const moveTask = async (task: Tables<"tasks">, status: string) => {
+    await supabase.from("tasks").update({ status, updated_at: new Date().toISOString() }).eq("id", task.id);
+    load();
+  };
+
+  const createTask = async () => {
+    if (!id || !user || !taskForm.title.trim()) return toast.error("Title is required");
+    await supabase.from("tasks").insert({
+      project_id: id,
+      created_by: user.id,
+      title: taskForm.title.trim(),
+      priority: taskForm.priority,
+      status: taskForm.status,
+      task_type: taskForm.task_type,
+      assigned_to: taskForm.assigned_to === "none" ? null : taskForm.assigned_to,
+      description: "",
+    });
+    setTaskOpen(false);
+    setTaskForm({ title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none" });
+    toast.success("Task created");
+    load();
+  };
+
+  const assignTask = async (task: Tables<"tasks">, assigned_to: string) => {
+    await supabase.from("tasks").update({ assigned_to: assigned_to === "none" ? null : assigned_to, updated_at: new Date().toISOString() }).eq("id", task.id);
+    load();
+  }
+
   if (loading) return <PageShell title="Project"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></PageShell>;
   if (!project) return <PageShell title="Project"><EmptyState text="Project not found." /></PageShell>;
 
@@ -189,18 +224,102 @@ export default function ProjectDetail() {
           )}
         </SectionCard>
 
-        <SectionCard title="Tasks" action={<Link to="/tasks" className="text-[11px] text-primary hover:underline">Manage</Link>}>
-          {tasks.length === 0 ? <EmptyState text="No tasks on this project." /> : (
-            <div className="space-y-1">
-              {tasks.map((t) => (
-                <div key={t.id} className="flex items-center justify-between rounded px-2 py-1.5 hover:bg-muted">
-                  <span className="text-[12px] truncate">{t.title}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[10px] text-muted-foreground">{nameOf(t.assigned_to)}</span>
-                    <Chip tone={t.status === "done" ? "success" : t.status === "blocked" ? "destructive" : "info"}>{TASK_STATUS_LABELS[t.status]}</Chip>
+        <SectionCard
+          title="Tasks"
+          action={
+            canManageTasks ? (
+              <Dialog open={taskOpen} onOpenChange={setTaskOpen}>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="outline" className="h-6 text-[11px] gap-1">
+                    <Plus className="h-3 w-3" /> New Task
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="sm:max-w-md">
+                  <DialogHeader>
+                    <DialogTitle className="text-[14px]">Add project task</DialogTitle>
+                  </DialogHeader>
+                  <div className="space-y-3">
+                    <Input placeholder="Task title" value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} className="h-8 text-[12px]" />
+                    <div className="grid grid-cols-2 gap-3">
+                      <Select value={taskForm.status} onValueChange={(v) => setTaskForm({ ...taskForm, status: v })}>
+                        <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {TASK_STATUSES.map((s) => <SelectItem key={s} value={s} className="text-[12px]">{TASK_STATUS_LABELS[s]}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <Select value={taskForm.priority} onValueChange={(v) => setTaskForm({ ...taskForm, priority: v })}>
+                        <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {PRIORITIES.map((p) => <SelectItem key={p} value={p} className="text-[12px]">{p}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <Select value={taskForm.task_type} onValueChange={(v) => setTaskForm({ ...taskForm, task_type: v })}>
+                        <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {TASK_TYPES.map((t) => <SelectItem key={t} value={t} className="text-[12px]">{TASK_TYPE_LABELS[t]}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <Select value={taskForm.assigned_to} onValueChange={(v) => setTaskForm({ ...taskForm, assigned_to: v })}>
+                        <SelectTrigger className="h-8 text-[12px]"><SelectValue placeholder="Assign to" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none" className="text-[12px]">Unassigned</SelectItem>
+                          {(members.length ? members.map((m) => m.user_id) : people.map((p) => p.user_id)).map((uid) => (
+                            <SelectItem key={uid} value={uid} className="text-[12px]">{nameOf(uid)}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
                   </div>
-                </div>
-              ))}
+                  <DialogFooter>
+                    <Button size="sm" className="h-7 text-[12px]" onClick={createTask}>Create</Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            ) : undefined
+          }
+        >
+          {tasks.length === 0 ? <EmptyState text="No tasks on this project." /> : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {TASK_STATUSES.map((s) => {
+                const col = tasks.filter((t) => t.status === s);
+                return (
+                  <div key={s} className="rounded-md border border-border bg-muted/30 p-2">
+                    <div className="flex items-center justify-between px-1 pb-2">
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{TASK_STATUS_LABELS[s]}</span>
+                      <span className="rounded bg-muted px-1.5 text-[10px] text-muted-foreground">{col.length}</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {col.length === 0 && <div className="px-1 py-2 text-[10px] text-muted-foreground">No tasks</div>}
+                      {col.map((t) => (
+                        <div key={t.id} className="rounded-md border border-border bg-card p-2">
+                          <div className="text-[12px] leading-snug">{t.title}</div>
+                          <div className="mt-1.5 flex items-center justify-between gap-1">
+                            {canManageTasks ? (
+                              <Select value={t.assigned_to || "none"} onValueChange={(v) => assignTask(t, v)}>
+                                <SelectTrigger className="h-6 text-[10px] w-24"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="none" className="text-[12px]">Unassigned</SelectItem>
+                                  {(members.filter((m) => m.user_id !== t.assigned_to).map((m) => m.user_id)).map((uid) => (
+                                    <SelectItem key={uid} value={uid} className="text-[12px]">{nameOf(uid)}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground truncate">{nameOf(t.assigned_to)}</span>
+                            )}
+                            <Chip tone={t.task_type ? "info" : "muted"}>{t.task_type ? TASK_TYPE_LABELS[t.task_type] : "Task"}</Chip>
+                          </div>
+                          {canManageTasks && s !== "done" && (
+                            <Button size="sm" variant="ghost" className="mt-1.5 h-5 w-full text-[10px] text-muted-foreground" onClick={() => moveTask(t, s === "todo" ? "in_progress" : s === "in_progress" ? "done" : "in_progress")}>
+                              {s === "todo" ? "Start" : s === "in_progress" ? "Complete" : "Reopen"}
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </SectionCard>

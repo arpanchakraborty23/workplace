@@ -2,6 +2,16 @@ import { ReactNode } from "react";
 import { AppLayout } from "@/components/AppLayout";
 import { cn } from "@/lib/utils";
 
+const toneText = {
+  primary: "text-primary",
+  success: "text-success",
+  warning: "text-warning",
+  destructive: "text-destructive",
+  info: "text-info",
+} as const;
+
+export type Tone = keyof typeof toneText;
+
 export function PageShell({
   title,
   actions,
@@ -30,29 +40,52 @@ export function StatCard({
   hint,
   icon: Icon,
   tone = "primary",
+  delta,
+  deltaTone,
 }: {
   label: string;
   value: ReactNode;
   hint?: string;
   icon?: React.ComponentType<{ className?: string }>;
-  tone?: "primary" | "success" | "warning" | "destructive" | "info";
+  tone?: Tone;
+  delta?: string;
+  deltaTone?: "up" | "down";
 }) {
-  const toneClass = {
-    primary: "text-primary",
-    success: "text-success",
-    warning: "text-warning",
-    destructive: "text-destructive",
-    info: "text-info",
-  }[tone];
-
   return (
-    <div className="rounded-md border border-border bg-card p-3">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</span>
-        {Icon && <Icon className={cn("h-3.5 w-3.5", toneClass)} />}
+    <div className="flex flex-col justify-between px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
+        {Icon && <Icon className={cn("h-3.5 w-3.5 text-muted-foreground")} />}
       </div>
-      <div className={cn("mt-1.5 text-[22px] font-medium leading-none", toneClass)}>{value}</div>
+      <div className="mt-1.5">
+        <span className={cn("text-[22px] font-medium leading-none", toneText[tone])}>{value}</span>
+        {delta && (
+          <span
+            className={cn(
+              "ml-2 align-middle text-[11px] font-medium",
+              deltaTone === "down" ? "text-destructive" : "text-success",
+            )}
+          >
+            {deltaTone === "down" ? "▼" : "▲"} {delta}
+          </span>
+        )}
+      </div>
       {hint && <div className="mt-1 text-[11px] text-muted-foreground">{hint}</div>}
+    </div>
+  );
+}
+
+/** Table-style KPI strip: one bordered row of StatCard cells with thin dividers. */
+export function KpiStrip({ cells, className }: { cells: ReactNode[]; className?: string }) {
+  return (
+    <div className={cn("overflow-hidden rounded-md border border-border bg-card", className)}>
+      <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-border">
+        {cells.map((c, i) => (
+          <div key={i} className="min-w-0 border-border">
+            {c}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -99,8 +132,8 @@ export function SectionCard({
   className?: string;
 }) {
   return (
-    <div className={cn("rounded-md border border-border bg-card", className)}>
-      <div className="flex items-center justify-between border-b border-border px-3 h-9">
+    <div className={cn("overflow-hidden rounded-md border border-border bg-card", className)}>
+      <div className="flex items-center justify-between border-b border-border bg-muted/30 px-3 h-9">
         <h2 className="text-[12px] font-medium">{title}</h2>
         {action}
       </div>

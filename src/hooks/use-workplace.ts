@@ -59,6 +59,27 @@ export const TASK_STATUS_COLORS: Record<string, string> = {
   done: "hsl(var(--success))",
 };
 
+export const TASK_TYPES = ["engineering", "design", "marketing", "sales", "hr", "operations"] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export const TASK_TYPE_LABELS: Record<string, string> = {
+  engineering: "Engineering",
+  design: "Design",
+  marketing: "Marketing",
+  sales: "Sales",
+  hr: "HR / Admin",
+  operations: "Operations",
+};
+
+export const TASK_TYPE_COLORS: Record<string, string> = {
+  engineering: "hsl(var(--info))",
+  design: "hsl(280, 60%, 55%)",
+  marketing: "hsl(25, 95%, 53%)",
+  sales: "hsl(142, 70%, 40%)",
+  hr: "hsl(234, 55%, 60%)",
+  operations: "hsl(38, 92%, 50%)",
+};
+
 export const PRIORITIES = ["low", "medium", "high"] as const;
 export const PRIORITY_LABELS: Record<string, string> = {
   low: "Low",

@@ -4,8 +4,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, todayISO, fmtTime, TASK_STATUS_LABELS } from "@/hooks/use-workplace";
-import { PageShell, StatCard, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
+import { PageShell, StatCard, KpiStrip, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
+import {
+  Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
+} from "@/components/ui/table";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid } from "recharts";
 import {
   CheckSquare,
   Clock,
@@ -30,17 +35,19 @@ export default function Home() {
   const [balances, setBalances] = useState<Tables<"leave_balances">[]>([]);
   const [presentToday, setPresentToday] = useState(0);
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
+  const [myAttendance, setMyAttendance] = useState<Tables<"attendance">[]>([]);
 
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      const [t, m, p, b, a, pr] = await Promise.all([
+      const [t, m, p, b, a, pr, ah] = await Promise.all([
         supabase.from("tasks").select("*").eq("assigned_to", user.id).neq("status", "done").order("due_date"),
         supabase.from("meetings").select("*").gte("scheduled_at", new Date().toISOString()).order("scheduled_at").limit(5),
         supabase.from("leave_requests").select("*").eq("status", "pending"),
         supabase.from("leave_balances").select("*").eq("user_id", user.id),
         supabase.from("attendance").select("id").eq("work_date", todayISO()),
         supabase.from("projects").select("*").eq("status", "active"),
+        supabase.from("attendance").select("*").eq("user_id", user.id).order("work_date", { ascending: false }).limit(14),
       ]);
       setTasks(t.data || []);
       setMeetings(m.data || []);
@@ -48,6 +55,7 @@ export default function Home() {
       setBalances(b.data || []);
       setPresentToday((a.data || []).length);
       setProjects(pr.data || []);
+      setMyAttendance((ah.data || []).reverse());
     };
     load();
   }, [user]);
@@ -62,17 +70,30 @@ export default function Home() {
   const dueToday = tasks.filter((t) => t.due_date && t.due_date <= todayISO()).length;
   const leaveLeft = balances.reduce((s, b) => s + (Number(b.total) - Number(b.used)), 0);
 
+  const attendanceTrend = useMemo(() => {
+    return myAttendance.map((a) => ({
+      date: a.work_date.slice(5),
+      check_in: a.check_in ? fmtTime(a.check_in) : "—",
+      hours: a.check_in && a.check_out
+        ? Math.round(((new Date(a.check_out).getTime() - new Date(a.check_in).getTime()) / 3600000) * 10) / 10
+        : 0,
+    }));
+  }, [myAttendance]);
+
+  const attendanceChartConfig: ChartConfig = {
+    hours: { label: "Hours", color: "hsl(var(--primary))" },
+  };
+
   return (
     <PageShell title="Home">
-      <div>
-        <h2 className="text-[18px] font-medium">
-          {greeting}, {profile?.full_name?.split(" ")[0] || "there"}
-        </h2>
-        <p className="text-[12px] text-muted-foreground">Here's what's happening in your workplace today.</p>
-      </div>
-
-      {/* Quick actions */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-[18px] font-medium">
+            {greeting}, {profile?.full_name?.split(" ")[0] || "there"}
+          </h2>
+          <p className="text-[12px] text-muted-foreground">Here's what's happening in your workplace today.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
         {today?.check_in && !today?.check_out ? (
           <Button size="sm" variant="outline" className="h-9 text-[12px] gap-1.5" onClick={checkOut}>
             <LogOut className="h-3.5 w-3.5" /> Check Out
@@ -98,27 +119,47 @@ export default function Home() {
         <Button asChild size="sm" variant="outline" className="h-9 text-[12px] gap-1.5">
           <Link to="/meetings"><Video className="h-3.5 w-3.5" /> Start Meeting</Link>
         </Button>
+        </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="Tasks Due Today" value={dueToday} hint={`${tasks.length} open in total`} icon={CheckSquare} tone="warning" />
-        <StatCard
-          label="Attendance"
-          value={today?.check_in ? fmtTime(today.check_in) : "Not in"}
-          hint={today?.check_out ? `Out ${fmtTime(today.check_out)}` : today?.status ? `Status: ${today.status}` : "Check in to start"}
-          icon={Clock}
-          tone={today?.check_in ? "success" : "primary"}
-        />
-        <StatCard label="Leave Balance" value={leaveLeft} hint="days remaining" icon={CalendarDays} tone="info" />
-        <StatCard
-          label={isManager ? "Pending Approvals" : "Team Present"}
-          value={isManager ? pending.length : presentToday}
-          hint={isManager ? "awaiting your action" : "checked in today"}
-          icon={Users}
-          tone="primary"
-        />
-      </div>
+      {/* KPI strip */}
+      <KpiStrip
+        cells={[
+          <StatCard label="Tasks Due Today" value={dueToday} hint={`${tasks.length} open in total`} icon={CheckSquare} tone="warning" />,
+          <StatCard
+            label="Attendance"
+            value={today?.check_in ? fmtTime(today.check_in) : "Not in"}
+            hint={today?.check_out ? `Out ${fmtTime(today.check_out)}` : today?.status ? `Status: ${today.status}` : "Check in to start"}
+            icon={Clock}
+            tone={today?.check_in ? "success" : "primary"}
+          />,
+          <StatCard label="Leave Balance" value={leaveLeft} hint="days remaining" icon={CalendarDays} tone="info" />,
+          <StatCard
+            label={isManager ? "Pending Approvals" : "Team Present"}
+            value={isManager ? pending.length : presentToday}
+            hint={isManager ? "awaiting your action" : "checked in today"}
+            icon={Users}
+            tone="primary"
+          />,
+        ]}
+      />
+
+      {/* Charts row */}
+      <SectionCard title="My attendance hours" action={<span className="text-[11px] text-muted-foreground">last {attendanceTrend.length} days</span>}>
+        {attendanceTrend.length === 0 ? (
+          <EmptyState text="No attendance records yet." />
+        ) : (
+          <ChartContainer config={attendanceChartConfig} className="h-44 w-full">
+            <LineChart data={attendanceTrend}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={2} stroke="hsl(var(--muted-foreground))" />
+              <YAxis allowDecimals tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
+              <ChartTooltip content={<ChartTooltipContent />} />
+              <Line type="monotone" dataKey="hours" stroke="hsl(var(--primary))" strokeWidth={1.5} dot={{ r: 2 }} />
+            </LineChart>
+          </ChartContainer>
+        )}
+      </SectionCard>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
@@ -128,25 +169,30 @@ export default function Home() {
           {tasks.length === 0 ? (
             <EmptyState text="No open tasks. Nice." />
           ) : (
-            <div className="space-y-1.5">
-              {tasks.slice(0, 6).map((t) => (
-                <Link
-                  key={t.id}
-                  to="/tasks"
-                  className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-muted"
-                >
-                  <div className="min-w-0">
-                    <div className="text-[12px] truncate">{t.title}</div>
-                    <div className="text-[10px] text-muted-foreground">
-                      {TASK_STATUS_LABELS[t.status]} {t.due_date ? `· due ${t.due_date}` : ""}
-                    </div>
-                  </div>
-                  <Chip tone={t.priority === "high" ? "destructive" : t.priority === "medium" ? "warning" : "muted"}>
-                    {t.priority}
-                  </Chip>
-                </Link>
-              ))}
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="text-[11px]">Task</TableHead>
+                  <TableHead className="text-[11px]">Status</TableHead>
+                  <TableHead className="text-[11px]">Due</TableHead>
+                  <TableHead className="text-[11px] w-20">Priority</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {tasks.slice(0, 6).map((t) => (
+                  <TableRow key={t.id} className="cursor-pointer" onClick={() => (window.location.href = "/tasks")}>
+                    <TableCell className="text-[12px]">{t.title}</TableCell>
+                    <TableCell className="text-[11px] text-muted-foreground">{TASK_STATUS_LABELS[t.status]}</TableCell>
+                    <TableCell className="text-[11px] text-muted-foreground">{t.due_date || "—"}</TableCell>
+                    <TableCell>
+                      <Chip tone={t.priority === "high" ? "destructive" : t.priority === "medium" ? "warning" : "muted"}>
+                        {t.priority}
+                      </Chip>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </SectionCard>
 
@@ -157,23 +203,30 @@ export default function Home() {
           {meetings.length === 0 ? (
             <EmptyState text="Nothing scheduled." />
           ) : (
-            <div className="space-y-1.5">
-              {meetings.map((m) => (
-                <div key={m.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-muted">
-                  <div className="min-w-0">
-                    <div className="text-[12px] truncate">{m.title}</div>
-                    <div className="text-[10px] text-muted-foreground">
-                      {new Date(m.scheduled_at).toLocaleString()} · {nameOf(m.created_by)}
-                    </div>
-                  </div>
-                  {m.meeting_link && (
-                    <a href={m.meeting_link} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline">
-                      Join
-                    </a>
-                  )}
-                </div>
-              ))}
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="text-[11px]">Meeting</TableHead>
+                  <TableHead className="text-[11px]">When</TableHead>
+                  <TableHead className="text-[11px]">Host</TableHead>
+                  <TableHead className="text-[11px] w-12"></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {meetings.map((m) => (
+                  <TableRow key={m.id}>
+                    <TableCell className="text-[12px]">{m.title}</TableCell>
+                    <TableCell className="text-[11px] text-muted-foreground">{new Date(m.scheduled_at).toLocaleString()}</TableCell>
+                    <TableCell className="text-[11px] text-muted-foreground">{nameOf(m.created_by)}</TableCell>
+                    <TableCell>
+                      {m.meeting_link && (
+                        <a href={m.meeting_link} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline">Join</a>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </SectionCard>
 
@@ -184,14 +237,22 @@ export default function Home() {
           {projects.length === 0 ? (
             <EmptyState text="No active projects yet." />
           ) : (
-            <div className="space-y-1.5">
-              {projects.slice(0, 6).map((p) => (
-                <Link key={p.id} to={`/projects/${p.id}`} className="flex items-center justify-between rounded px-2 py-1.5 hover:bg-muted">
-                  <span className="text-[12px] truncate">{p.name}</span>
-                  <span className="text-[10px] text-muted-foreground">{p.client_name || "Internal"}</span>
-                </Link>
-              ))}
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="text-[11px]">Project</TableHead>
+                  <TableHead className="text-[11px]">Client</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {projects.slice(0, 6).map((p) => (
+                  <TableRow key={p.id} className="cursor-pointer" onClick={() => (window.location.href = `/projects/${p.id}`)}>
+                    <TableCell className="text-[12px]">{p.name}</TableCell>
+                    <TableCell className="text-[11px] text-muted-foreground">{p.client_name || "Internal"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </SectionCard>
 
@@ -199,24 +260,27 @@ export default function Home() {
           title={isManager ? "Approvals Waiting" : "My Leave Requests"}
           action={<Link to="/approvals" className="text-[11px] text-primary hover:underline">Open inbox</Link>}
         >
-          {pending.filter((r) => (isManager ? true : r.user_id === user?.id)).length === 0 ? (
+          {(isManager ? pending : pending.filter((r) => r.user_id === user?.id)).length === 0 ? (
             <EmptyState text="Nothing pending." />
           ) : (
-            <div className="space-y-1.5">
-              {pending
-                .filter((r) => (isManager ? true : r.user_id === user?.id))
-                .slice(0, 6)
-                .map((r) => (
-                  <div key={r.id} className="flex items-center justify-between rounded px-2 py-1.5 hover:bg-muted">
-                    <span className="text-[12px] truncate">
-                      {nameOf(r.user_id)} · {r.is_wfh ? "WFH" : "Leave"}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">
-                      {r.from_date} → {r.to_date}
-                    </span>
-                  </div>
-                ))}
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="text-[11px]">Request</TableHead>
+                  <TableHead className="text-[11px]">Dates</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(isManager ? pending : pending.filter((r) => r.user_id === user?.id))
+                  .slice(0, 6)
+                  .map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="text-[12px]">{nameOf(r.user_id)} · {r.is_wfh ? "WFH" : "Leave"}</TableCell>
+                      <TableCell className="text-[11px] text-muted-foreground">{r.from_date} → {r.to_date}</TableCell>
+                    </TableRow>
+                  ))}
+              </TableBody>
+            </Table>
           )}
         </SectionCard>
       </div>

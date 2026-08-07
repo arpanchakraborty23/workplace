@@ -409,6 +409,38 @@ export type Database = {
           },
         ]
       }
+      log_entries: {
+        Row: {
+          id: string
+          log_id: string
+          time: string
+          description: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          log_id: string
+          time: string
+          description: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          log_id?: string
+          time?: string
+          description?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "log_entries_log_id_fkey"
+            columns: ["log_id"]
+            isOneToOne: false
+            referencedRelation: "daily_logs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       employee_documents: {
         Row: {
           created_at: string
@@ -977,6 +1009,7 @@ export type Database = {
           project_id: string | null
           status: string
           title: string
+          task_type: string | null
           updated_at: string
         }
         Insert: {
@@ -991,6 +1024,7 @@ export type Database = {
           project_id?: string | null
           status?: string
           title: string
+          task_type?: string | null
           updated_at?: string
         }
         Update: {
@@ -1005,6 +1039,7 @@ export type Database = {
           project_id?: string | null
           status?: string
           title?: string
+          task_type?: string | null
           updated_at?: string
         }
         Relationships: [
