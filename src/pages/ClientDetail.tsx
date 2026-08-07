@@ -1,74 +1,338 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
-import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
+import { useAuth } from "@/contexts/AuthContext";
+import { PageShell, SectionCard, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
-import { Loader2, FolderKanban, Mail, Building2 } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useDirectory, initials, PRIORITIES } from "@/hooks/use-workplace";
+import { Loader2, FolderKanban, Mail, Building2, MapPin, Phone, Plus, FileText, CalendarDays, Flag, UserRound, Upload, Download } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
+import { toast } from "sonner";
 
 type Client = Tables<"clients">;
 type Project = Tables<"projects">;
+type FileRow = Tables<"workplace_files">;
 
 const statusTone = (s: string): "success" | "warning" | "muted" =>
   s === "active" ? "success" : s === "on-hold" ? "warning" : "muted";
 
+const clientTone = (s?: string | null): "success" | "info" | "muted" =>
+  s === "active" ? "success" : s === "prospect" ? "info" : "muted";
+
+const formattedBudget = (b?: number | null) =>
+  b ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(b) : "";
+
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
+  const { user, isManager } = useAuth();
+  const { people, nameOf } = useDirectory();
   const [client, setClient] = useState<Client | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [filesByProject, setFilesByProject] = useState<Record<string, FileRow[]>>({});
+  const [clientFiles, setClientFiles] = useState<FileRow[]>([]);
+const [uploading, setUploading] = useState(false);
+  const [docFiles, setDocFiles] = useState<File[]>([]);
   const [loading, setLoading] = useState(true);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", description: "", status: "active", priority: "medium", lead_id: "none", budget: "", notes: "", start_date: "", end_date: "" });
 
-  useEffect(() => {
-    const load = async () => {
-      if (!id) return;
-      const [c, p] = await Promise.all([
-        supabase.from("clients").select("*").eq("id", id).maybeSingle(),
-        supabase.from("projects").select("*").eq("client_id", id).order("created_at", { ascending: false }),
-      ]);
-      setClient(c.data);
-      setProjects(p.data || []);
-      setLoading(false);
-    };
+  const load = async () => {
+    if (!id) return;
+    const [c, p, f] = await Promise.all([
+      supabase.from("clients").select("*").eq("id", id).maybeSingle(),
+      supabase.from("projects").select("*").eq("client_id", id).order("created_at", { ascending: false }),
+      supabase.from("workplace_files").select("*").order("created_at", { ascending: false }),
+    ]);
+    setClient(c.data);
+    setProjects(p.data || []);
+    const files = f.data || [];
+    const grouped: Record<string, FileRow[]> = {};
+    files.forEach((row) => {
+      if (row.project_id) (grouped[row.project_id] = grouped[row.project_id] || []).push(row);
+    });
+    setFilesByProject(grouped);
+    setClientFiles(files.filter((row) => row.client_id === id));
+    setLoading(false);
+  };
+
+  useEffect(() => { load(); }, [id]);
+
+  const createProject = async () => {
+    if (!id || !form.name.trim()) return toast.error("Project name is required");
+    if (!user) return;
+    const { error } = await supabase.from("projects").insert({
+      name: form.name.trim(),
+      client_id: id,
+      client_name: client?.name ?? null,
+      description: form.description.trim() || null,
+      status: form.status,
+      priority: form.priority,
+      lead_id: form.lead_id === "none" ? null : form.lead_id,
+      budget: form.budget ? Number(form.budget) : null,
+      notes: form.notes.trim() || null,
+      start_date: form.start_date || null,
+      end_date: form.end_date || null,
+      created_by: user.id,
+    });
+    if (error) return toast.error(error.message);
+    toast.success("Project created");
+    setOpen(false);
+    setForm({ name: "", description: "", status: "active", priority: "medium", lead_id: "none", budget: "", notes: "", start_date: "", end_date: "" });
+    // Upload any doc files picked during creation to the new project.
+    if (docFiles.length && user) {
+      const find = await supabase.from("projects").select("id").eq("client_id", id).eq("name", form.name.trim()).order("created_at", { ascending: false }).maybeSingle();
+      const newProjectId = find.data?.id ?? null;
+      for (const file of docFiles) {
+        await upload(file, newProjectId);
+      }
+      setDocFiles([]);
+    }
     load();
-  }, [id]);
+  };
+
+const upload = async (file: File, projectId: string | null) => {
+    if (!user || !id) return;
+    setUploading(true);
+    const path = `${user.id}/${id}/${Date.now()}-${file.name}`;
+    const { error } = await supabase.storage.from("workplace-files").upload(path, file);
+    if (error) { setUploading(false); return toast.error(error.message); }
+    await supabase.from("workplace_files").insert({
+      client_id: id,
+      project_id: projectId,
+      task_id: null,
+      uploaded_by: user.id,
+      file_name: file.name,
+      file_path: path,
+      file_size: file.size,
+      mime_type: file.type,
+      version: 1,
+      visibility: "private",
+    });
+    setUploading(false);
+    toast.success("File uploaded (private — only you can see it until shared)");
+    load();
+  };
+
+  const download = async (path: string, name: string) => {
+    const { data, error } = await supabase.storage.from("workplace-files").createSignedUrl(path, 60);
+    if (error || !data) return toast.error("Could not open file");
+    const a = document.createElement("a");
+    a.href = data.signedUrl;
+    a.download = name;
+    a.target = "_blank";
+    a.click();
+  };
 
   if (loading) return <PageShell title="Client"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></PageShell>;
   if (!client) return <PageShell title="Client"><EmptyState text="Client not found." /></PageShell>;
 
+  const totalProjectFiles = Object.values(filesByProject).reduce((s, rows) => s + rows.length, 0);
+  const activeProjects = projects.filter((p) => p.status === "active").length;
+  const totalBudget = projects.reduce((s, p) => s + (p.budget || 0), 0);
+
   return (
-    <PageShell title={client.name}>
+    <PageShell
+      title={client.name}
+      actions={
+        isManager && (
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild>
+              <Button size="sm" className="h-7 text-[12px] gap-1.5"><Plus className="h-3.5 w-3.5" /> New Project</Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-lg">
+              <DialogHeader><DialogTitle className="text-[14px]">New project for {client.name}</DialogTitle></DialogHeader>
+              <div className="space-y-3">
+                <div>
+                  <Label className="text-[11px]">Name</Label>
+                  <Input className="h-8 text-[12px]" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Description</Label>
+                  <Textarea rows={2} className="text-[12px]" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-[11px]">Lead</Label>
+                    <Select value={form.lead_id} onValueChange={(v) => setForm({ ...form, lead_id: v })}>
+                      <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none" className="text-[12px]">Unassigned</SelectItem>
+                        {people.map((p) => <SelectItem key={p.user_id} value={p.user_id} className="text-[12px]">{p.full_name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">Budget</Label>
+                    <Input type="number" className="h-8 text-[12px]" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <Label className="text-[11px]">Priority</Label>
+                    <Select value={form.priority} onValueChange={(v) => setForm({ ...form, priority: v })}>
+                      <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {PRIORITIES.map((p) => <SelectItem key={p} value={p} className="text-[12px]">{p}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">Start date</Label>
+                    <Input type="date" className="h-8 text-[12px]" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">End date</Label>
+                    <Input type="date" className="h-8 text-[12px]" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-[11px]">Status</Label>
+                  <Select value={form.status} onValueChange={(v) => setForm({ ...form, status: v })}>
+                    <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active" className="text-[12px]">Active</SelectItem>
+                      <SelectItem value="on-hold" className="text-[12px]">On hold</SelectItem>
+                      <SelectItem value="completed" className="text-[12px]">Completed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-[11px]">Notes</Label>
+                  <Textarea rows={2} className="text-[12px]" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Project docs</Label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-border px-2.5 py-1.5 text-[11px] hover:bg-muted">
+                    <Upload className="h-3.5 w-3.5" /> Attach documents
+                    <input type="file" multiple className="hidden" onChange={(e) => setDocFiles(Array.from(e.target.files || []))} />
+                  </label>
+                  {docFiles.length > 0 && (
+                    <div className="mt-1.5 space-y-1 text-[10px]">
+                      {docFiles.map((f, i) => <div key={i} className="truncate">{f.name}</div>)}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <DialogFooter><Button size="sm" className="h-8 text-[12px]" onClick={createProject}>Create</Button></DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )
+      }
+    >
+      {/* Client identity card */}
       <div className="rounded-md border border-border bg-card p-3">
-        <div className="flex items-center gap-2">
-          <Building2 className="h-4 w-4 text-primary" />
-          <span className="text-[13px] font-medium">{client.name}</span>
-          {client.industry && <Chip tone="info">{client.industry}</Chip>}
+        <div className="flex items-center gap-3">
+          <Avatar className="h-9 w-9 shrink-0 rounded-md ring-1 ring-border">
+            {client.logo_url ? (
+              <AvatarImage src={client.logo_url} alt={client.name} className="object-cover" />
+            ) : (
+              <AvatarFallback className="rounded-md bg-primary/10 text-[12px] font-medium text-primary">{initials(client.name)}</AvatarFallback>
+            )}
+          </Avatar>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px] font-medium">{client.name}</span>
+              {client.status && <Chip tone={clientTone(client.status)}>{client.status}</Chip>}
+              {client.industry && <Chip tone="muted">{client.industry}</Chip>}
+            </div>
+            {client.contact_email ? (
+              <a href={`mailto:${client.contact_email}`} className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline">
+                <Mail className="h-3 w-3" /> {client.contact_email}
+              </a>
+            ) : (
+              <div className="text-[11px] text-muted-foreground">{client.contact_person || "No contact person"}</div>
+            )}
+          </div>
         </div>
-        <div className="mt-2 space-y-1 text-[11px] text-muted-foreground">
-          {client.contact_person && <div>{client.contact_person}</div>}
-          {client.contact_email && (
-            <a href={`mailto:${client.contact_email}`} className="inline-flex items-center gap-1 text-primary hover:underline">
-              <Mail className="h-3 w-3" /> {client.contact_email}
-            </a>
-          )}
-          {!client.contact_person && !client.contact_email && <div>No contact details.</div>}
+        <div className="mt-3 grid gap-1 rounded bg-muted/40 p-2 text-[11px] text-muted-foreground sm:grid-cols-2">
+          {client.contact_person && <div className="truncate">Contact · <span className="text-foreground">{client.contact_person}</span></div>}
+          {client.phone && <div className="truncate"><Phone className="mr-1 inline h-3 w-3" />{client.phone}</div>}
+          {client.address && <div className="truncate sm:col-span-2"><MapPin className="mr-1 inline h-3 w-3" />{client.address}</div>}
         </div>
+        {client.notes && <div className="mt-2 text-[11px] text-muted-foreground">{client.notes}</div>}
       </div>
 
+      {/* KPI strip */}
+      <KpiStrip
+        cells={[
+          <StatCard key="projects" label="Projects" value={projects.length} icon={FolderKanban} hint={`${activeProjects} active · ${projects.length - activeProjects} not active`} />,
+          <StatCard key="active" label="Active projects" value={activeProjects} icon={Flag} tone="success" hint="currently in flight" />,
+          <StatCard key="budget" label="Budget" value={formattedBudget(totalBudget) || "—"} icon={Building2} hint="across all projects" />,
+          <StatCard key="files" label="Files" value={clientFiles.length + totalProjectFiles} icon={FileText} hint={`${clientFiles.length} client · ${totalProjectFiles} project`} />,
+        ]}
+      />
+
+  {/* Files */}
+      <SectionCard
+        title={`Files (${clientFiles.length})`}
+        action={
+          <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1.5" disabled={uploading} onClick={() => document.getElementById("client-file-input")?.click()}>
+            <Upload className="h-3 w-3" /> {uploading ? "Uploading..." : "Upload document"}
+          </Button>
+        }
+      >
+        <input id="client-file-input" type="file" multiple className="hidden" onChange={(e) => Array.from(e.target.files || []).forEach((f) => upload(f, null))} />
+
+        {clientFiles.length === 0 ? <EmptyState text="No files for this client yet. Upload contracts, briefs, or documents." /> : (
+          <div className="space-y-1">
+            {clientFiles.map((f) => (
+              <div key={f.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-muted">
+                <div className="min-w-0">
+                  <div className="truncate text-[12px]">{f.file_name}</div>
+                  <div className="text-[10px] text-muted-foreground">v{f.version} · {(f.file_size / 1024).toFixed(0)} KB · {new Date(f.created_at).toLocaleDateString()}</div>
+                </div>
+                <button onClick={() => download(f.file_path, f.file_name)} className="shrink-0 text-muted-foreground hover:text-primary"><Download className="h-3.5 w-3.5" /></button>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+
+      {/* Projects */}
       <SectionCard
         title={`Projects (${projects.length})`}
         action={<Link to="/projects" className="text-[11px] text-primary hover:underline">All projects</Link>}
       >
-        {projects.length === 0 ? <EmptyState text="No projects linked to this client." /> : (
+        {projects.length === 0 ? <EmptyState text="No projects linked to this client yet. Use 'New Project' to add one." /> : (
           <div className="space-y-1">
-            {projects.map((p) => (
-              <Link key={p.id} to={`/projects/${p.id}`} className="flex items-center justify-between gap-2 rounded px-2 py-2 hover:bg-muted">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FolderKanban className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="text-[12px] truncate">{p.name}</span>
-                </div>
-                <Chip tone={statusTone(p.status)}>{p.status}</Chip>
-              </Link>
-            ))}
+            {projects.map((p) => {
+              const files = filesByProject[p.id] || [];
+              return (
+                <Link
+                  key={p.id}
+                  to={`/projects/${p.id}`}
+                  className="block rounded px-2 py-2 hover:bg-muted"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FolderKanban className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <span className="truncate text-[12px] font-medium">{p.name}</span>
+                      {p.priority && (
+                        <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${p.priority === "high" ? "bg-destructive/15 text-destructive" : p.priority === "critical" ? "bg-destructive/15 text-destructive" : p.priority === "medium" ? "bg-warning/15 text-warning" : "bg-muted text-muted-foreground"}`}>
+                          <Flag className="h-2.5 w-2.5" />{p.priority}
+                        </span>
+                      )}
+                    </div>
+                    <Chip tone={statusTone(p.status)}>{p.status}</Chip>
+                  </div>
+                  {p.description && <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{p.description}</p>}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
+                    {p.lead_id && <span className="inline-flex items-center gap-1"><UserRound className="h-2.5 w-2.5" /> {nameOf(p.lead_id)}</span>}
+                    {(p.start_date || p.end_date) && (
+                      <span className="inline-flex items-center gap-1"><CalendarDays className="h-2.5 w-2.5" /> {p.start_date || "—"} → {p.end_date || "Open"}</span>
+                    )}
+                    {formattedBudget(p.budget) && <span className="inline-flex items-center gap-1"><Building2 className="h-2.5 w-2.5" /> {formattedBudget(p.budget)}</span>}
+                    <span className="inline-flex items-center gap-1"><FileText className="h-2.5 w-2.5" /> {files.length} {files.length === 1 ? "file" : "files"}</span>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         )}
       </SectionCard>

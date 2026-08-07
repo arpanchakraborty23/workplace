@@ -265,9 +265,22 @@ export default function ProjectDetail() {
       file_size: file.size,
       mime_type: file.type,
       version: files.filter((f) => f.file_name === file.name).length + 1,
+      visibility: "private",
     });
     setUploading(false);
-    toast.success("File uploaded");
+    toast.success("File uploaded (private — only you can see it until shared)");
+    loadShell();
+  };
+
+  const visibleFiles = useMemo(() => {
+    if (!user) return files.filter((f) => f.visibility === "project" || f.visibility === "shared");
+    return files.filter((f) => f.visibility === "project" || f.visibility === "shared" || f.uploaded_by === user.id);
+  }, [files, user]);
+
+  const shareDoc = async (f: Tables<"workplace_files">) => {
+    if (!user || f.visibility === "project") return;
+    const { error } = await supabase.from("workplace_files").update({ visibility: "project" }).eq("id", f.id);
+    if (error) return toast.error(error.message);
     loadShell();
   };
 
@@ -280,6 +293,23 @@ export default function ProjectDetail() {
     a.target = "_blank";
     a.click();
   };
+
+  const openDoc = async (f: Tables<"workplace_files">) => {
+    // Prefer to render a viewable URL (images, PDFs, text). Falls back to download.
+    const { data } = await supabase.storage.from("workplace-files").createSignedUrl(f.file_path, 60);
+    const url = data?.signedUrl;
+    if (url) window.open(url, "_blank");
+    else download(f.file_path, f.file_name);
+  };
+
+  function docIcon(mime: string) {
+    if (mime?.startsWith("image")) return "🖼";
+    if (mime?.includes("pdf")) return "📄";
+    if (mime?.includes("spreadsheet") || mime?.includes("excel")) return "📊";
+    if (mime?.includes("word") || mime?.includes("msword")) return "📝";
+    if (mime?.includes("zip") || mime?.includes("compress")) return "🗜";
+    return "📎";
+  }
 
   const reportIssue = async () => {
     if (!id || !user || !issueTitle.trim()) return toast.error("Title is required");
@@ -429,6 +459,10 @@ export default function ProjectDetail() {
             {tasks.length > 0 && <span className="ml-1.5 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">{tasks.length}</span>}
           </TabsTrigger>
           <TabsTrigger value="meetings" className="text-[12px]">Meetings</TabsTrigger>
+          <TabsTrigger value="docs" className="text-[12px]">
+            Docs
+            {files.length > 0 && <span className="ml-1.5 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">{files.length}</span>}
+          </TabsTrigger>
         </TabsList>
 
         {/* ========================= OVERVIEW ========================= */}
@@ -477,7 +511,7 @@ export default function ProjectDetail() {
               </PropRow>
               <PropRow label="Team"><AvatarStack ids={members.map((m) => m.user_id)} nameOf={nameOf} max={5} /></PropRow>
               <PropRow label="Timeframe"><span>{project.start_date || "—"} → {project.end_date || "Open"}</span></PropRow>
-              <PropRow label="Files"><span>{files.length} attached</span></PropRow>
+              <PropRow label="Files"><span>{visibleFiles.length} visible of {files.length} attached</span></PropRow>
             </div>
           </div>
 
@@ -647,10 +681,10 @@ export default function ProjectDetail() {
               <div className="rounded-lg border border-border bg-card p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <h3 className="text-[12px] font-medium">Files</h3>
-                  <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-primary hover:underline">
+                  <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1.5" disabled={uploading} onClick={() => document.getElementById("project-file-input")?.click()}>
                     <Upload className="h-3 w-3" /> {uploading ? "Uploading..." : "Upload"}
-                    <input type="file" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-                  </label>
+                  </Button>
+                  <input id="project-file-input" type="file" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
                 </div>
                 {files.length === 0 ? <EmptyState text="No files yet." /> : (
                   <div className="space-y-1">
@@ -759,6 +793,50 @@ export default function ProjectDetail() {
               </div>
             )}
           </div>
+        </TabsContent>
+      {/* ========================= DOCS ========================= */}
+        <TabsContent value="docs" className="mt-4 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] text-muted-foreground">Project documents — architecture, diagrams, specs, proposals, and more. Click a document to open/view it.</p>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1.5" disabled={uploading} onClick={() => document.getElementById("project-doc-input")?.click()}>
+                <Upload className="h-3 w-3" /> {uploading ? "Uploading…" : "Upload document"}
+              </Button>
+              <input id="project-doc-input" type="file" multiple className="hidden" onChange={(e) => Array.from(e.target.files || []).forEach((f) => upload(f))} />
+            </div>
+          </div>
+          {visibleFiles.length === 0 ? <EmptyState text="No documents yet. Upload architecture diagrams, roadmaps, specs, etc." /> : (
+            <div className="divide-y divide-border overflow-hidden rounded-md border border-border">
+              {visibleFiles.map((f) => (
+                <div
+                  key={f.id}
+                  onClick={() => openDoc(f)}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-muted/60 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[14px]">{docIcon(f.mime_type || "")}</span>
+                      <span className="truncate text-[12px] font-medium">{f.file_name}</span>
+                      {f.visibility === "project" && <span className="text-[10px] text-muted-foreground">shared</span>}
+                    </div>
+                    <div className="truncate text-[10px] text-muted-foreground">
+                      {(f.file_size / 1024).toFixed(0)} KB · {nameOf(f.uploaded_by)} · {new Date(f.created_at).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {user?.id === f.uploaded_by && f.visibility !== "project" && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); shareDoc(f); }}
+                        className="shrink-0 text-[10px] text-primary hover:underline"
+                        title="Share with project"
+                      >Share</button>
+                    )}
+                    <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </TabsContent>
       </Tabs>
     </PageShell>

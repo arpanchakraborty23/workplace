@@ -346,16 +346,36 @@ function persistSession(session: MockAuthSession | null) {
 }
 
 function createProfile(user: MockAuthUser) {
-  // Replace any prior profile row for the same email so re-login doesn't
-  // leave orphaned duplicates in the directory.
-  const profiles = readRows<"profiles">("profiles").filter((p) => p.email !== user.email);
-  profiles.push({
+  // Reuse an existing profile for this email (preserving its user_id, role and
+  // reporting manager) so that admin-created accounts survive a later sign-in.
+  // Only seed a default `admin` role when this is a genuinely new profile.
+  const profiles = readRows<"profiles">("profiles");
+  const existing = profiles.find((p) => p.email === user.email);
+
+  if (existing) {
+    // Fill in any directory fields that were blanked for a freshly created account.
+    if (!existing.full_name) existing.full_name = user.user_metadata.full_name || user.email.split("@")[0] || "User";
+    existing.email = user.email;
+    existing.updated_at = new Date().toISOString();
+    writeRows("profiles", profiles);
+    // Re-seed role only if none exists yet.
+    const roles = readRows<"user_roles">("user_roles");
+    if (!roles.some((r) => r.user_id === existing.user_id)) {
+      roles.push({ id: uid(), user_id: existing.user_id, role: "admin" });
+      writeRows("user_roles", roles);
+    }
+    seedWorksheet(existing.user_id);
+    return;
+  }
+
+  const profilesList = profiles.filter((p) => p.email !== user.email);
+  profilesList.push({
     id: uid(),
     user_id: user.id,
     full_name: user.user_metadata.full_name || user.email.split("@")[0] || "User",
     email: user.email,
     department: "Engineering",
-    designation: "Admin",
+    designation: "Member",
     employment_type: "full-time",
     join_date: new Date().toISOString().slice(0, 10),
     avatar_url: null,
@@ -365,9 +385,9 @@ function createProfile(user: MockAuthUser) {
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   });
-  writeRows("profiles", profiles);
+  writeRows("profiles", profilesList);
 
-  // Demo admin role so role-gated sections are visible in the demo.
+  // Default admin role for the signing-in person (the demo admin).
   const roles = readRows<"user_roles">("user_roles").filter((r) => r.user_id !== user.id);
   roles.push({ id: uid(), user_id: user.id, role: "admin" });
   writeRows("user_roles", roles);
@@ -474,20 +494,25 @@ function seedDemoData() {
     created_at: now,
     updated_at: now,
   }));
+  // Reporting lines (indexes are stable: 0=Priya[Mgr], 1=Alex, 2=Sam, 3=Jordan, 4=Maya[Mgr]).
+  // Priya & Maya sit at the top of the org; everyone else reports into a manager.
+  teamProfiles[1].manager_id = teamProfiles[0].user_id;
+  teamProfiles[2].manager_id = teamProfiles[0].user_id;
+  teamProfiles[3].manager_id = teamProfiles[4].user_id;
   const teamRoles = teamProfiles.map((p) => ({ id: mkId(), user_id: p.user_id, role: colleagues.find((c) => c.full_name === p.full_name)!.role }));
 
   // Clients.
   const clients = [
-    { id: mkId(), name: "Acme Corp", contact_person: "Dana White", contact_email: "dana@acme.example", industry: "Retail", created_at: now },
-    { id: mkId(), name: "Northwind Ltd", contact_person: "Omar Farouk", contact_email: "omar@northwind.example", industry: "Logistics", created_at: now },
-    { id: mkId(), name: "Skyline Media", contact_person: "Lena Kim", contact_email: "lena@skyline.example", industry: "Media", created_at: now },
+    { id: mkId(), name: "Acme Corp", contact_person: "Dana White", contact_email: "dana@acme.example", phone: "+1 (415) 555-0134", industry: "Retail", address: "100 Market St, San Francisco, CA 94103", status: "active", notes: "Priority enterprise account; multi-region rollouts.", logo_url: null, created_at: now },
+    { id: mkId(), name: "Northwind Ltd", contact_person: "Omar Farouk", contact_email: "omar@northwind.example", phone: "+31 10 555 0188", industry: "Logistics", address: "8 Harbour Way, Rotterdam, NL", status: "active", notes: "Expanding into EU delivery markets in Q4.", logo_url: null, created_at: now },
+    { id: mkId(), name: "Skyline Media", contact_person: "Lena Kim", contact_email: "lena@skyline.example", phone: "+1 (212) 555-0107", industry: "Media", address: "221 Broadcast Ave, New York, NY", status: "prospect", notes: "Evaluating our platform; contact via Lena.", logo_url: null, created_at: now },
   ];
 
   // Projects (+ client linkage + auto project channels).
   const projects = [
-    { id: mkId(), name: "Website Redesign", client_name: "Acme Corp", client_id: clients[0].id, description: "Rebuild marketing site with new brand system.", status: "active", created_by: teamProfiles[0].user_id, start_date: "2026-04-01", end_date: null, created_at: now, updated_at: now },
-    { id: mkId(), name: "Mobile App", client_name: "Northwind Ltd", client_id: clients[1].id, description: "Field operations app for delivery teams.", status: "active", created_by: teamProfiles[1].user_id, start_date: "2026-05-10", end_date: null, created_at: now, updated_at: now },
-    { id: mkId(), name: "Internal Dashboard", client_name: null, client_id: null, description: "Company analytics portal.", status: "completed", created_by: teamProfiles[0].user_id, start_date: "2026-01-15", end_date: "2026-06-30", created_at: now, updated_at: now },
+    { id: mkId(), name: "Website Redesign", client_name: "Acme Corp", client_id: clients[0].id, description: "Rebuild marketing site with new brand system.", status: "active", priority: "high", lead_id: teamProfiles[0].user_id, budget: 45000, notes: "Phase 1 by Sept; CMS training for Dana's team.", created_by: teamProfiles[0].user_id, start_date: "2026-04-01", end_date: null, created_at: now, updated_at: now },
+    { id: mkId(), name: "Mobile App", client_name: "Northwind Ltd", client_id: clients[1].id, description: "Field operations app for delivery teams.", status: "active", priority: "medium", lead_id: teamProfiles[1].user_id, budget: 92000, notes: "Pilot in 3 cities before national rollout.", created_by: teamProfiles[1].user_id, start_date: "2026-05-10", end_date: null, created_at: now, updated_at: now },
+    { id: mkId(), name: "Internal Dashboard", client_name: null, client_id: null, description: "Company analytics portal.", status: "completed", priority: "low", lead_id: teamProfiles[0].user_id, budget: 0, notes: "Internal tool; no client billing.", created_by: teamProfiles[0].user_id, start_date: "2026-01-15", end_date: "2026-06-30", created_at: now, updated_at: now },
   ];
   const projectChannels = projects
     .filter((p) => p.status === "active")
@@ -544,8 +569,14 @@ function seedDemoData() {
 
   // A couple of task-scoped attachments (workplace_files.task_id) so detail panes show paperclip counts.
   const taskFiles = [
-    { id: mkId(), task_id: tasks[2].id, uploaded_by: teamProfiles[1].user_id, file_name: "checkout-flow.png", file_path: `${teamProfiles[1].user_id}/checkout-flow.png`, file_size: 482711, mime_type: "image/png", project_id: projects[0].id, version: 1, created_at: now },
-    { id: mkId(), task_id: tasks[5].id, uploaded_by: teamProfiles[2].user_id, file_name: "sync-spec.pdf", file_path: `${teamProfiles[2].user_id}/sync-spec.pdf`, file_size: 120594, mime_type: "application/pdf", project_id: projects[1].id, version: 1, created_at: now },
+    { id: mkId(), task_id: tasks[2].id, uploaded_by: teamProfiles[1].user_id, file_name: "checkout-flow.png", file_path: `${teamProfiles[1].user_id}/checkout-flow.png`, file_size: 482711, mime_type: "image/png", project_id: projects[0].id, client_id: null, version: 1, visibility: "project", created_at: now },
+    { id: mkId(), task_id: tasks[5].id, uploaded_by: teamProfiles[2].user_id, file_name: "sync-spec.pdf", file_path: `${teamProfiles[2].user_id}/sync-spec.pdf`, file_size: 120594, mime_type: "application/pdf", project_id: projects[1].id, client_id: null, version: 1, visibility: "project", created_at: now },
+  ];
+
+  // Client-scoped documents (contracts, briefs) so the client page shows files too.
+  const clientFiles = [
+    { id: mkId(), task_id: null, uploaded_by: teamProfiles[0].user_id, file_name: "acme-master-sa.pdf", file_path: `${teamProfiles[0].user_id}/acme-master-sa.pdf`, file_size: 845213, mime_type: "application/pdf", project_id: projects[0].id, client_id: clients[0].id, version: 1, visibility: "project", created_at: now },
+    { id: mkId(), task_id: null, uploaded_by: teamProfiles[1].user_id, file_name: "northwind-sow.pdf", file_path: `${teamProfiles[1].user_id}/northwind-sow.pdf`, file_size: 120944, mime_type: "application/pdf", project_id: projects[1].id, client_id: clients[1].id, version: 1, visibility: "project", created_at: now },
   ];
 
   // Issues (replaces bug-tracker context, scoped to projects).
@@ -599,7 +630,7 @@ function seedDemoData() {
   writeRows("project_members", projectMembers);
   writeRows("tasks", tasks);
   writeRows("task_checklist", checklist);
-  writeRows("workplace_files", taskFiles);
+  writeRows("workplace_files", [...taskFiles, ...clientFiles]);
   writeRows("issues", issues);
   writeRows("attendance", attendance);
   writeRows("messages", messages);

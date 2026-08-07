@@ -22,8 +22,8 @@ const tone = (s: string): "success" | "warning" | "destructive" =>
   s === "approved" ? "success" : s === "rejected" ? "destructive" : "warning";
 
 export default function Leaves() {
-  const { user, isManager } = useAuth();
-  const { nameOf } = useDirectory();
+  const { user, isManager, isAdmin } = useAuth();
+  const { nameOf, byId, people } = useDirectory();
   const [tab, setTab] = useState<"mine" | "approvals">("mine");
   const [types, setTypes] = useState<Tables<"leave_types">[]>([]);
   const [balances, setBalances] = useState<Tables<"leave_balances">[]>([]);
@@ -43,13 +43,29 @@ export default function Leaves() {
     setTypes(t.data || []);
     setBalances(b.data || []);
     setMine(m.data || []);
-    setTeam(all.data || []);
+    // Approvals = requests from my direct reports, plus (admin only) requests
+    // from people who have no manager (top-of-org fallback to sysadmin).
+    const myReports = people.filter((p) => p.manager_id === user.id).map((p) => p.user_id);
+    const scoped = (all.data || []).filter((r) => {
+      if (myReports.includes(r.user_id)) return true;
+      const boss = r.user_id in byId ? byId[r.user_id].manager_id : null;
+      return !boss && isAdmin; // no manager → sysadmin fallback (admin only)
+    });
+    setTeam(scoped);
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [user]);
 
   const balanceFor = (typeId: string) =>
     balances.find((b) => b.leave_type_id === typeId);
+
+  const canApprove = (r: Req) => {
+    if (r.user_id === user?.id) return false;
+    const boss = byId[r.user_id]?.manager_id ?? null;
+    if (user?.id === boss) return true; // direct manager
+    if (!boss && isAdmin) return true; // sysadmin fallback only for no-manager reports
+    return false;
+  };
 
   const submit = async () => {
     if (!user) return;
@@ -201,7 +217,7 @@ export default function Leaves() {
                   </div>
                   {r.reason && <div className="text-[11px] text-muted-foreground mt-0.5">{r.reason}</div>}
                 </div>
-                {tab === "approvals" && r.status === "pending" && (
+                {tab === "approvals" && r.status === "pending" && canApprove(r) && (
                   <div className="flex gap-1 shrink-0">
                     <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "approved")}><Check className="h-3 w-3" /> Approve</Button>
                     <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "rejected")}><X className="h-3 w-3" /> Reject</Button>

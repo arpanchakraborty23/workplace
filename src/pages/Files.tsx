@@ -47,9 +47,10 @@ export default function Files() {
       file_size: file.size,
       mime_type: file.type,
       version,
+      visibility: "private",
     });
     setUploading(false);
-    toast.success("File uploaded");
+    toast.success("File uploaded (private — only you can see it until shared)");
     load();
   };
 

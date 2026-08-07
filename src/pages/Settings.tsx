@@ -9,6 +9,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/contexts/AuthContext";
+import { useDirectory } from "@/hooks/use-workplace";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
@@ -189,16 +190,27 @@ function CompanyTab() {
   );
 }
 
-// ─── Team Tab ───────────────────────────────────────────────────────────────────
+// ─── Team Tab ── admin creates accounts (username + password), assigns a role & reporting manager.
+
+const ROLES = [{ value: "user", label: "User" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
 
 function TeamTab() {
   const { user } = useAuth();
+  const { people, reload, nameOf } = useDirectory();
   const [members, setMembers] = useState<any[]>([]);
   const [invitations, setInvitations] = useState<any[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<string>("user");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  // Account-creation form fields.
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<string>("user");
+  const [managerId, setManagerId] = useState<string>("");
+  const [department, setDepartment] = useState("");
+  const [designation, setDesignation] = useState("");
 
   const fetchData = async () => {
     const [teamRes, invitationsRes] = await Promise.all([
@@ -211,6 +223,47 @@ function TeamTab() {
   };
 
   useEffect(() => { fetchData(); }, []);
+
+  const handleCreateAccount = async () => {
+    if (!user || !fullName || !email || !password) {
+      return toast({ title: "Missing fields", description: "Full name, email, and password are required.", variant: "destructive" });
+    }
+    setSending(true);
+    const { error: upErr } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { full_name: fullName } },
+    });
+    if (upErr) { setSending(false); return toast({ title: "Error", description: upErr.message, variant: "destructive" }); }
+    // Assign the chosen role + reporting manager + directory fields.
+    const created = people.find((p) => p.email === email) || members.find((m) => m.user_id && m.email === email);
+    const targetUserId = created?.user_id;
+    if (targetUserId) {
+      await supabase
+        .from("profiles")
+        .update({
+          department: department || null,
+          designation: designation || null,
+          manager_id: managerId || null,
+        })
+        .eq("user_id", targetUserId);
+    }
+    // Replace any default role that sign-up may have granted.
+    if (targetUserId) {
+      await supabase.from("user_roles").delete().eq("user_id", targetUserId);
+      await supabase.from("user_roles").insert({ user_id: targetUserId, role: role as any });
+    }
+    setSending(false);
+    toast({ title: "Account created", description: `${fullName} (${role}) added.` });
+    resetForm();
+    await reload();
+    fetchData();
+  };
+
+  const resetForm = () => {
+    setFullName(""); setEmail(""); setPassword(""); setRole("user");
+    setManagerId(""); setDepartment(""); setDesignation("");
+  };
 
   const handleInvite = async () => {
     if (!user || !inviteEmail) return;
@@ -232,16 +285,47 @@ function TeamTab() {
   return (
     <div className="divide-y divide-border">
       <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Invite Team Member</p>
-        <div className="flex gap-2 max-w-lg">
-          <Input placeholder="colleague@company.com" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} className="h-8 text-[13px] flex-1" />
-          <Select value={inviteRole} onValueChange={setInviteRole}>
-            <SelectTrigger className="w-[100px] h-8 text-[12px]"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="user">User</SelectItem><SelectItem value="moderator">Moderator</SelectItem><SelectItem value="admin">Admin</SelectItem></SelectContent>
-          </Select>
-          <Button onClick={handleInvite} disabled={sending || !inviteEmail} size="sm" className="h-8 text-[12px] gap-1">
-            {sending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />} Invite
-          </Button>
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Create account</p>
+        <div className="grid gap-3 max-w-lg">
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="text-[11px]">Full name</Label>
+              <Input className="h-8 text-[13px]" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Doe" /></div>
+            <div><Label className="text-[11px]">Email (login)</Label>
+              <Input className="h-8 text-[13px]" value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="jane@company.com" /></div>
+          </div>
+          <div><Label className="text-[11px]">Password</Label>
+            <Input className="h-8 text-[13px]" value={password} onChange={(e) => setPassword(e.target.value)} type="password" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="text-[11px]">Role</Label>
+              <Select value={role} onValueChange={setRole}>
+                <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                <SelectContent>{ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectContent>
+              </Select></div>
+            <div><Label className="text-[11px]">Reports to</Label>
+              <Select value={managerId} onValueChange={setManagerId}>
+                <SelectTrigger className="h-8 text-[12px]"><SelectValue placeholder="None (top of org)" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">None (top of org)</SelectItem>
+                  {people.filter((p) => p.user_id !== (created?.user_id ?? members.find((m) => m.user_id === user?.id)?.user_id)).map((p) => (
+                    <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="text-[11px]">Department</Label>
+              <Input className="h-8 text-[13px]" value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Engineering" /></div>
+            <div><Label className="text-[11px]">Designation</Label>
+              <Input className="h-8 text-[13px]" value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="Product Engineer" /></div>
+          </div>
+          <div className="flex items-end">
+            <Button size="sm" className="h-8 text-[12px] gap-1.5" onClick={handleCreateAccount} disabled={sending}>
+              {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <User className="h-3.5 w-3.5" />}
+              Create account
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -276,7 +360,7 @@ function TeamTab() {
                   <AvatarFallback className="text-2xs">{(m.full_name || "?").split(" ").map((n: string) => n[0]).join("").toUpperCase().slice(0, 2)}</AvatarFallback>
                 </Avatar>
                 <span className="text-[13px] font-medium">{m.full_name || "Unnamed"}</span>
-                <span className="text-[12px] text-muted-foreground">{m.job_title || ""}</span>
+                <span className="text-[12px] text-muted-foreground">{m.job_title || m.role || ""}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <Badge variant="outline" className="text-[10px] h-4 px-1 gap-0.5">

@@ -295,30 +295,45 @@ export type Database = {
       }
       clients: {
         Row: {
+          address: string | null
           contact_email: string | null
           contact_person: string | null
           created_at: string
           id: string
           industry: string | null
+          logo_url: string | null
           name: string
+          notes: string | null
+          phone: string | null
+          status: string | null
           updated_at: string
         }
         Insert: {
+          address?: string | null
           contact_email?: string | null
           contact_person?: string | null
           created_at?: string
           id?: string
           industry?: string | null
+          logo_url?: string | null
           name: string
+          notes?: string | null
+          phone?: string | null
+          status?: string | null
           updated_at?: string
         }
         Update: {
+          address?: string | null
           contact_email?: string | null
           contact_person?: string | null
           created_at?: string
           id?: string
           industry?: string | null
+          logo_url?: string | null
           name?: string
+          notes?: string | null
+          phone?: string | null
+          status?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -924,6 +939,7 @@ export type Database = {
       }
       projects: {
         Row: {
+          budget: number | null
           client_id: string | null
           client_name: string | null
           created_at: string
@@ -931,12 +947,16 @@ export type Database = {
           description: string | null
           end_date: string | null
           id: string
+          lead_id: string | null
           name: string
+          notes: string | null
+          priority: string | null
           start_date: string | null
           status: string
           updated_at: string
         }
         Insert: {
+          budget?: number | null
           client_id?: string | null
           client_name?: string | null
           created_at?: string
@@ -944,12 +964,16 @@ export type Database = {
           description?: string | null
           end_date?: string | null
           id?: string
+          lead_id?: string | null
           name: string
+          notes?: string | null
+          priority?: string | null
           start_date?: string | null
           status?: string
           updated_at?: string
         }
         Update: {
+          budget?: number | null
           client_id?: string | null
           client_name?: string | null
           created_at?: string
@@ -957,7 +981,10 @@ export type Database = {
           description?: string | null
           end_date?: string | null
           id?: string
+          lead_id?: string | null
           name?: string
+          notes?: string | null
+          priority?: string | null
           start_date?: string | null
           status?: string
           updated_at?: string
@@ -1104,6 +1131,7 @@ export type Database = {
       }
       workplace_files: {
         Row: {
+          client_id: string | null
           created_at: string
           file_name: string
           file_path: string
@@ -1114,8 +1142,10 @@ export type Database = {
           task_id: string | null
           uploaded_by: string
           version: number
+          visibility: string
         }
         Insert: {
+          client_id?: string | null
           created_at?: string
           file_name: string
           file_path: string
@@ -1126,8 +1156,10 @@ export type Database = {
           task_id?: string | null
           uploaded_by: string
           version?: number
+          visibility?: string
         }
         Update: {
+          client_id?: string | null
           created_at?: string
           file_name?: string
           file_path?: string
@@ -1138,6 +1170,7 @@ export type Database = {
           task_id?: string | null
           uploaded_by?: string
           version?: number
+          visibility?: string
         }
         Relationships: [
           {
@@ -1340,6 +1373,7 @@ export const Constants = {
       channel_type: ["dm", "project", "company"],
       issue_severity: ["low", "medium", "high", "critical"],
       issue_status: ["open", "in_progress", "resolved"],
+      file_visibility: ["private", "project", "shared"],
     },
   },
 } as const
