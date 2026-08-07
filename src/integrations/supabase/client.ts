@@ -135,6 +135,7 @@ export class MockBuilder<T extends TableName, Single extends boolean = false>
   private max: number | null = null;
   private mode: "select" | "write";
   private singleMode: boolean;
+  private writeOp: { type: "insert" | "upsert" | "update" | "delete"; payload?: Partial<Row<T>> & Record<string, unknown> } | null = null;
 
   constructor(mode: "select" | "write" = "select", single = false, table?: T) {
     this.table = table as T;
@@ -143,6 +144,9 @@ export class MockBuilder<T extends TableName, Single extends boolean = false>
   }
 
   select(..._cols: string[]): this {
+    // `.insert(payload).select().single()` style chains expect the write to
+    // have happened before the select reads rows back.
+    if (this.writeOp) this.executeWrite();
     this.mode = "select";
     return this;
   }
@@ -202,31 +206,27 @@ export class MockBuilder<T extends TableName, Single extends boolean = false>
   }
 
   insert(payload: Partial<Row<T>> & Record<string, unknown>): MockBuilder<T, false> {
-    applyInsert(this.table, payload);
-    return new MockBuilder<T, false>("write", false, this.table);
+    this.writeOp = { type: "insert", payload };
+    this.mode = "write";
+    return this as unknown as MockBuilder<T, false>;
   }
 
   upsert(payload: Partial<Row<T>> & Record<string, unknown>): MockBuilder<T, false> {
-    applyInsert(this.table, payload);
-    return new MockBuilder<T, false>("write", false, this.table);
+    this.writeOp = { type: "upsert", payload };
+    this.mode = "write";
+    return this as unknown as MockBuilder<T, false>;
   }
 
   update(payload: Partial<Row<T>> & Record<string, unknown>): MockBuilder<T, false> {
-    const rows = readRows(this.table);
-    const touched = rows.filter((r) => this.filters.every((f) => matches(r as unknown as Record<string, unknown>, f)));
-    touched.forEach((r) => {
-      Object.assign(r, payload);
-      (r as Record<string, unknown>).updated_at = new Date().toISOString();
-    });
-    writeRows(this.table, rows);
-    return new MockBuilder<T, false>("write", false, this.table);
+    this.writeOp = { type: "update", payload };
+    this.mode = "write";
+    return this as unknown as MockBuilder<T, false>;
   }
 
   delete(): MockBuilder<T, false> {
-    const rows = readRows(this.table);
-    const kept = rows.filter((r) => !this.filters.every((f) => matches(r as unknown as Record<string, unknown>, f)));
-    writeRows(this.table, kept);
-    return new MockBuilder<T, false>("write", false, this.table);
+    this.writeOp = { type: "delete" };
+    this.mode = "write";
+    return this as unknown as MockBuilder<T, false>;
   }
 
   then<TResult1 = ResultOf<T, Single>, TResult2 = never>(
@@ -238,6 +238,7 @@ export class MockBuilder<T extends TableName, Single extends boolean = false>
 
   private resolve(): Promise<ResultOf<T, Single>> {
     if (this.mode === "write") {
+      this.executeWrite();
       return Promise.resolve({ data: null, error: null } as ResultOf<T, Single>);
     }
     let rows = readRows(this.table).filter((r) =>
@@ -254,6 +255,28 @@ export class MockBuilder<T extends TableName, Single extends boolean = false>
       return Promise.resolve({ data: rows[0] ?? null, error: null } as ResultOf<T, Single>);
     }
     return Promise.resolve({ data: rows, error: null } as ResultOf<T, Single>);
+  }
+
+  private executeWrite() {
+    if (!this.writeOp) return;
+    const { type, payload } = this.writeOp;
+    if (type === "insert" || type === "upsert") {
+      applyInsert(this.table, payload || {});
+      return;
+    }
+    const rows = readRows(this.table);
+    if (type === "update") {
+      const touched = rows.filter((r) => this.filters.every((f) => matches(r as unknown as Record<string, unknown>, f)));
+      touched.forEach((r) => {
+        Object.assign(r, payload);
+        (r as Record<string, unknown>).updated_at = new Date().toISOString();
+      });
+    } else if (type === "delete") {
+      const kept = rows.filter((r) => !this.filters.every((f) => matches(r as unknown as Record<string, unknown>, f)));
+      writeRows(this.table, kept);
+      return;
+    }
+    writeRows(this.table, rows);
   }
 }
 
@@ -506,6 +529,25 @@ function seedDemoData() {
     };
   });
 
+  // Checklist items (Planner-style sub-tasks) for a few tasks so board/detail show progress.
+  const checklistDefs: { task: number; items: { title: string; done: boolean }[] }[] = [
+    { task: 0, items: [{ title: "Sketch hero layout", done: true }, { title: "Build static hero", done: true }, { title: "Responsive breakpoints", done: true }, { title: "A11y pass", done: false }] },
+    { task: 2, items: [{ title: "Cart page", done: true }, { title: "Payment form", done: true }, { title: "Order summary", done: false }, { title: "Error states", done: false }] },
+    { task: 3, items: [{ title: "Keyword audit", done: true }, { title: "Meta templates", done: false }] },
+    { task: 5, items: [{ title: "Sync engine prototype", done: true }, { title: "Conflict resolution", done: false }, { title: "Offline queue", done: false }] },
+    { task: 6, items: [{ title: "Permissions flow", done: true }, { title: "Token refresh", done: false }] },
+    { task: 7, items: [{ title: "Wireframes", done: true }, { title: "Visual design", done: false }] },
+  ];
+  const checklist = checklistDefs
+    .map((d) => d.items.map((it) => ({ id: mkId(), task_id: tasks[d.task].id, title: it.title, done: it.done, created_at: now })))
+    .flat();
+
+  // A couple of task-scoped attachments (workplace_files.task_id) so detail panes show paperclip counts.
+  const taskFiles = [
+    { id: mkId(), task_id: tasks[2].id, uploaded_by: teamProfiles[1].user_id, file_name: "checkout-flow.png", file_path: `${teamProfiles[1].user_id}/checkout-flow.png`, file_size: 482711, mime_type: "image/png", project_id: projects[0].id, version: 1, created_at: now },
+    { id: mkId(), task_id: tasks[5].id, uploaded_by: teamProfiles[2].user_id, file_name: "sync-spec.pdf", file_path: `${teamProfiles[2].user_id}/sync-spec.pdf`, file_size: 120594, mime_type: "application/pdf", project_id: projects[1].id, version: 1, created_at: now },
+  ];
+
   // Issues (replaces bug-tracker context, scoped to projects).
   const issueDefs: { project_id: string; title: string; severity: string; status: string; assignee: number; task?: number }[] = [
     { project_id: projects[0].id, title: "Hero image shifts on Safari", severity: "high", status: "open", assignee: 2, task: 2 },
@@ -556,6 +598,8 @@ function seedDemoData() {
   writeRows("channels", [...projectChannels, companyChannel]);
   writeRows("project_members", projectMembers);
   writeRows("tasks", tasks);
+  writeRows("task_checklist", checklist);
+  writeRows("workplace_files", taskFiles);
   writeRows("issues", issues);
   writeRows("attendance", attendance);
   writeRows("messages", messages);

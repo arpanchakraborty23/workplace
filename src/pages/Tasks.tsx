@@ -1,93 +1,76 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, TASK_TYPES, TASK_TYPE_LABELS, todayISO } from "@/hooks/use-workplace";
-import { PageShell, Chip, EmptyState } from "@/components/workplace/PageShell";
+import { useDirectory, TASK_TYPES, TASK_TYPE_LABELS, PRIORITIES } from "@/hooks/use-workplace";
+import { useTasksBundle } from "@/hooks/use-tasks-bundle";
+import { PageShell } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Plus, LayoutGrid, List, Loader2, Trash2 } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { BoardView } from "@/components/tasks/BoardView";
+import { GridView } from "@/components/tasks/GridView";
+import { ListView } from "@/components/tasks/ListView";
+import { ChartsView } from "@/components/tasks/ChartsView";
+import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/TaskDetailPane";
+import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
+import { Plus, Loader2 } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
+import type { Task, TaskCallbacks } from "@/components/tasks/types";
 import { toast } from "sonner";
 
-type Task = Tables<"tasks">;
-
-const priorityTone = (p: string): "destructive" | "warning" | "muted" =>
-  p === "high" ? "destructive" : p === "medium" ? "warning" : "muted";
+const EMPTY_FORM = {
+  title: "", description: "", priority: "medium", status: "todo", task_type: "engineering",
+  due_date: "", project_id: "none", assigned_to: "none",
+};
 
 export default function Tasks() {
   const { user, isManager } = useAuth();
   const { people, nameOf } = useDirectory();
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [projects, setProjects] = useState<Tables<"projects">[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"kanban" | "list">("kanban");
-  // Employees see only their own tasks; managers can switch to all.
-  const canSeeAll = isManager;
+  const { bundle, loading, reload, projects } = useTasksBundle();
+  const [view, setView] = useState<TaskView>("board");
+  const [groupBy, setGroupBy] = useState<"none" | "status" | "priority" | "assignee" | "project">("none");
   const [scope, setScope] = useState<"mine" | "all">("mine");
   const [filterProject, setFilterProject] = useState("all");
   const [filterAssignee, setFilterAssignee] = useState("all");
   const [filterType, setFilterType] = useState("all");
+  const canSeeAll = !!isManager;
+  const effectiveScope: "mine" | "all" = canSeeAll ? scope : "mine";
+
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState<Task | null>(null);
-  const [comments, setComments] = useState<Tables<"task_comments">[]>([]);
-  const [note, setNote] = useState("");
-
-  const [form, setForm] = useState({
-    title: "", description: "", priority: "medium", status: "todo", task_type: "engineering",
-    due_date: "", project_id: "none", assigned_to: "none",
-  });
-
-  const load = async () => {
-    const [t, p] = await Promise.all([
-      supabase.from("tasks").select("*").order("created_at", { ascending: false }),
-      supabase.from("projects").select("*").order("name"),
-    ]);
-    setTasks(t.data || []);
-    setProjects(p.data || []);
-    setLoading(false);
-  };
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [form, setForm] = useState(EMPTY_FORM);
 
   useEffect(() => {
-    load();
     const channel = supabase
       .channel("tasks-realtime")
-      .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, () => load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, () => reload())
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, []);
-
-  useEffect(() => {
-    if (!active) return;
-    supabase
-      .from("task_comments").select("*").eq("task_id", active.id).order("created_at")
-      .then(({ data }) => setComments(data || []));
-  }, [active]);
-
-  const effectiveScope: "mine" | "all" = canSeeAll ? scope : "mine";
+  }, [reload]);
 
   const filtered = useMemo(
     () =>
-      tasks.filter((t) => {
+      bundle.tasks.filter((t) => {
         if (effectiveScope === "mine" && t.assigned_to !== user?.id) return false;
         if (filterProject !== "all" && t.project_id !== filterProject) return false;
         if (filterAssignee !== "all" && t.assigned_to !== filterAssignee) return false;
         if (filterType !== "all" && t.task_type !== filterType) return false;
         return true;
       }),
-    [tasks, effectiveScope, filterProject, filterAssignee, filterType, user]
+    [bundle.tasks, effectiveScope, filterProject, filterAssignee, filterType, user]
   );
 
-  const createTask = async () => {
-    if (!user || !form.title.trim()) return;
+  const visibleBundle = useMemo(() => ({ ...bundle, tasks: filtered }), [bundle, filtered]);
+  const active = useMemo(() => filtered.find((t) => t.id === activeId) ?? null, [filtered, activeId]);
+
+  const createTask = async (overrides?: Partial<Task>) => {
+    if (!user || !form.title.trim()) {
+      if (!form.title.trim()) toast.error("Title is required");
+      return;
+    }
     const { error } = await supabase.from("tasks").insert({
       title: form.title,
       description: form.description,
@@ -98,7 +81,8 @@ export default function Tasks() {
       project_id: form.project_id === "none" ? null : form.project_id,
       assigned_to: form.assigned_to === "none" ? null : form.assigned_to,
       created_by: user.id,
-    });
+      ...overrides,
+    } as Task);
     if (error) return toast.error(error.message);
     if (form.assigned_to !== "none" && form.assigned_to !== user.id) {
       await supabase.from("notifications").insert({
@@ -111,51 +95,94 @@ export default function Tasks() {
     }
     toast.success("Task created");
     setOpen(false);
-    setForm({ title: "", description: "", priority: "medium", status: "todo", task_type: "engineering", due_date: "", project_id: "none", assigned_to: "none" });
-    load();
+    setForm(EMPTY_FORM);
+    reload();
   };
 
-  const updateStatus = async (task: Task, status: string) => {
+  const updateTask = async (taskId: string, patch: Partial<Task>) => {
+    const withTs = { ...patch, updated_at: new Date().toISOString() };
+    if (withTs.status) {
+      if (withTs.status === "done") withTs.completed_at = new Date().toISOString();
+      else if (withTs.status !== "done") withTs.completed_at = null;
+    }
+    const { error } = await supabase.from("tasks").update(withTs).eq("id", taskId);
+    if (error) return toast.error(error.message);
+    reload();
+  };
+
+  const quickAdd = async (status: string, title: string) => {
+    if (!user) return;
+    const { error } = await supabase.from("tasks").insert({
+      title,
+      status,
+      priority: "medium",
+      task_type: "engineering",
+      assigned_to: null,
+      project_id: null,
+      created_by: user.id,
+    });
+    if (error) return toast.error(error.message);
+    reload();
+  };
+
+  const bulkUpdate = async (ids: string[], patch: Partial<Task>) => {
+    if (!ids.length) return;
     const { error } = await supabase
       .from("tasks")
-      .update({ status, completed_at: status === "done" ? new Date().toISOString() : null })
-      .eq("id", task.id);
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .in("id", ids);
     if (error) return toast.error(error.message);
-    setActive((a) => (a && a.id === task.id ? { ...a, status } : a));
-    load();
+    toast.success(`Updated ${ids.length} tasks`);
+    reload();
   };
 
-  const addNote = async () => {
-    if (!user || !active || !note.trim()) return;
-    const { error } = await supabase.from("task_comments").insert({ task_id: active.id, user_id: user.id, note });
-    if (error) return toast.error(error.message);
-    setNote("");
-    const { data } = await supabase.from("task_comments").select("*").eq("task_id", active.id).order("created_at");
-    setComments(data || []);
+  const taskHandlers: TaskCallbacks = {
+    onOpen: (t) => setActiveId(t.id),
+    onUpdate: updateTask,
+    onQuickAdd: quickAdd,
+    onDelete: deleteActive,
   };
 
-  const deleteTask = async (id: string) => {
-    const { error } = await supabase.from("tasks").delete().eq("id", id);
+  async function deleteActive(taskId: string) {
+    const { error } = await supabase.from("tasks").delete().eq("id", taskId);
     if (error) return toast.error(error.message);
-    setActive(null);
-    load();
-  };
+    if (activeId === taskId) setActiveId(null);
+    toast.success("Task deleted");
+    reload();
+  }
 
-  const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name || "No project";
+  const detailCallbacks: TaskDetailCallbacks = {
+    onClose: () => setActiveId(null),
+    onUpdate: updateTask,
+    onToggleChecklist: async (item, done) => {
+      await supabase.from("task_checklist").update({ done }).eq("id", item.id);
+      reload();
+    },
+    onAddChecklist: async (taskId, title) => {
+      const { error } = await supabase.from("task_checklist").insert({ task_id: taskId, title });
+      if (error) return toast.error(error.message);
+      reload();
+    },
+    onDeleteChecklist: async (itemId) => {
+      await supabase.from("task_checklist").delete().eq("id", itemId);
+      reload();
+    },
+    onAddComment: async (taskId, note) => {
+      if (!user) return;
+      const { error } = await supabase.from("task_comments").insert({ task_id: taskId, user_id: user.id, note });
+      if (error) return toast.error(error.message);
+      reload();
+    },
+    onDeleteTask: deleteActive,
+  };
+  const canEdit = true;
 
   return (
     <PageShell
       title="Tasks"
       actions={
         <>
-          <div className="hidden md:flex items-center rounded border border-border">
-            <button onClick={() => setView("kanban")} className={`h-7 px-2 ${view === "kanban" ? "bg-muted" : ""}`}>
-              <LayoutGrid className="h-3.5 w-3.5" />
-            </button>
-            <button onClick={() => setView("list")} className={`h-7 px-2 ${view === "list" ? "bg-muted" : ""}`}>
-              <List className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          <ViewSwitcher view={view} onChange={setView} />
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button size="sm" className="h-7 text-[12px] gap-1.5">
@@ -219,14 +246,13 @@ export default function Tasks() {
                 </div>
               </div>
               <DialogFooter>
-                <Button size="sm" className="h-8 text-[12px]" onClick={createTask}>Create task</Button>
+                <Button size="sm" className="h-8 text-[12px]" onClick={() => createTask()}>Create task</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
         </>
       }
     >
-      {/* Filters */}
       <div className="flex flex-wrap items-center gap-2">
         {canSeeAll && (
           <Select value={scope} onValueChange={(v) => setScope(v as "mine" | "all")}>
@@ -260,119 +286,33 @@ export default function Tasks() {
             </SelectContent>
           </Select>
         )}
+        {view === "grid" && (
+          <Select value={groupBy} onValueChange={(v) => setGroupBy(v as typeof groupBy)}>
+            <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Group by" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No grouping</SelectItem>
+              <SelectItem value="status">Status</SelectItem>
+              <SelectItem value="priority">Priority</SelectItem>
+              <SelectItem value="assignee">Assignee</SelectItem>
+              <SelectItem value="project">Project</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
       </div>
 
       {loading ? (
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-      ) : filtered.length === 0 ? (
-        <EmptyState text="No tasks match these filters." />
-      ) : view === "kanban" ? (
-        <div className="grid gap-3 md:grid-cols-4">
-          {TASK_STATUSES.map((s) => (
-            <div key={s} className="rounded-md border border-border bg-card">
-              <div className="flex items-center justify-between border-b border-border px-3 h-8">
-                <span className="text-[11px] font-medium">{TASK_STATUS_LABELS[s]}</span>
-                <span className="text-[10px] text-muted-foreground">{filtered.filter((t) => t.status === s).length}</span>
-              </div>
-              <div className="p-2 space-y-2 min-h-[80px]">
-                {filtered.filter((t) => t.status === s).map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => setActive(t)}
-                    className="w-full text-left rounded border border-border bg-background p-2 hover:border-primary transition-colors"
-                  >
-                    <div className="text-[12px] leading-snug">{t.title}</div>
-                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
-                      <div className="flex items-center gap-1">
-                        <Chip tone={priorityTone(t.priority)}>{t.priority}</Chip>
-                        <Chip tone="info">{t.task_type ? TASK_TYPE_LABELS[t.task_type] : "Task"}</Chip>
-                      </div>
-                      <span className="text-[10px] text-muted-foreground truncate">{nameOf(t.assigned_to)}</span>
-                    </div>
-                    <div className="mt-1 text-[10px] text-muted-foreground truncate">
-                      {projectName(t.project_id)}{t.due_date ? ` · ${t.due_date}` : ""}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+      ) : view === "board" ? (
+        <BoardView bundle={visibleBundle} callbacks={taskHandlers} activeTaskId={activeId} />
+      ) : view === "grid" ? (
+        <GridView bundle={visibleBundle} callbacks={{ ...taskHandlers, onBulkUpdate: bulkUpdate }} groupBy={groupBy} />
+      ) : view === "list" ? (
+        <ListView bundle={visibleBundle} callbacks={taskHandlers} activeTaskId={activeId} />
       ) : (
-        <div className="rounded-md border border-border overflow-hidden">
-          <table className="w-full text-[12px]">
-            <thead className="bg-muted/50">
-              <tr className="text-left text-[11px] text-muted-foreground">
-                <th className="px-3 py-2 font-medium">Task</th>
-                <th className="px-3 py-2 font-medium hidden lg:table-cell">Type</th>
-                <th className="px-3 py-2 font-medium hidden md:table-cell">Project</th>
-                <th className="px-3 py-2 font-medium hidden md:table-cell">Assignee</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium hidden sm:table-cell">Due</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((t) => (
-                <tr key={t.id} onClick={() => setActive(t)} className="border-t border-border cursor-pointer hover:bg-muted/50">
-                  <td className="px-3 py-2">{t.title}</td>
-                  <td className="px-3 py-2 hidden lg:table-cell text-muted-foreground">{t.task_type ? TASK_TYPE_LABELS[t.task_type] : "—"}</td>
-                  <td className="px-3 py-2 hidden md:table-cell text-muted-foreground">{projectName(t.project_id)}</td>
-                  <td className="px-3 py-2 hidden md:table-cell text-muted-foreground">{nameOf(t.assigned_to)}</td>
-                  <td className="px-3 py-2"><Chip tone={t.status === "done" ? "success" : t.status === "blocked" ? "destructive" : "info"}>{TASK_STATUS_LABELS[t.status]}</Chip></td>
-                  <td className={`px-3 py-2 hidden sm:table-cell ${t.due_date && t.due_date < todayISO() && t.status !== "done" ? "text-destructive" : "text-muted-foreground"}`}>{t.due_date || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ChartsView bundle={visibleBundle} />
       )}
 
-      {/* Task detail */}
-      <Sheet open={!!active} onOpenChange={(o) => !o && setActive(null)}>
-        <SheetContent className="w-full sm:max-w-md overflow-auto">
-          {active && (
-            <>
-              <SheetHeader><SheetTitle className="text-[14px] pr-6">{active.title}</SheetTitle></SheetHeader>
-              <div className="mt-4 space-y-4">
-                <p className="text-[12px] text-muted-foreground whitespace-pre-wrap">{active.description || "No description."}</p>
-                <div className="grid grid-cols-2 gap-3 text-[11px]">
-                  <div><span className="text-muted-foreground">Project</span><div>{projectName(active.project_id)}</div></div>
-                  <div><span className="text-muted-foreground">Assignee</span><div>{nameOf(active.assigned_to)}</div></div>
-                  <div><span className="text-muted-foreground">Priority</span><div>{active.priority}</div></div>
-                  <div><span className="text-muted-foreground">Type</span><div>{active.task_type ? TASK_TYPE_LABELS[active.task_type] : "—"}</div></div>
-                  <div><span className="text-muted-foreground">Due</span><div>{active.due_date || "—"}</div></div>
-                </div>
-                <div>
-                  <Label className="text-[11px]">Status</Label>
-                  <Select value={active.status} onValueChange={(v) => updateStatus(active, v)}>
-                    <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {TASK_STATUSES.map((s) => <SelectItem key={s} value={s}>{TASK_STATUS_LABELS[s]}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-[11px]">Notes & updates</Label>
-                  {comments.length === 0 && <p className="text-[11px] text-muted-foreground">No notes yet.</p>}
-                  {comments.map((c) => (
-                    <div key={c.id} className="rounded border border-border p-2">
-                      <div className="text-[10px] text-muted-foreground">{nameOf(c.user_id)} · {new Date(c.created_at).toLocaleString()}</div>
-                      <div className="text-[12px] whitespace-pre-wrap">{c.note}</div>
-                    </div>
-                  ))}
-                  <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="text-[12px]" placeholder="Add a note..." />
-                  <Button size="sm" className="h-7 text-[12px]" onClick={addNote}>Add note</Button>
-                </div>
-                {(active.created_by === user?.id || isManager) && (
-                  <Button size="sm" variant="ghost" className="h-7 text-[12px] text-destructive gap-1.5" onClick={() => deleteTask(active.id)}>
-                    <Trash2 className="h-3.5 w-3.5" /> Delete task
-                  </Button>
-                )}
-              </div>
-            </>
-          )}
-        </SheetContent>
-      </Sheet>
+      <TaskDetailPane task={active} bundle={visibleBundle} people={people} canEdit={canEdit} callbacks={detailCallbacks} />
     </PageShell>
   );
 }

@@ -87,6 +87,48 @@ export const PRIORITY_LABELS: Record<string, string> = {
   high: "High",
 };
 
+export type ChipTone = "muted" | "primary" | "success" | "warning" | "destructive" | "info";
+
+export const PRIORITY_TONE: Record<string, ChipTone> = {
+  low: "muted",
+  medium: "warning",
+  high: "destructive",
+};
+
+export const PRIORITY_HEX: Record<string, string> = {
+  low: "#8a919c",
+  medium: "#e8850b",
+  high: "#d13438",
+};
+
+export const STATUS_TONE: Record<string, ChipTone> = {
+  todo: "muted",
+  in_progress: "info",
+  blocked: "destructive",
+  done: "success",
+};
+
+export function isOverdue(due?: string | null) {
+  if (!due) return false;
+  return due < todayISO();
+}
+
+/** Whole days a due date is late (0 if not late). */
+export function overdueDays(due?: string | null): number {
+  if (!due) return 0;
+  const diff = Math.floor((Date.now() - new Date(due + "T23:59:59").getTime()) / 86400000);
+  return diff > 0 ? diff : 0;
+}
+
+/** Due-date styling helper for Planner-like badges: 'overdue' | 'today' | 'upcoming' | null. */
+export function dueState(due?: string | null): "overdue" | "today" | null {
+  if (!due) return null;
+  const today = todayISO();
+  if (due < today) return "overdue";
+  if (due === today) return "today";
+  return null;
+}
+
 export const LEAVE_STATUS_LABELS: Record<string, string> = {
   pending: "Pending",
   approved: "Approved",
