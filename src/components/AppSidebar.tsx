@@ -1,14 +1,12 @@
 import {
-  LayoutDashboard,
-  Plus,
-  Bug,
   BarChart3,
   Settings,
   LogOut,
-  Search,
   Home,
   CheckSquare,
   FolderKanban,
+  Building2,
+  MessageSquare,
   Users,
   CalendarCheck,
   CalendarDays,
@@ -18,25 +16,53 @@ import {
 } from "lucide-react";
 import { StackedLogo } from "./StackedLogo";
 import { Link, useLocation } from "react-router-dom";
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 
-export const navGroups = [
+type NavItem = {
+  icon: ComponentType<{ className?: string }>;
+  label: string;
+  path: string;
+  roles?: string[];
+};
+
+type NavGroup = {
+  label: string;
+  items: NavItem[];
+  roles?: string[];
+};
+
+export const navGroups: NavGroup[] = [
   {
     label: "Workspace",
     items: [
       { icon: Home, label: "Home", path: "/home" },
       { icon: CheckSquare, label: "Tasks", path: "/tasks" },
-      { icon: FolderKanban, label: "Projects", path: "/projects" },
       { icon: NotebookPen, label: "Daily Logs", path: "/logs" },
     ],
   },
   {
+    label: "Projects",
+    items: [
+      { icon: FolderKanban, label: "Projects", path: "/projects" },
+      { icon: Building2, label: "Clients", path: "/clients", roles: ["admin", "manager"] },
+    ],
+  },
+  {
+    label: "Collaboration",
+    items: [
+      { icon: MessageSquare, label: "Chat", path: "/chat" },
+      { icon: Video, label: "Meetings", path: "/meetings" },
+      { icon: FileText, label: "Files", path: "/files" },
+    ],
+  },
+  {
     label: "People",
+    roles: ["admin", "manager"],
     items: [
       { icon: Users, label: "Employees", path: "/team" },
       { icon: CalendarCheck, label: "Attendance", path: "/attendance" },
@@ -44,20 +70,9 @@ export const navGroups = [
     ],
   },
   {
-    label: "Collaboration",
-    items: [
-      { icon: FileText, label: "Files", path: "/files" },
-      { icon: Video, label: "Meetings", path: "/meetings" },
-    ],
-  },
-  {
-    label: "Bug Tracker",
-    items: [
-      { icon: LayoutDashboard, label: "Overview", path: "/dashboard" },
-      { icon: Plus, label: "Report Bug", path: "/bugs/new" },
-      { icon: Bug, label: "All Bugs", path: "/bugs" },
-      { icon: BarChart3, label: "Analytics", path: "/analytics" },
-    ],
+    label: "Insights",
+    roles: ["admin", "manager"],
+    items: [{ icon: BarChart3, label: "Analytics", path: "/analytics" }],
   },
   {
     label: "System",
@@ -70,7 +85,14 @@ export const navItems = navGroups.flatMap((g) => g.items);
 
 export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const location = useLocation();
-  const { profile, signOut } = useAuth();
+  const { profile, roles, signOut } = useAuth();
+
+  const canSee = (needs: string[] | undefined) => !needs || needs.some((r) => roles.includes(r));
+
+  const visibleGroups = navGroups
+    .filter((g) => canSee(g.roles))
+    .map((g) => ({ ...g, items: g.items.filter((i) => canSee(i.roles)) }))
+    .filter((g) => g.items.length > 0);
 
   const initials = profile?.full_name
     ? profile.full_name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2)
@@ -90,7 +112,7 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
 
       {/* Nav */}
       <nav className="flex-1 overflow-y-auto py-1.5 px-1.5 space-y-2">
-        {navGroups.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.label} className="space-y-px">
             {!collapsed && (
               <div className="px-2 pt-1 pb-0.5 text-[10px] uppercase tracking-wide text-sidebar-foreground/50">

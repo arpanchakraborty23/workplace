@@ -1,16 +1,16 @@
 // Mock/local data layer.
 //
-// The original app talked to Supabase directly (auth + Postgres + Storage).
-// That connection config has been removed so it can be wired to a real
-// backend later. Until then, this module returns a chainable mock that
-// resolves every query to empty data and provides a localStorage-backed
-// "sign in" so the app still boots and pages render empty states.
+// Supabase has been removed (no backend is wired yet) so this module is a
+// hand-written mock that mirrors the old Supabase surface (`from`, `rpc`,
+// `auth`, `storage`, `channel`). Unlike a pure stub, it keeps a
+// localStorage-backed table store so the app is actually usable end-to-end
+// in demo: reads return real (seeded) rows, writes mutate the store, and
+// auth is local.
 //
-// The mock mirrors the old Supabase surface (`from`, `rpc`, `auth`,
-// `storage`, `channel`) so pages compile and run unchanged. When the real
-// backend exists, replace this module with a thin fetch-based client that
-// exposes the same surface. The rest of the app imports `supabase` from
-// here only.
+// On first sign-in it seeds a small demo dataset (colleagues, projects,
+// tasks, issues, clients, channels, attendance) so every module has
+// something to show. When the real backend lands, replace this module with
+// a fetch-based client exposing the same surface and delete the seeding.
 import type { Database } from "./types";
 
 type TableName = keyof Database["public"]["Tables"];
@@ -54,14 +54,90 @@ type ResultOf<T extends TableName, Single extends boolean> = Single extends true
   ? MockSingleResult<T>
   : MockRowResult<T>;
 
-/** Chainable query builder that always resolves to empty/safe data. */
+// --- table store -------------------------------------------------------------
+
+const STORE_PREFIX = "mk_mock_table_";
+
+function readRows<T extends TableName>(table: T): Row<T>[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORE_PREFIX + table);
+    return raw ? (JSON.parse(raw) as Row<T>[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRows(table: TableName, rows: unknown[]): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(STORE_PREFIX + table, JSON.stringify(rows));
+}
+
+function uid(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `mock-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+type Filter = { col: string; op: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "in"; val: unknown };
+
+function compareValues(a: unknown, b: unknown): number {
+  return (a as string | number) > (b as string | number) ? 1 : (a as string | number) < (b as string | number) ? -1 : 0;
+}
+
+function matches(row: Record<string, unknown>, f: Filter): boolean {
+  const a = row[f.col];
+  switch (f.op) {
+    case "eq": return a === f.val;
+    case "neq": return a !== f.val;
+    case "gt": return a != null && compareValues(a, f.val) > 0;
+    case "gte": return a != null && compareValues(a, f.val) >= 0;
+    case "lt": return a != null && compareValues(a, f.val) < 0;
+    case "lte": return a != null && compareValues(a, f.val) <= 0;
+    case "in": return Array.isArray(f.val) && f.val.includes(a);
+  }
+}
+
+function compare(a: unknown, b: unknown): number {
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// After-project / after-membership hooks keep chat channels in sync with the
+// project roster (mirrors the planned backend behavior).
+function ensureChannelMembers(channelId: string, userIds: string[]) {
+  const members = readRows<"channel_members">("channel_members");
+  const existing = new Set(members.filter((m) => m.channel_id === channelId).map((m) => m.user_id));
+  userIds.forEach((userId) => {
+    if (!existing.has(userId)) {
+      members.push({ id: uid(), channel_id: channelId, user_id: userId, created_at: new Date().toISOString() });
+    }
+  });
+  writeRows("channel_members", members);
+}
+
+function channelForProject(projectId: string): string | null {
+  return readRows<"channels">("channels").find((c) => c.type === "project" && c.project_id === projectId)?.id ?? null;
+}
+
+// --- query builder -----------------------------------------------------------
+
 export class MockBuilder<T extends TableName, Single extends boolean = false>
   implements PromiseLike<ResultOf<T, Single>>
 {
+  private table: T;
+  private filters: Filter[] = [];
+  private orderCol: string | null = null;
+  private orderAsc = true;
+  private max: number | null = null;
   private mode: "select" | "write";
   private singleMode: boolean;
 
-  constructor(mode: "select" | "write" = "select", single = false) {
+  constructor(mode: "select" | "write" = "select", single = false, table?: T) {
+    this.table = table as T;
     this.mode = mode;
     this.singleMode = single;
   }
@@ -71,64 +147,86 @@ export class MockBuilder<T extends TableName, Single extends boolean = false>
     return this;
   }
 
-  eq(_column: string, _value: unknown): this {
+  eq(col: string, val: unknown): this {
+    this.filters.push({ col, op: "eq", val });
     return this;
   }
 
-  neq(_column: string, _value: unknown): this {
+  neq(col: string, val: unknown): this {
+    this.filters.push({ col, op: "neq", val });
     return this;
   }
 
-  gt(_column: string, _value: unknown): this {
+  gt(col: string, val: unknown): this {
+    this.filters.push({ col, op: "gt", val });
     return this;
   }
 
-  gte(_column: string, _value: unknown): this {
+  gte(col: string, val: unknown): this {
+    this.filters.push({ col, op: "gte", val });
     return this;
   }
 
-  lt(_column: string, _value: unknown): this {
+  lt(col: string, val: unknown): this {
+    this.filters.push({ col, op: "lt", val });
     return this;
   }
 
-  lte(_column: string, _value: unknown): this {
+  lte(col: string, val: unknown): this {
+    this.filters.push({ col, op: "lte", val });
     return this;
   }
 
-  in(_column: string, _values: unknown[]): this {
+  in(col: string, vals: unknown[]): this {
+    this.filters.push({ col, op: "in", val: vals });
     return this;
   }
 
-  order(_column: string, _opts?: { ascending?: boolean }): this {
+  order(col: string, opts?: { ascending?: boolean }): this {
+    this.orderCol = col;
+    this.orderAsc = opts?.ascending ?? true;
     return this;
   }
 
-  limit(_count: number): this {
+  limit(n: number): this {
+    this.max = n;
     return this;
   }
 
   single(): MockBuilder<T, true> {
-    return new MockBuilder<T, true>(this.mode, true);
+    return new MockBuilder<T, true>("select", true, this.table);
   }
 
   maybeSingle(): MockBuilder<T, true> {
-    return new MockBuilder<T, true>(this.mode, true);
+    return new MockBuilder<T, true>("select", true, this.table);
   }
 
-  insert(_payload: unknown): MockBuilder<T, false> {
-    return new MockBuilder<T, false>("write", false);
+  insert(payload: Partial<Row<T>> & Record<string, unknown>): MockBuilder<T, false> {
+    applyInsert(this.table, payload);
+    return new MockBuilder<T, false>("write", false, this.table);
   }
 
-  upsert(_payload: unknown): MockBuilder<T, false> {
-    return new MockBuilder<T, false>("write", false);
+  upsert(payload: Partial<Row<T>> & Record<string, unknown>): MockBuilder<T, false> {
+    applyInsert(this.table, payload);
+    return new MockBuilder<T, false>("write", false, this.table);
   }
 
-  update(_payload: unknown): MockBuilder<T, false> {
-    return new MockBuilder<T, false>("write", false);
+  update(payload: Partial<Row<T>> & Record<string, unknown>): MockBuilder<T, false> {
+    const rows = readRows(this.table);
+    const touched = rows.filter((r) => this.filters.every((f) => matches(r as unknown as Record<string, unknown>, f)));
+    touched.forEach((r) => {
+      Object.assign(r, payload);
+      (r as Record<string, unknown>).updated_at = new Date().toISOString();
+    });
+    writeRows(this.table, rows);
+    return new MockBuilder<T, false>("write", false, this.table);
   }
 
   delete(): MockBuilder<T, false> {
-    return new MockBuilder<T, false>("write", false);
+    const rows = readRows(this.table);
+    const kept = rows.filter((r) => !this.filters.every((f) => matches(r as unknown as Record<string, unknown>, f)));
+    writeRows(this.table, kept);
+    return new MockBuilder<T, false>("write", false, this.table);
   }
 
   then<TResult1 = ResultOf<T, Single>, TResult2 = never>(
@@ -139,23 +237,58 @@ export class MockBuilder<T extends TableName, Single extends boolean = false>
   }
 
   private resolve(): Promise<ResultOf<T, Single>> {
-    if (this.mode === "write" || this.singleMode) {
+    if (this.mode === "write") {
       return Promise.resolve({ data: null, error: null } as ResultOf<T, Single>);
     }
-    return Promise.resolve({ data: [] as Row<T>[], error: null } as ResultOf<T, Single>);
+    let rows = readRows(this.table).filter((r) =>
+      this.filters.every((f) => matches(r as unknown as Record<string, unknown>, f)),
+    );
+    if (this.orderCol) {
+      rows = rows.sort((x, y) => {
+        const c = compare((x as Record<string, unknown>)[this.orderCol!], (y as Record<string, unknown>)[this.orderCol!]);
+        return this.orderAsc ? c : -c;
+      });
+    }
+    if (this.max != null) rows = rows.slice(0, this.max);
+    if (this.singleMode) {
+      return Promise.resolve({ data: rows[0] ?? null, error: null } as ResultOf<T, Single>);
+    }
+    return Promise.resolve({ data: rows, error: null } as ResultOf<T, Single>);
+  }
+}
+
+function applyInsert(table: TableName, payload: Record<string, unknown>) {
+  const rows = readRows(table) as unknown as Record<string, unknown>[];
+  const row: Record<string, unknown> = { ...payload };
+  if (!row.id) row.id = uid();
+  if (!row.created_at) row.created_at = new Date().toISOString();
+  rows.push(row);
+  writeRows(table, rows);
+
+  // Keep project channels in sync (planned backend behavior).
+  if (table === "projects") {
+    const projectId = row.id as string;
+    const channelId = uid();
+    writeRows("channels", [
+      ...readRows<"channels">("channels"),
+      { id: channelId, project_id: projectId, name: (row.name as string) || "Project", type: "project", created_at: new Date().toISOString() },
+    ]);
+    ensureChannelMembers(channelId, row.created_by ? [row.created_by as string] : []);
+  }
+  if (table === "project_members") {
+    const projectId = row.project_id as string;
+    const channelId = channelForProject(projectId);
+    if (channelId) ensureChannelMembers(channelId, [row.user_id as string]);
   }
 }
 
 // --- auth (local, no network) ------------------------------------------------
 
 const SESSION_KEY = "mk_mock_session";
+const SEED_KEY = "mk_mock_seeded_v1";
 
-function uid(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `mock-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
+type AuthListener = (event: string, session: MockAuthSession | null) => void;
+const authListeners = new Set<AuthListener>();
 
 function readSession(): MockAuthSession | null {
   if (typeof window === "undefined") return null;
@@ -178,9 +311,6 @@ function makeSession(email: string, fullName?: string): MockAuthSession {
   };
 }
 
-type AuthListener = (event: string, session: MockAuthSession | null) => void;
-const authListeners = new Set<AuthListener>();
-
 function emit(event: string, session: MockAuthSession | null) {
   authListeners.forEach((listener) => listener(event, session));
 }
@@ -190,6 +320,179 @@ function persistSession(session: MockAuthSession | null) {
   if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   else localStorage.removeItem(SESSION_KEY);
   emit(session ? "SIGNED_IN" : "SIGNED_OUT", session);
+}
+
+function createProfile(user: MockAuthUser) {
+  // Replace any prior profile row for the same email so re-login doesn't
+  // leave orphaned duplicates in the directory.
+  const profiles = readRows<"profiles">("profiles").filter((p) => p.email !== user.email);
+  profiles.push({
+    id: uid(),
+    user_id: user.id,
+    full_name: user.user_metadata.full_name || user.email.split("@")[0] || "User",
+    email: user.email,
+    department: "Engineering",
+    designation: "Admin",
+    employment_type: "full-time",
+    join_date: new Date().toISOString().slice(0, 10),
+    avatar_url: null,
+    manager_id: null,
+    job_title: null,
+    phone: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+  writeRows("profiles", profiles);
+
+  // Demo admin role so role-gated sections are visible in the demo.
+  const roles = readRows<"user_roles">("user_roles").filter((r) => r.user_id !== user.id);
+  roles.push({ id: uid(), user_id: user.id, role: "admin" });
+  writeRows("user_roles", roles);
+}
+
+function seedDemoData() {
+  if (typeof window === "undefined") return;
+  if (localStorage.getItem(SEED_KEY)) return;
+
+  const now = new Date().toISOString();
+  const mkId = () => uid();
+
+  // Colleagues + roles.
+  const colleagues = [
+    { full_name: "Priya Patel", email: "priya@markom.app", role: "manager" as const, designation: "Engineering Manager", department: "Engineering" },
+    { full_name: "Alex Rivera", email: "alex@markom.app", role: "user" as const, designation: "Product Engineer", department: "Engineering" },
+    { full_name: "Sam Chen", email: "sam@markom.app", role: "user" as const, designation: "Frontend Engineer", department: "Engineering" },
+    { full_name: "Jordan Lee", email: "jordan@markom.app", role: "user" as const, designation: "Product Designer", department: "Design" },
+    { full_name: "Maya Rao", email: "maya@markom.app", role: "manager" as const, designation: "HR Manager", department: "People" },
+  ];
+  const teamProfiles = colleagues.map((c) => ({
+    id: mkId(),
+    user_id: mkId(),
+    full_name: c.full_name,
+    email: c.email,
+    department: c.department,
+    designation: c.designation,
+    employment_type: "full-time" as const,
+    join_date: new Date(Date.now() - 200 * 86400000).toISOString().slice(0, 10),
+    avatar_url: null,
+    manager_id: null,
+    job_title: c.designation,
+    phone: null,
+    created_at: now,
+    updated_at: now,
+  }));
+  const teamRoles = teamProfiles.map((p) => ({ id: mkId(), user_id: p.user_id, role: colleagues.find((c) => c.full_name === p.full_name)!.role }));
+
+  // Clients.
+  const clients = [
+    { id: mkId(), name: "Acme Corp", contact_person: "Dana White", contact_email: "dana@acme.example", industry: "Retail", created_at: now },
+    { id: mkId(), name: "Northwind Ltd", contact_person: "Omar Farouk", contact_email: "omar@northwind.example", industry: "Logistics", created_at: now },
+    { id: mkId(), name: "Skyline Media", contact_person: "Lena Kim", contact_email: "lena@skyline.example", industry: "Media", created_at: now },
+  ];
+
+  // Projects (+ client linkage + auto project channels).
+  const projects = [
+    { id: mkId(), name: "Website Redesign", client_name: "Acme Corp", client_id: clients[0].id, description: "Rebuild marketing site with new brand system.", status: "active", created_by: teamProfiles[0].user_id, start_date: "2026-04-01", end_date: null, created_at: now, updated_at: now },
+    { id: mkId(), name: "Mobile App", client_name: "Northwind Ltd", client_id: clients[1].id, description: "Field operations app for delivery teams.", status: "active", created_by: teamProfiles[1].user_id, start_date: "2026-05-10", end_date: null, created_at: now, updated_at: now },
+    { id: mkId(), name: "Internal Dashboard", client_name: null, client_id: null, description: "Company analytics portal.", status: "completed", created_by: teamProfiles[0].user_id, start_date: "2026-01-15", end_date: "2026-06-30", created_at: now, updated_at: now },
+  ];
+  const projectChannels = projects
+    .filter((p) => p.status === "active")
+    .map((p) => ({ id: mkId(), project_id: p.id, name: p.name, type: "project" as const, created_at: now }));
+  const projectMembers = [
+    ...projects.slice(0, 2).map((p) => teamProfiles.slice(0, 4).map((t) => ({ id: mkId(), project_id: p.id, user_id: t.user_id, role_in_project: "member", created_at: now }))).flat(),
+  ];
+
+  // Tasks across projects (drives task + project-health analytics).
+  const taskDefs: { title: string; project_id: string; assigned_to: string; status: string; priority: string; due_date: string | null }[] = [
+    { title: "Homepage hero redesign", project_id: projects[0].id, assigned_to: teamProfiles[3].user_id, status: "done", priority: "high", due_date: "2026-07-20" },
+    { title: "Brand tokens in Tailwind config", project_id: projects[0].id, assigned_to: teamProfiles[1].user_id, status: "done", priority: "medium", due_date: "2026-07-18" },
+    { title: "Checkout flow implementation", project_id: projects[0].id, assigned_to: teamProfiles[1].user_id, status: "in_progress", priority: "high", due_date: "2026-08-02" },
+    { title: "SEO meta strategy", project_id: projects[0].id, assigned_to: teamProfiles[2].user_id, status: "todo", priority: "medium", due_date: "2026-08-05" },
+    { title: "Offline sync for route plans", project_id: projects[1].id, assigned_to: teamProfiles[2].user_id, status: "in_progress", priority: "high", due_date: "2026-07-25" },
+    { title: "Push notifications", project_id: projects[1].id, assigned_to: teamProfiles[1].user_id, status: "blocked", priority: "medium", due_date: "2026-07-10" },
+    { title: "Driver onboarding screens", project_id: projects[1].id, assigned_to: teamProfiles[3].user_id, status: "todo", priority: "low", due_date: "2026-08-10" },
+    { title: "Usage analytics module", project_id: projects[2].id, assigned_to: teamProfiles[0].user_id, status: "done", priority: "medium", due_date: "2026-06-25" },
+  ];
+  // Spread completion dates across the last 30 days so completion trends chart.
+  let doneIdx = 0;
+  const doneCount = taskDefs.filter((t) => t.status === "done").length;
+  const tasks = taskDefs.map((t) => {
+    let completed_at: string | null = null;
+    if (t.status === "done") {
+      const offsetDays = Math.round((doneIdx / Math.max(doneCount, 1)) * 29);
+      doneIdx++;
+      const d = new Date();
+      d.setDate(d.getDate() - offsetDays);
+      completed_at = d.toISOString();
+    }
+    return {
+      id: mkId(), title: t.title, project_id: t.project_id, assigned_to: t.assigned_to, status: t.status,
+      priority: t.priority, due_date: t.due_date, description: "", created_by: teamProfiles[0].user_id,
+      completed_at, created_at: now, updated_at: now,
+    };
+  });
+
+  // Issues (replaces bug-tracker context, scoped to projects).
+  const issueDefs: { project_id: string; title: string; severity: string; status: string; assignee: number; task?: number }[] = [
+    { project_id: projects[0].id, title: "Hero image shifts on Safari", severity: "high", status: "open", assignee: 2, task: 2 },
+    { project_id: projects[0].id, title: "Form validation message clipped", severity: "medium", status: "in_progress", assignee: 1 },
+    { project_id: projects[1].id, title: "App crashes on cold start", severity: "critical", status: "open", assignee: 2, task: 4 },
+    { project_id: projects[1].id, title: "Location permission prompt missing", severity: "low", status: "resolved", assignee: 3 },
+    { project_id: projects[2].id, title: "Chart tooltips overlap", severity: "medium", status: "resolved", assignee: 0 },
+  ];
+  const issues = issueDefs.map((d) => ({
+    id: mkId(), project_id: d.project_id, task_id: d.task != null ? tasks[d.task].id : null,
+    raised_by: teamProfiles[1].user_id, title: d.title, description: "Reported from QA review.",
+    severity: d.severity, status: d.status, assignee_id: teamProfiles[d.assignee].user_id,
+    created_at: now, resolved_at: d.status === "resolved" ? "2026-07-01T00:00:00Z" : null,
+  }));
+
+  // Attendance for the last 14 weekdays (drives attendance trend analytics).
+  const attendance: unknown[] = [];
+  for (let i = 14; i >= 1; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    if (d.getDay() === 0 || d.getDay() === 6) continue;
+    const dateStr = d.toISOString().slice(0, 10);
+    teamProfiles.forEach((p, idx) => {
+      const inH = 8 + (idx % 3);
+      attendance.push({
+        id: mkId(), user_id: p.user_id, work_date: dateStr,
+        check_in: `${dateStr}T${String(inH).padStart(2, "0")}:15:00.000Z`,
+        check_out: `${dateStr}T18:05:00.000Z`,
+        status: idx % 5 === 4 ? "late" : "present",
+        work_mode: idx % 3 === 1 ? "remote" : "office",
+        notes: "", created_at: now, updated_at: now,
+      });
+    });
+  }
+
+  // Company channel + messages.
+  const companyChannel = { id: mkId(), project_id: null, name: "General", type: "company" as const, created_at: now };
+  const companyMemberIds = [teamProfiles[0].user_id, teamProfiles[1].user_id, teamProfiles[2].user_id, teamProfiles[3].user_id, teamProfiles[4].user_id];
+  const messages = [
+    { id: mkId(), channel_id: companyChannel.id, sender_id: teamProfiles[4].user_id, content: "Welcome to Markom Workplace! This is the company-wide channel.", file_id: null, created_at: now },
+    { id: mkId(), channel_id: companyChannel.id, sender_id: teamProfiles[0].user_id, content: "Stand-up moved to 9:30am starting Monday.", file_id: null, created_at: now },
+  ];
+
+  writeRows("profiles", [...teamProfiles]);
+  writeRows("user_roles", [...teamRoles]);
+  writeRows("clients", clients);
+  writeRows("projects", projects);
+  writeRows("channels", [...projectChannels, companyChannel]);
+  writeRows("project_members", projectMembers);
+  writeRows("tasks", tasks);
+  writeRows("issues", issues);
+  writeRows("attendance", attendance);
+  writeRows("messages", messages);
+  ensureChannelMembers(companyChannel.id, companyMemberIds);
+  projectChannels.forEach((ch) => {
+    const proj = projects.find((p) => p.id === ch.project_id)!;
+    ensureChannelMembers(ch.id, projectMembers.filter((m) => m.project_id === proj.id).map((m) => m.user_id));
+  });
+
+  localStorage.setItem(SEED_KEY, "1");
 }
 
 const auth = {
@@ -211,7 +514,9 @@ const auth = {
     if (!email || !password) {
       return { data: { user: null, session: null }, error: null as MockError | null };
     }
+    seedDemoData();
     const session = makeSession(email);
+    createProfile(session.user);
     persistSession(session);
     return { data: { user: session.user, session }, error: null as MockError | null };
   },
@@ -220,7 +525,9 @@ const auth = {
     password: string;
     options?: { data?: { full_name?: string }; emailRedirectTo?: string };
   }) => {
+    seedDemoData();
     const session = makeSession(opts.email, opts.options?.data?.full_name);
+    createProfile(session.user);
     persistSession(session);
     return { data: { user: session.user, session }, error: null as MockError | null };
   },
@@ -260,7 +567,7 @@ const storage = {
   }),
 };
 
-// --- realtime (no-op) ---------------------------------------------------------
+// --- realtime (no-op; realtime chat is simulated via `storage` events) -------
 
 interface MockRealtimeChannel {
   on: (event: string, opts: Record<string, unknown>, callback: (payload: unknown) => void) => MockRealtimeChannel;
@@ -279,18 +586,37 @@ function makeChannel(): MockRealtimeChannel {
   return channel;
 }
 
+// --- rpc ---------------------------------------------------------------------
+
+async function handleRpc(name: keyof Functions, args?: unknown) {
+  if (name === "get_team_members") {
+    const profiles = readRows<"profiles">("profiles");
+    const roles = readRows<"user_roles">("user_roles");
+    const roleByUser = new Map(roles.map((r) => [r.user_id, r.role]));
+    const members = profiles.map((p) => ({
+      user_id: p.user_id,
+      full_name: p.full_name,
+      avatar_url: p.avatar_url || "",
+      job_title: p.job_title || p.designation || "",
+      role: roleByUser.get(p.user_id) || "user",
+    }));
+    return Promise.resolve({ data: members, error: null as MockError | null });
+  }
+  if (name === "has_role") {
+    const { _role, _user_id } = (args || {}) as { _role?: string; _user_id?: string };
+    const has = readRows<"user_roles">("user_roles").some((r) => r.user_id === _user_id && r.role === _role);
+    return Promise.resolve({ data: has, error: null as MockError | null });
+  }
+  return Promise.resolve({ data: null, error: null as MockError | null });
+}
+
 // --- client ----------------------------------------------------------------
 
 export const supabase = {
   from<T extends TableName>(table: T): MockBuilder<T> {
-    return new MockBuilder<T>("select", false);
+    return new MockBuilder<T>("select", false, table);
   },
-  rpc<F extends keyof Functions>(
-    _name: F,
-    _args?: unknown,
-  ): Promise<{ data: Functions[F]["Returns"] | null; error: MockError | null }> {
-    return Promise.resolve({ data: null, error: null });
-  },
+  rpc: handleRpc,
   auth,
   storage,
   channel: (_name: string) => makeChannel(),

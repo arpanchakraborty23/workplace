@@ -6,9 +6,17 @@ import { useDirectory, TASK_STATUS_LABELS } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, UserPlus, X, Download, Upload } from "lucide-react";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Loader2, UserPlus, X, Download, Upload, Bug, CheckCircle2 } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
+
+const SEVERITY_LABELS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
+const SEVERITY_TONES: Record<string, "muted" | "warning" | "destructive" | "info"> = { low: "muted", medium: "warning", high: "destructive", critical: "destructive" };
+const ISSUE_STATUS_LABELS: Record<string, string> = { open: "Open", in_progress: "In Progress", resolved: "Resolved" };
 
 export default function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
@@ -19,24 +27,32 @@ export default function ProjectDetail() {
   const [tasks, setTasks] = useState<Tables<"tasks">[]>([]);
   const [files, setFiles] = useState<Tables<"workplace_files">[]>([]);
   const [meetings, setMeetings] = useState<Tables<"meetings">[]>([]);
+  const [issues, setIssues] = useState<Tables<"issues">[]>([]);
   const [addUser, setAddUser] = useState("");
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issueTitle, setIssueTitle] = useState("");
+  const [issueDesc, setIssueDesc] = useState("");
+  const [issueSeverity, setIssueSeverity] = useState("medium");
+  const [issueAssignee, setIssueAssignee] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
 
   const load = async () => {
     if (!id) return;
-    const [p, m, t, f, mt] = await Promise.all([
+    const [p, m, t, f, mt, i] = await Promise.all([
       supabase.from("projects").select("*").eq("id", id).maybeSingle(),
       supabase.from("project_members").select("*").eq("project_id", id),
       supabase.from("tasks").select("*").eq("project_id", id).order("created_at", { ascending: false }),
       supabase.from("workplace_files").select("*").eq("project_id", id).order("created_at", { ascending: false }),
       supabase.from("meetings").select("*").eq("project_id", id).order("scheduled_at", { ascending: false }),
+      supabase.from("issues").select("*").eq("project_id", id).order("created_at", { ascending: false }),
     ]);
     setProject(p.data);
     setMembers(m.data || []);
     setTasks(t.data || []);
     setFiles(f.data || []);
     setMeetings(mt.data || []);
+    setIssues(i.data || []);
     setLoading(false);
   };
 
@@ -86,6 +102,38 @@ export default function ProjectDetail() {
     a.click();
   };
 
+  const reportIssue = async () => {
+    if (!id || !user || !issueTitle.trim()) return toast.error("Title is required");
+    await supabase.from("issues").insert({
+      project_id: id,
+      raised_by: user.id,
+      title: issueTitle.trim(),
+      description: issueDesc.trim(),
+      severity: issueSeverity as Tables<"issues">["severity"],
+      status: "open",
+      assignee_id: issueAssignee || null,
+    });
+    setIssueOpen(false);
+    setIssueTitle("");
+    setIssueDesc("");
+    setIssueSeverity("medium");
+    setIssueAssignee("");
+    toast.success("Issue reported");
+    load();
+  };
+
+  const resolveIssue = async (issueId: string) => {
+    await supabase.from("issues").update({ status: "resolved", resolved_at: new Date().toISOString() }).eq("id", issueId);
+    toast.success("Issue resolved");
+    load();
+  };
+
+  const reopenIssue = async (issueId: string) => {
+    await supabase.from("issues").update({ status: "open", resolved_at: null }).eq("id", issueId);
+    toast.success("Issue reopened");
+    load();
+  };
+
   if (loading) return <PageShell title="Project"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></PageShell>;
   if (!project) return <PageShell title="Project"><EmptyState text="Project not found." /></PageShell>;
 
@@ -94,15 +142,25 @@ export default function ProjectDetail() {
       title={project.name}
       actions={<Chip tone={project.status === "active" ? "success" : "muted"}>{project.status}</Chip>}
     >
-      <div className="rounded-md border border-border bg-card p-3">
-        <p className="text-[12px] text-muted-foreground">{project.description || "No description."}</p>
-        <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-muted-foreground">
-          <span>Client: {project.client_name || "Internal"}</span>
-          <span>Created by {nameOf(project.created_by)}</span>
-        </div>
-      </div>
+      <Tabs defaultValue="overview">
+        <TabsList className="h-8">
+          <TabsTrigger value="overview" className="text-[12px]">Overview</TabsTrigger>
+          <TabsTrigger value="issues" className="text-[12px]">
+            Issues
+            {issues.length > 0 && <span className="ml-1.5 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">{issues.length}</span>}
+          </TabsTrigger>
+        </TabsList>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+        <TabsContent value="overview" className="mt-4 space-y-4">
+          <div className="rounded-md border border-border bg-card p-3">
+            <p className="text-[12px] text-muted-foreground">{project.description || "No description."}</p>
+            <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-muted-foreground">
+              <span>Client: {project.client_name || "Internal"}</span>
+              <span>Created by {nameOf(project.created_by)}</span>
+            </div>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard title="Team">
           {isManager && (
             <div className="mb-3 flex gap-2">
@@ -183,7 +241,100 @@ export default function ProjectDetail() {
             </div>
           )}
         </SectionCard>
-      </div>
+        </div>
+        </TabsContent>
+
+        <TabsContent value="issues" className="mt-4 space-y-4">
+          <div className="grid grid-cols-3 gap-4">
+            <div className="rounded-md border border-border bg-card p-3">
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Open</div>
+              <div className="mt-1.5 text-[22px] font-medium leading-none text-destructive">{issues.filter((i) => i.status === "open").length}</div>
+            </div>
+            <div className="rounded-md border border-border bg-card p-3">
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground">In Progress</div>
+              <div className="mt-1.5 text-[22px] font-medium leading-none text-info">{issues.filter((i) => i.status === "in_progress").length}</div>
+            </div>
+            <div className="rounded-md border border-border bg-card p-3">
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Resolved</div>
+              <div className="mt-1.5 text-[22px] font-medium leading-none text-success">{issues.filter((i) => i.status === "resolved").length}</div>
+            </div>
+          </div>
+
+          <SectionCard
+            title="Reported Issues"
+            action={
+              <Dialog open={issueOpen} onOpenChange={setIssueOpen}>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="outline" className="h-6 text-[11px] gap-1">
+                    <Bug className="h-3 w-3" /> Report Issue
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="sm:max-w-md">
+                  <DialogHeader>
+                    <DialogTitle className="text-[14px]">Report an issue</DialogTitle>
+                  </DialogHeader>
+                  <div className="space-y-3">
+                    <Input placeholder="Issue title" value={issueTitle} onChange={(e) => setIssueTitle(e.target.value)} className="h-8 text-[12px]" />
+                    <Textarea placeholder="Description" value={issueDesc} onChange={(e) => setIssueDesc(e.target.value)} className="min-h-[80px] text-[12px]" />
+                    <div className="grid grid-cols-2 gap-3">
+                      <Select value={issueSeverity} onValueChange={setIssueSeverity}>
+                        <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(SEVERITY_LABELS).map(([k, v]) => (
+                            <SelectItem key={k} value={k} className="text-[12px]">{v}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select value={issueAssignee} onValueChange={setIssueAssignee}>
+                        <SelectTrigger className="h-8 text-[12px]"><SelectValue placeholder="Assign to" /></SelectTrigger>
+                        <SelectContent>
+                          {people.map((p) => (
+                            <SelectItem key={p.user_id} value={p.user_id} className="text-[12px]">{p.full_name || "Unnamed"}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <DialogFooter>
+                    <Button size="sm" className="h-7 text-[12px]" onClick={reportIssue}>Report</Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            }
+          >
+            {issues.length === 0 ? <EmptyState text="No issues reported for this project." /> : (
+              <div className="space-y-1">
+                {issues.map((issue) => (
+                  <div key={issue.id} className="flex items-center justify-between gap-3 rounded px-2 py-2 hover:bg-muted">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[12px] font-medium truncate">{issue.title}</span>
+                        <Chip tone={SEVERITY_TONES[issue.severity]}>{SEVERITY_LABELS[issue.severity]}</Chip>
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
+                        <span>{ISSUE_STATUS_LABELS[issue.status]}</span>
+                        <span>·</span>
+                        <span>{nameOf(issue.assignee_id)}</span>
+                        <span>·</span>
+                        <span>raised by {nameOf(issue.raised_by)}</span>
+                      </div>
+                    </div>
+                    {issue.status !== "resolved" ? (
+                      <Button size="sm" variant="ghost" className="h-6 text-[11px] gap-1 text-success" onClick={() => resolveIssue(issue.id)}>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="ghost" className="h-6 text-[11px] text-muted-foreground" onClick={() => reopenIssue(issue.id)}>
+                        Reopen
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+        </TabsContent>
+      </Tabs>
     </PageShell>
   );
 }

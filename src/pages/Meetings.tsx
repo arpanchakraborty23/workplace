@@ -1,24 +1,16 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, Link } from "react-router-dom";
 import { LiveKitRoom, PreJoin, VideoConference } from "@livekit/components-react";
 import "@livekit/components-styles";
 import type { LocalUserChoices } from "@livekit/components-core";
 import { useAuth } from "@/contexts/AuthContext";
-import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
+import { PageShell, SectionCard, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Phone, Video, Loader2 } from "lucide-react";
+import { Video, Loader2 } from "lucide-react";
 
 const TOKEN_SERVER_URL =
   (import.meta.env.VITE_TOKEN_SERVER_URL as string) || "http://localhost:7881";
-
-// Demo roster so calls are testable before the real directory backend exists.
-const DEMO_ROSTER = [
-  { id: "alex-rivera", name: "Alex Rivera", role: "Product Engineer" },
-  { id: "sam-chen", name: "Sam Chen", role: "Frontend Engineer" },
-  { id: "jordan-lee", name: "Jordan Lee", role: "Designer" },
-  { id: "priya-patel", name: "Priya Patel", role: "Engineering Manager" },
-];
 
 interface TokenResponse {
   token: string;
@@ -87,7 +79,6 @@ export default function Meetings() {
           joining={joining}
           error={error}
           onStart={() => startCall(roomName)}
-          onCallPeer={(name) => startCall(`call-${name}`)}
         />
       ) : (
         <div data-lk-theme="default" className="lk-theme h-full flex flex-col">
@@ -125,14 +116,12 @@ function Lobby({
   joining,
   error,
   onStart,
-  onCallPeer,
 }: {
   roomName: string;
   setRoomName: (v: string) => void;
   joining: boolean;
   error: string | null;
   onStart: () => void;
-  onCallPeer: (peerId: string) => void;
 }) {
   return (
     <PageShell title="Meetings">
@@ -152,35 +141,10 @@ function Lobby({
         </div>
         {error && <p className="mt-2 text-[11px] text-destructive">{error}</p>}
         <p className="mt-2 text-[11px] text-muted-foreground">
+          Start calls from <Link to="/chat" className="text-primary hover:underline">Chat</Link>, or join one by room name.
           Run <code className="rounded bg-muted px-1">npm run dev:token-server</code> and set LiveKit keys in{" "}
           <code className="rounded bg-muted px-1">.env</code> to enable calls.
         </p>
-      </SectionCard>
-
-      <SectionCard title="Team" action={<Chip>demo roster</Chip>}>
-        <div className="space-y-1">
-          {DEMO_ROSTER.map((p) => (
-            <div key={p.id} className="flex items-center justify-between gap-3 rounded px-2 py-2 hover:bg-muted">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-muted-foreground">
-                  {p.name.split(" ").map((n) => n[0]).join("")}
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-[12px]">{p.name}</div>
-                  <div className="text-[11px] text-muted-foreground">{p.role}</div>
-                </div>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 gap-1.5 text-[11px]"
-                onClick={() => onCallPeer(p.id)}
-              >
-                <Phone className="h-3 w-3" /> Call
-              </Button>
-            </div>
-          ))}
-        </div>
       </SectionCard>
 
       <SectionCard title="Upcoming">
