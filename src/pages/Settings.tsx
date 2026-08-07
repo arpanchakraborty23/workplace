@@ -196,7 +196,7 @@ const ROLES = [{ value: "user", label: "User" }, { value: "manager", label: "Man
 
 function TeamTab() {
   const { user } = useAuth();
-  const { people, reload, nameOf } = useDirectory();
+  const { people, reload } = useDirectory();
   const [members, setMembers] = useState<any[]>([]);
   const [invitations, setInvitations] = useState<any[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -235,10 +235,10 @@ function TeamTab() {
       options: { data: { full_name: fullName } },
     });
     if (upErr) { setSending(false); return toast({ title: "Error", description: upErr.message, variant: "destructive" }); }
-    // Assign the chosen role + reporting manager + directory fields.
-    const created = people.find((p) => p.email === email) || members.find((m) => m.user_id && m.email === email);
-    const targetUserId = created?.user_id;
-    if (targetUserId) {
+    // Locate the profile the mock just created for this email and apply role + manager + fields.
+    const { data: rows } = await supabase.from("profiles").select("*").eq("email", email);
+    const created = rows && rows.length ? rows[0] : undefined;
+    if (created) {
       await supabase
         .from("profiles")
         .update({
@@ -246,12 +246,10 @@ function TeamTab() {
           designation: designation || null,
           manager_id: managerId || null,
         })
-        .eq("user_id", targetUserId);
-    }
-    // Replace any default role that sign-up may have granted.
-    if (targetUserId) {
-      await supabase.from("user_roles").delete().eq("user_id", targetUserId);
-      await supabase.from("user_roles").insert({ user_id: targetUserId, role: role as any });
+        .eq("user_id", created.user_id);
+      // Replace any default role that sign-up granted, then assign the chosen one.
+      await supabase.from("user_roles").delete().eq("user_id", created.user_id);
+      await supabase.from("user_roles").insert({ user_id: created.user_id, role: role as "admin" | "moderator" | "user" | "manager" });
     }
     setSending(false);
     toast({ title: "Account created", description: `${fullName} (${role}) added.` });
@@ -305,9 +303,9 @@ function TeamTab() {
             <div><Label className="text-[11px]">Reports to</Label>
               <Select value={managerId} onValueChange={setManagerId}>
                 <SelectTrigger className="h-8 text-[12px]"><SelectValue placeholder="None (top of org)" /></SelectTrigger>
-                <SelectContent>
+                  <SelectContent>
                   <SelectItem value="">None (top of org)</SelectItem>
-                  {people.filter((p) => p.user_id !== (created?.user_id ?? members.find((m) => m.user_id === user?.id)?.user_id)).map((p) => (
+                  {people.filter((p) => p.user_id !== user?.id).map((p) => (
                     <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"}</SelectItem>
                   ))}
                 </SelectContent>

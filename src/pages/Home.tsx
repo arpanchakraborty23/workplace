@@ -6,6 +6,7 @@ import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, todayISO, fmtTime, TASK_STATUS_LABELS } from "@/hooks/use-workplace";
 import { PageShell, StatCard, KpiStrip, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
@@ -21,13 +22,15 @@ import {
   LogIn,
   LogOut,
   Plus,
+  Check,
+  X,
 } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 
 export default function Home() {
-  const { user, profile, isManager } = useAuth();
+  const { user, profile, isManager, isAdmin } = useAuth();
   const { today, checkIn, checkOut } = useAttendance();
-  const { nameOf } = useDirectory();
+  const { nameOf, people } = useDirectory();
 
   const [tasks, setTasks] = useState<Tables<"tasks">[]>([]);
   const [meetings, setMeetings] = useState<Tables<"meetings">[]>([]);
@@ -37,28 +40,62 @@ export default function Home() {
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [myAttendance, setMyAttendance] = useState<Tables<"attendance">[]>([]);
 
+  const load = async () => {
+    if (!user) return;
+    const [t, m, p, b, a, pr, ah] = await Promise.all([
+      supabase.from("tasks").select("*").eq("assigned_to", user.id).neq("status", "done").order("due_date"),
+      supabase.from("meetings").select("*").gte("scheduled_at", new Date().toISOString()).order("scheduled_at").limit(5),
+      supabase.from("leave_requests").select("*").eq("status", "pending"),
+      supabase.from("leave_balances").select("*").eq("user_id", user.id),
+      supabase.from("attendance").select("id").eq("work_date", todayISO()),
+      supabase.from("projects").select("*").eq("status", "active"),
+      supabase.from("attendance").select("*").eq("user_id", user.id).order("work_date", { ascending: false }).limit(14),
+    ]);
+    setTasks(t.data || []);
+    setMeetings(m.data || []);
+    setBalances(b.data || []);
+    setPresentToday((a.data || []).length);
+    setProjects(pr.data || []);
+    setMyAttendance((ah.data || []).reverse());
+    // Managers see only their direct reports' requests (+ admin fallback for no-manager reports).
+    const allPending = p.data || [];
+    if (isManager) {
+      const direct = new Set(people.filter((pe) => pe.manager_id === user.id).map((pe) => pe.user_id));
+      setPending(allPending.filter((r) => direct.has(r.user_id) || !people.find((pe) => pe.user_id === r.user_id)?.manager_id));
+    } else {
+      setPending(allPending);
+    }
+  };
+
   useEffect(() => {
     if (!user) return;
-    const load = async () => {
-      const [t, m, p, b, a, pr, ah] = await Promise.all([
-        supabase.from("tasks").select("*").eq("assigned_to", user.id).neq("status", "done").order("due_date"),
-        supabase.from("meetings").select("*").gte("scheduled_at", new Date().toISOString()).order("scheduled_at").limit(5),
-        supabase.from("leave_requests").select("*").eq("status", "pending"),
-        supabase.from("leave_balances").select("*").eq("user_id", user.id),
-        supabase.from("attendance").select("id").eq("work_date", todayISO()),
-        supabase.from("projects").select("*").eq("status", "active"),
-        supabase.from("attendance").select("*").eq("user_id", user.id).order("work_date", { ascending: false }).limit(14),
-      ]);
-      setTasks(t.data || []);
-      setMeetings(m.data || []);
-      setPending(p.data || []);
-      setBalances(b.data || []);
-      setPresentToday((a.data || []).length);
-      setProjects(pr.data || []);
-      setMyAttendance((ah.data || []).reverse());
-    };
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  const decide = async (r: Tables<"leave_requests">, status: "approved" | "rejected") => {
+    if (!user || !isManager) return;
+    const { error } = await supabase
+      .from("leave_requests")
+      .update({ status, approver_id: user.id, decided_at: new Date().toISOString() })
+      .eq("id", r.id);
+    if (error) return toast.error(error.message);
+    if (status === "approved" && r.leave_type_id && !r.is_wfh) {
+      const days = Math.max(1, Math.round((new Date(r.to_date).getTime() - new Date(r.from_date).getTime()) / 86400000) + 1);
+      const { data: bal } = await supabase.from("leave_balances").select("*").eq("user_id", r.user_id).eq("leave_type_id", r.leave_type_id).eq("year", new Date().getFullYear()).maybeSingle();
+      if (bal) await supabase.from("leave_balances").update({ used: Number(bal.used) + days }).eq("id", bal.id);
+    }
+    toast.success(`Request ${status}`);
+    load();
+  };
+
+  const canApproveHome = (r: Tables<"leave_requests">) => {
+    if (!user) return false;
+    const boss = people.find((pe) => pe.user_id === r.user_id)?.manager_id ?? null;
+    if (user.id === boss) return true;
+    if (!boss && isAdmin) return true; // sysadmin fallback for top-of-org reports
+    return false;
+  };
 
   const greeting = useMemo(() => {
     const h = new Date().getHours();
@@ -258,7 +295,7 @@ export default function Home() {
 
         <SectionCard
           title={isManager ? "Approvals Waiting" : "My Leave Requests"}
-          action={<Link to="/approvals" className="text-[11px] text-primary hover:underline">Open inbox</Link>}
+          action={<Link to="/leaves" className="text-[11px] text-primary hover:underline">Open inbox</Link>}
         >
           {(isManager ? pending : pending.filter((r) => r.user_id === user?.id)).length === 0 ? (
             <EmptyState text="Nothing pending." />
@@ -268,6 +305,7 @@ export default function Home() {
                 <TableRow>
                   <TableHead className="text-[11px]">Request</TableHead>
                   <TableHead className="text-[11px]">Dates</TableHead>
+                  {isManager && <TableHead className="text-[11px] w-28"></TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -277,6 +315,14 @@ export default function Home() {
                     <TableRow key={r.id}>
                       <TableCell className="text-[12px]">{nameOf(r.user_id)} · {r.is_wfh ? "WFH" : "Leave"}</TableCell>
                       <TableCell className="text-[11px] text-muted-foreground">{r.from_date} → {r.to_date}</TableCell>
+                      {isManager && canApproveHome(r) && (
+                        <TableCell>
+                          <div className="flex gap-1">
+                            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "approved")}><Check className="h-3 w-3" /> Approve</Button>
+                            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "rejected")}><X className="h-3 w-3" /> Reject</Button>
+                          </div>
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))}
               </TableBody>

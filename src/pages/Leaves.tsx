@@ -54,7 +54,7 @@ export default function Leaves() {
     setTeam(scoped);
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [user]);
+  useEffect(() => { load(); }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const balanceFor = (typeId: string) =>
     balances.find((b) => b.leave_type_id === typeId);

@@ -633,6 +633,29 @@ function seedDemoData() {
   writeRows("workplace_files", [...taskFiles, ...clientFiles]);
   writeRows("issues", issues);
   writeRows("attendance", attendance);
+
+  // Leave types + 2026 balances: 11 casual + 11 sick per employee.
+  const year = new Date().getFullYear();
+  const leaveTypes = [
+    { id: mkId(), name: "Casual Leave", default_annual_quota: 11, is_paid: true, created_at: now },
+    { id: mkId(), name: "Sick Leave", default_annual_quota: 11, is_paid: true, created_at: now },
+  ];
+  const casualId = leaveTypes[0].id;
+  const sickId = leaveTypes[1].id;
+  const leaveBalances: { id: string; user_id: string; leave_type_id: string; total: number; used: number; year: number; created_at: string; updated_at: string }[] = [];
+  teamProfiles.forEach((p) => {
+    leaveBalances.push({ id: mkId(), user_id: p.user_id, leave_type_id: casualId, total: 11, used: 0, year, created_at: now, updated_at: now });
+    leaveBalances.push({ id: mkId(), user_id: p.user_id, leave_type_id: sickId, total: 11, used: 0, year, created_at: now, updated_at: now });
+  });
+  writeRows("leave_types", leaveTypes);
+  writeRows("leave_balances", leaveBalances);
+
+  // Demo pending requests from direct reports so managers see approval work in dashboard.
+  const leaveRequests = [
+    { id: mkId(), user_id: teamProfiles[1].user_id, leave_type_id: casualId, from_date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), to_date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), reason: "Doctor appointment", is_wfh: false, status: "pending", approver_id: null, approver_comment: "", decided_at: null, created_at: now, updated_at: now },
+    { id: mkId(), user_id: teamProfiles[3].user_id, leave_type_id: null, from_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), to_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), reason: "Working remotely while visiting parent", is_wfh: true, status: "pending", approver_id: null, approver_comment: "", decided_at: null, created_at: now, updated_at: now },
+  ];
+  writeRows("leave_requests", leaveRequests);
   writeRows("messages", messages);
   ensureChannelMembers(companyChannel.id, companyMemberIds);
   projectChannels.forEach((ch) => {
