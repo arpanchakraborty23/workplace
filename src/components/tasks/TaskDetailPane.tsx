@@ -5,10 +5,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { Plus, Paperclip, MessageSquare, Trash2 } from "lucide-react";
+import { Plus, Paperclip, MessageSquare, Trash2, Code2 } from "lucide-react";
 import { AvatarStack, PriorityBadge } from "./primitives";
 import { TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, PRIORITY_LABELS, todayISO, TASK_TYPES, TASK_TYPE_LABELS } from "@/hooks/use-workplace";
-import type { Task, TaskBundle, ChecklistItem } from "./types";
+import type { Task, TaskBundle, ChecklistItem, TaskUpdate, TaskCodeSnippet } from "./types";
 
 export interface TaskDetailCallbacks {
   onClose: () => void;
@@ -18,6 +18,8 @@ export interface TaskDetailCallbacks {
   onDeleteChecklist: (itemId: string) => void;
   onAddComment: (taskId: string, note: string) => void;
   onDeleteTask: (taskId: string) => void;
+  onAddUpdate: (taskId: string, update: Partial<TaskUpdate>) => void;
+  onAddCodeSnippet: (taskId: string, snippet: Partial<TaskCodeSnippet>) => void;
 }
 
 export function TaskDetailPane({
@@ -37,6 +39,12 @@ export function TaskDetailPane({
   const [desc, setDesc] = useState("");
   const [checkTitle, setCheckTitle] = useState("");
   const [comment, setComment] = useState("");
+  const [updateNote, setUpdateNote] = useState("");
+  const [updateCode, setUpdateCode] = useState("");
+  const [updateLang, setUpdateLang] = useState("text");
+  const [snippetTitle, setSnippetTitle] = useState("");
+  const [snippetLang, setSnippetLang] = useState("text");
+  const [snippetCode, setSnippetCode] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
 
   useEffect(() => {
@@ -57,6 +65,23 @@ export function TaskDetailPane({
   const commitTitle = () => {
     if (title.trim() && title.trim() !== task.title) callbacks.onUpdate(task.id, { title: title.trim() });
     setEditingTitle(false);
+  };
+
+  // Get assignee names for this task
+  const assigneeNames = useMemo(() => {
+    if (!task) return [];
+    const assignees = bundle.tasks.find((t) => t.id === task.id)?.assignees || [];
+    return assignees.map((a) => bundle.nameOf(a.user_id) || "Unknown");
+  }, [task.id, bundle.tasks, bundle.nameOf]);
+
+  const commitUpdate = () => {
+    callbacks.onUpdate(task.id, {
+      status: task.status,
+      priority: task.priority,
+      task_type: task.task_type,
+      due_date: task.due_date,
+      description: desc,
+    });
   };
 
   return (
@@ -324,6 +349,109 @@ export function TaskDetailPane({
               </Button>
             </div>
           </div>
+
+          {/* Updates */}
+          {canEdit && (
+            <div className="mt-4 p-3 border border-border rounded-lg bg-muted/20">
+              <h3 className="text-[11px] uppercase tracking-wide text-muted-foreground mb-3">Updates</h3>
+              <div className="space-y-3">
+                {/* Recent updates would be loaded from bundle */}
+                <div className="p-2 border rounded bg-muted/30">
+                  <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                    <span className="text-[11px] font-medium">Add update</span>
+                  </div>
+                  <Textarea
+                    placeholder="What did you work on today?"
+                    value={updateNote}
+                    onChange={(e) => setUpdateNote(e.target.value)}
+                    className="mt-1 w-full text-[11px] h-24 resize-none"
+                    rows={3}
+                  />
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <Select value={updateLang} onValueChange={(v) => setUpdateLang(v)}>
+                      <SelectTrigger className="h-6 text-[10px]"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="text">Text</SelectItem>
+                        <SelectItem value="javascript">JavaScript</SelectItem>
+                        <SelectItem value="python">Python</SelectItem>
+                        <SelectItem value="html">HTML</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 gap-1 text-[10px]"
+                      onClick={() => {
+                        if (updateNote.trim()) {
+                          callbacks.onAddUpdate(task.id, {
+                            note: updateNote,
+                            code_snippet: updateCode,
+                            code_language: updateLang,
+                          });
+                          setUpdateNote("");
+                          setUpdateCode("");
+                          setUpdateLang("text");
+                        }
+                      }}
+                    >
+                      <MessageSquare className="h-3 w-3" /> Post
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Code Snippets */}
+          {canEdit && (
+            <div className="mt-4 p-3 border border-border rounded-lg bg-muted/20">
+              <h3 className="text-[11px] uppercase tracking-wide text-muted-foreground mb-3">Code Snippets</h3>
+              <div className="space-y-3">
+                <Textarea
+                  placeholder="Code snippet title (optional)"
+                  value={snippetTitle}
+                  onChange={(e) => setSnippetTitle(e.target.value)}
+                  className="mt-1 w-full text-[11px] h-24 resize-none"
+                  rows={1}
+                />
+                <Select value={snippetLang} onValueChange={(v) => setSnippetLang(v)}>
+                  <SelectTrigger className="h-6 text-[10px]"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="javascript">JavaScript</SelectItem>
+                    <SelectItem value="python">Python</SelectItem>
+                    <SelectItem value="html">HTML</SelectItem>
+                    <SelectItem value="css">CSS</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Textarea
+                  placeholder="Enter code..."
+                  value={snippetCode}
+                  onChange={(e) => setSnippetCode(e.target.value)}
+                  className="mt-1 w-full text-[11px] h-48 resize-none"
+                  rows={4}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 gap-1 text-[10px]"
+                  onClick={() => {
+                    if (snippetTitle.trim() || snippetCode.trim()) {
+                      callbacks.onAddCodeSnippet(task.id, {
+                        title: snippetTitle,
+                        language: snippetLang,
+                        code: snippetCode,
+                      });
+                      setSnippetTitle("");
+                      setSnippetCode("");
+                      setSnippetLang("text");
+                    }
+                  }}
+                >
+                  <Code2 className="h-3 w-3" /> Add
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {canEdit && (

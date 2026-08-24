@@ -7,14 +7,14 @@ from sqlalchemy import select, asc, desc, delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_roles
 from app.db.base import Base
 
 router = APIRouter(prefix="/api", tags=["generic"])
 
 # Dict maps table name -> model class
 from app.models.project import Client, Project, ProjectMember
-from app.models.task import Task, TaskChecklist, TaskComment
+from app.models.task import Task, TaskChecklist, TaskComment, TaskUpdate, TaskCodeSnippet, TaskAssignee, TaskFile
 from app.models.workplace import WorkplaceFile, Channel, ChannelMember, Message, DailyLog, LogEntry, Issue, Meeting
 from app.models.hr import Attendance, LeaveType, LeaveBalance, LeaveRequest, CompanySettings, Notification, NotificationPreference
 from app.models.user import Profile, UserRole
@@ -26,6 +26,10 @@ TABLE_MAP: dict[str, Any] = {
     "tasks": Task,
     "task_checklist": TaskChecklist,
     "task_comments": TaskComment,
+    "task_updates": TaskUpdate,
+    "task_code_snippets": TaskCodeSnippet,
+    "task_assignees": TaskAssignee,
+    "task_files": TaskFile,
     "workplace_files": WorkplaceFile,
     "channels": Channel,
     "channel_members": ChannelMember,
@@ -129,17 +133,12 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
         raise HTTPException(status_code=404, detail=f"Unknown table {table}")
     
     # Permission Enforcement
-    # If table is 'tasks', restrict fields for non-managers
     if table == "tasks":
-        user_role = "user" # In a real app, fetch from UserRole table
-        # For demo/current architecture, check if user is manager (simplified)
-        # To be fully correct, we should query the UserRole table here
-        is_manager = False 
+        # Check if user has manager/admin role
+        is_manager = False
+        if user.get("roles"):
+            is_manager = "manager" in user["roles"] or "admin" in user["roles"]
         
-        # In the actual system, we'd do:
-        # res = await db.execute(select(UserRole).where(UserRole.user_id == user["user_id"], UserRole.role == "manager"))
-        # is_manager = res.scalar() is not None
-
         if not is_manager:
             protected_fields = {"priority", "assigned_to", "description", "task_type"}
             # Strip protected fields from payload if user is not manager

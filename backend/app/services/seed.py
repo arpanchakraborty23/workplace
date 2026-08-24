@@ -20,8 +20,7 @@ async def seed(db):
     from sqlalchemy import select
     from app.models.user import Profile, UserRole, UserAccount
     from app.models.project import Client, Project, ProjectMember
-    from app.models.task import Task, TaskChecklist
-    from app.models.workplace import Channel, ChannelMember, Message, DailyLog, LogEntry, Issue
+    from app.models.task import Task, TaskChecklist, TaskAssignee
     from app.models.hr import LeaveType, LeaveBalance, LeaveRequest, Attendance
     from app.core.security import hash_password
 
@@ -76,17 +75,22 @@ async def seed(db):
         for m in ["Priya Patel","Alex Rivera","Sam Chen","Jordan Lee"]:
             db.add(ChannelMember(channel_id=cid, user_id=uid_map[m]))
 
-    # Tasks dict-driven
+    # Tasks dict-driven with multi-assignee support
     tasks_cfg = [
-        {"title": "Homepage hero redesign", "project": "Website Redesign", "assignee": "Jordan Lee", "status": "done", "priority": "high", "task_type": "design"},
-        {"title": "Checkout flow implementation", "project": "Website Redesign", "assignee": "Alex Rivera", "status": "in_progress", "priority": "high", "task_type": "engineering"},
-        {"title": "Brand tokens in Tailwind config", "project": "Website Redesign", "assignee": "Sam Chen", "status": "todo", "priority": "medium", "task_type": "engineering"},
-        {"title": "SEO meta strategy doc", "project": "Website Redesign", "assignee": "Maya Rao", "status": "blocked", "priority": "medium", "task_type": "marketing"},
-        {"title": "Mobile onboarding flow", "project": "Mobile App", "assignee": "Jordan Lee", "status": "todo", "priority": "high", "task_type": "design"},
-        {"title": "Usage analytics module", "project": "Internal Dashboard", "assignee": "Sam Chen", "status": "in_progress", "priority": "medium", "task_type": "engineering"},
+        {"title": "Homepage hero redesign", "project": "Website Redesign", "assignees": ["Jordan Lee"], "status": "done", "priority": "high", "task_type": "design"},
+        {"title": "Checkout flow implementation", "project": "Website Redesign", "assignees": ["Alex Rivera", "Sam Chen"], "status": "in_progress", "priority": "high", "task_type": "engineering"},
+        {"title": "Brand tokens in Tailwind config", "project": "Website Redesign", "assignees": ["Sam Chen"], "status": "todo", "priority": "medium", "task_type": "engineering"},
+        {"title": "SEO meta strategy doc", "project": "Website Redesign", "assignees": ["Maya Rao"], "status": "blocked", "priority": "medium", "task_type": "marketing"},
+        {"title": "Mobile onboarding flow", "project": "Mobile App", "assignees": ["Jordan Lee", "Alex Rivera"], "status": "todo", "priority": "high", "task_type": "design"},
+        {"title": "Usage analytics module", "project": "Internal Dashboard", "assignees": ["Sam Chen"], "status": "in_progress", "priority": "medium", "task_type": "engineering"},
     ]
     for tc in tasks_cfg:
-        db.add(Task(title=tc["title"], project_id=proj_ids.get(tc["project"]), assigned_to=uid_map.get(tc["assignee"]), created_by=uid_map["Priya Patel"], status=tc["status"], priority=tc["priority"], task_type=tc["task_type"]))
+        db.add(Task(title=tc["title"], project_id=proj_ids.get(tc["project"]), created_by=uid_map["Priya Patel"], status=tc["status"], priority=tc["priority"], task_type=tc["task_type"]))
+        # Add multi-assignees
+        for assignee_name in tc.get("assignees", []):
+            assignee_uid = uid_map.get(assignee_name)
+            if assignee_uid:
+                db.add(TaskAssignee(task_id=db.execute(select(Task).where(Task.title == tc["title"])).scalar().id, user_id=assignee_uid))
 
     # Leave types + balances
     lt1, lt2 = str(uuid.uuid4()), str(uuid.uuid4())
