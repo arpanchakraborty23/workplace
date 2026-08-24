@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     livekit_url: str = ""
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
+    resend_api_key: str = ""
+    resend_from_email: str = "Markom Workplace <onboarding@resend.dev>"
+    app_url: str = "http://localhost:8080"
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parents[2] / ".env"),

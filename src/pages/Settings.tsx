@@ -81,6 +81,26 @@ function ProfileTab() {
   const handleChangePassword = async () => {
     if (!newPassword || newPassword.length < 6) { toast({ title: "Error", description: "Password must be at least 6 characters.", variant: "destructive" }); return; }
     setChangingPassword(true);
+    // Prefer backend reset (Resend) if available — dict-driven fallback
+    const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
+    try {
+      const sess = await supabase.auth.getSession();
+      const token = sess.data?.session?.access_token;
+      if (token && user?.email) {
+        const res = await fetch(`${apiUrl}/api/auth/reset-password`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ email: user.email, new_password: newPassword }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          setChangingPassword(false);
+          toast({ title: "Password updated — reset email sent via Resend" });
+          setNewPassword("");
+          return;
+        }
+      }
+    } catch {}
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     setChangingPassword(false);
     if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -229,33 +249,41 @@ function TeamTab() {
       return toast({ title: "Missing fields", description: "Full name, email, and password are required.", variant: "destructive" });
     }
     setSending(true);
-    const { error: upErr } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: { full_name: fullName } },
-    });
-    if (upErr) { setSending(false); return toast({ title: "Error", description: upErr.message, variant: "destructive" }); }
-    // Locate the profile the mock just created for this email and apply role + manager + fields.
-    const { data: rows } = await supabase.from("profiles").select("*").eq("email", email);
-    const created = rows && rows.length ? rows[0] : undefined;
-    if (created) {
-      await supabase
-        .from("profiles")
-        .update({
-          department: department || null,
-          designation: designation || null,
-          manager_id: managerId || null,
-        })
-        .eq("user_id", created.user_id);
-      // Replace any default role that sign-up granted, then assign the chosen one.
-      await supabase.from("user_roles").delete().eq("user_id", created.user_id);
-      await supabase.from("user_roles").insert({ user_id: created.user_id, role: role as "admin" | "moderator" | "user" | "manager" });
+    // Dict-driven: prefer backend invite (Resend) with fallback to mock
+    const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
+    const token = (supabase as any).auth?.getSession ? (await supabase.auth.getSession()).data?.session?.access_token : null;
+    // Try backend invite (new path) — sends Resend email
+    try {
+      const res = await fetch(`${apiUrl}/api/auth/invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ email, full_name: fullName, password, role, department: department || undefined, designation: designation || undefined, manager_id: managerId === "none" || !managerId ? undefined : managerId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Invite failed");
+      toast({ title: "Account created & invite sent", description: `${fullName} (${role}) — email via Resend.` });
+      setSending(false);
+      resetForm();
+      await reload();
+      fetchData();
+      return;
+    } catch (e: any) {
+      // Fallback to mock flow for dev without backend
+      const { error: upErr } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
+      if (upErr) { setSending(false); return toast({ title: "Error", description: upErr.message, variant: "destructive" }); }
+      const { data: rows } = await supabase.from("profiles").select("*").eq("email", email);
+      const created = rows && rows.length ? rows[0] : undefined;
+      if (created) {
+        await supabase.from("profiles").update({ department: department || null, designation: designation || null, manager_id: managerId === "none" || !managerId ? null : managerId }).eq("user_id", created.user_id);
+        await supabase.from("user_roles").delete().eq("user_id", created.user_id);
+        await supabase.from("user_roles").insert({ user_id: created.user_id, role: role as any });
+      }
+      setSending(false);
+      toast({ title: "Account created", description: `${fullName} (${role}) added (mock — no email sent). Set VITE_API_URL + RESEND_API_KEY for real email.` });
+      resetForm();
+      await reload();
+      fetchData();
     }
-    setSending(false);
-    toast({ title: "Account created", description: `${fullName} (${role}) added.` });
-    resetForm();
-    await reload();
-    fetchData();
   };
 
   const resetForm = () => {
@@ -301,10 +329,10 @@ function TeamTab() {
                 <SelectContent>{ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectContent>
               </Select></div>
             <div><Label className="text-[11px]">Reports to</Label>
-              <Select value={managerId} onValueChange={setManagerId}>
+              <Select value={managerId || "none"} onValueChange={setManagerId}>
                 <SelectTrigger className="h-8 text-[12px]"><SelectValue placeholder="None (top of org)" /></SelectTrigger>
                   <SelectContent>
-                  <SelectItem value="">None (top of org)</SelectItem>
+                  <SelectItem value="none">None (top of org)</SelectItem>
                   {people.filter((p) => p.user_id !== user?.id).map((p) => (
                     <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"}</SelectItem>
                   ))}
