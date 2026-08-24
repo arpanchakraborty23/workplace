@@ -81,13 +81,28 @@ class Issue(Base):
 class Meeting(Base):
     __tablename__ = "meetings"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    created_by: Mapped[str] = mapped_column(String)
+    created_by: Mapped[str] = mapped_column(String, index=True)
     title: Mapped[str] = mapped_column(String)
     agenda: Mapped[str] = mapped_column(Text, default="")
     project_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    scheduled_at: Mapped[str] = mapped_column(String)
+    client_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    kind: Mapped[str] = mapped_column(String, default="meeting")  # meeting | call
+    status: Mapped[str] = mapped_column(String, default="scheduled")  # scheduled | ongoing | ended | cancelled
+    scheduled_at: Mapped[str] = mapped_column(String, index=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30)
     meeting_link: Mapped[str] = mapped_column(String, default="")
     recording_url: Mapped[str] = mapped_column(String, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class MeetingAttendee(Base):
+    __tablename__ = "meeting_attendees"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    meeting_id: Mapped[str] = mapped_column(String, index=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    status: Mapped[str] = mapped_column(String, default="invited")  # invited | accepted | declined | joined | left | missed
+    joined_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    left_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    duration_secs: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_host: Mapped[bool] = mapped_column(Integer, default=0)  # 1 for creator
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

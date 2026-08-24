@@ -37,6 +37,7 @@ venv/
 backend/.env
 backend/uploads/
 backend/gcp-key.json
+backend/dev.db
 .pytest_cache/
 alembic/__pycache__/
 .playwright-mcp

@@ -1,0 +1,215 @@
+import uuid
+from datetime import datetime, timedelta
+from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select, and_, or_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_db
+from app.core.security import get_current_user
+from app.models.workplace import Meeting, MeetingAttendee
+from app.models.hr import LeaveRequest, Attendance
+from app.models.project import Project
+from app.models.hr import LeaveType
+
+router = APIRouter(prefix="/api", tags=["meetings"])
+
+# Pydantic schemas — dict-driven
+class MeetingCreate(BaseModel):
+    title: str
+    project_id: str | None = None
+    scheduled_at: str  # ISO
+    duration_minutes: int = 30
+    attendee_ids: list[str] = []
+    agenda: str | None = None
+    kind: str = "meeting"  # meeting | call
+
+class DirectCallRequest(BaseModel):
+    callee_ids: list[str]
+    title: str | None = None
+    is_video: bool = True
+
+# Dict-driven constants — no if/else
+MEETING_KIND: dict[str, str] = {"meeting": "meeting", "call": "call"}
+STATUS_MAP: dict[str, str] = {"scheduled": "scheduled", "ringing": "ringing", "ongoing": "ongoing", "ended": "ended"}
+ROOM_PREFIX: dict[str, str] = {"call": "call", "meeting": "mtg", "project": "proj"}
+
+def _room_name(kind: str, meeting_id: str, extra: str | None = None) -> str:
+    prefix = ROOM_PREFIX.get(kind, "mtg")
+    return f"{prefix}:{meeting_id}" + (f":{extra}" if extra else "")
+
+@router.post("/meetings", status_code=201)
+async def create_meeting(payload: MeetingCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    # Host = creator (meeting admin, not org admin)
+    host_id = user["user_id"]
+    # Resolve client_id via project dict
+    client_id = None
+    if payload.project_id:
+        proj = (await db.execute(select(Project).where(Project.id == payload.project_id))).scalars().first()
+        if proj:
+            client_id = proj.client_id
+    meeting = Meeting(
+        created_by=host_id,
+        title=payload.title,
+        agenda=payload.agenda or "",
+        project_id=payload.project_id,
+        client_id=client_id,
+        kind=MEETING_KIND.get(payload.kind, "meeting"),
+        status=STATUS_MAP["scheduled"],
+        scheduled_at=payload.scheduled_at,
+        duration_minutes=payload.duration_minutes,
+        meeting_link="",  # filled after id
+    )
+    db.add(meeting)
+    await db.flush()
+    meeting.meeting_link = _room_name(payload.kind, meeting.id)
+    # Attendees via dict comprehension
+    attendees = list({*payload.attendee_ids, host_id})  # include host, dedup
+    for uid in attendees:
+        is_host = 1 if uid == host_id else 0
+        db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="invited", is_host=is_host))
+    # Auto-notifications dict-driven
+    from app.models.hr import Notification
+    notif_tpl: dict[str, dict] = {
+        "invite": {"title": f"New meeting: {payload.title}", "body": f"{user['profile'].full_name} invited you to {payload.title} on {payload.scheduled_at[:10]}", "kind": "meeting"}
+    }
+    for uid in attendees:
+        if uid == host_id:
+            continue
+        db.add(Notification(user_id=uid, title=notif_tpl["invite"]["title"], body=notif_tpl["invite"]["body"], kind=notif_tpl["invite"]["kind"], link=f"/meetings?room={meeting.meeting_link}"))
+    await db.commit()
+    await db.refresh(meeting)
+    return meeting
+
+@router.post("/calls/direct", status_code=201)
+async def direct_call(payload: DirectCallRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    host_id = user["user_id"]
+    if not payload.callee_ids:
+        raise HTTPException(status_code=400, detail="callee_ids required")
+    # Room for ringing: call:{sortedIds}:{uuid}
+    all_ids = sorted({*payload.callee_ids, host_id})
+    short = uuid.uuid4().hex[:6]
+    room = f"call:{':'.join(all_ids)}:{short}"
+    title = payload.title or f"Call with {', '.join(payload.callee_ids[:2])}"
+    now_iso = datetime.utcnow().isoformat()
+    meeting = Meeting(created_by=host_id, title=title, project_id=None, kind="call", status="ringing", scheduled_at=now_iso, duration_minutes=30, meeting_link=room)
+    db.add(meeting)
+    await db.flush()
+    for uid in all_ids:
+        is_host = 1 if uid == host_id else 0
+        db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="ringing" if uid != host_id else "joined", joined_at=now_iso if is_host else None, is_host=is_host))
+    # Ringtone notifications dict
+    from app.models.hr import Notification
+    for uid in payload.callee_ids:
+        db.add(Notification(user_id=uid, title=f"Incoming call from {user['profile'].full_name}", body=title, kind="call", link=f"/meetings?room={room}"))
+    await db.commit()
+    await db.refresh(meeting)
+    return {"meeting_id": meeting.id, "room": room, "title": title}
+
+@router.get("/meetings")
+async def list_meetings(
+    scope: str = Query("upcoming", enum=["upcoming", "history", "all"]),
+    project_id: str | None = None,
+    client_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    # Scope filter dict
+    now = datetime.utcnow().isoformat()
+    scope_filter: dict[str, Any] = {
+        "upcoming": lambda m: m.scheduled_at >= now and m.status in ("scheduled", "ringing", "ongoing"),
+        "history": lambda m: m.status == "ended" or m.scheduled_at < now,
+        "all": lambda m: True,
+    }
+    # Privacy: host or attendee or project member
+    uid = user["user_id"]
+    # Get attendee meeting_ids for user
+    att_rows = (await db.execute(select(MeetingAttendee.meeting_id).where(MeetingAttendee.user_id == uid))).scalars().all()
+    stmt = select(Meeting).where(or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else False))
+    if project_id:
+        stmt = stmt.where(Meeting.project_id == project_id)
+    if client_id:
+        stmt = stmt.where(Meeting.client_id == client_id)
+    stmt = stmt.order_by(Meeting.scheduled_at.desc())
+    rows = (await db.execute(stmt)).scalars().all()
+    # Apply scope via dict filter function — no if/else chain
+    fn = scope_filter.get(scope, scope_filter["all"])
+    # Convert to list and filter
+    filtered = [r for r in rows if fn(r)]
+    return filtered
+
+@router.get("/meetings/calendar")
+async def calendar_events(month: str = Query(..., description="YYYY-MM"), db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    # Calendar shows: meetings + holidays (approved leaves) + past attendance
+    uid = user["user_id"]
+    # Meetings for user in month
+    start = f"{month}-01"
+    # naive end: next month
+    y, m = map(int, month.split("-"))
+    nm = m + 1 if m < 12 else 1
+    ny = y if m < 12 else y + 1
+    end = f"{ny:04d}-{nm:02d}-01"
+    att_rows = (await db.execute(select(MeetingAttendee.meeting_id).where(MeetingAttendee.user_id == uid))).scalars().all()
+    meetings = (await db.execute(select(Meeting).where(and_(Meeting.scheduled_at >= start, Meeting.scheduled_at < end), or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else False)))).scalars().all()
+    # Leaves taken (holidays) in month
+    leaves = (await db.execute(select(LeaveRequest).where(and_(LeaveRequest.user_id == uid, LeaveRequest.status == "approved", LeaveRequest.from_date >= start, LeaveRequest.from_date < end)))).scalars().all()
+    # Attendance in month (past)
+    atts = (await db.execute(select(Attendance).where(and_(Attendance.user_id == uid, Attendance.work_date >= start, Attendance.work_date < end)))).scalars().all()
+    # Build dict events
+    events: list[dict] = []
+    for mt in meetings:
+        events.append({"date": mt.scheduled_at[:10], "kind": "meeting", "title": mt.title, "project_id": mt.project_id, "client_id": mt.client_id, "meeting_id": mt.id, "duration": mt.duration_minutes, "is_host": mt.created_by == uid})
+    for lv in leaves:
+        events.append({"date": lv.from_date, "kind": "holiday", "title": f"Leave: {lv.reason[:20] or 'Holiday'}", "from": lv.from_date, "to": lv.to_date, "status": lv.status})
+    for at in atts:
+        events.append({"date": at.work_date, "kind": "attendance", "title": f"Attendance {at.status}", "status": at.status, "work_mode": at.work_mode, "check_in": at.check_in, "check_out": at.check_out})
+    # Sort by date
+    events.sort(key=lambda e: e["date"])
+    return {"month": month, "events": events}
+
+@router.get("/meetings/{meeting_id}")
+async def get_meeting(meeting_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    if not mt:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    # Privacy: must be host or attendee
+    att = (await db.execute(select(MeetingAttendee).where(and_(MeetingAttendee.meeting_id == meeting_id, MeetingAttendee.user_id == user["user_id"])))).scalars().first()
+    if not att and mt.created_by != user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not invited")
+    attendees = (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id))).scalars().all()
+    return {"meeting": mt, "attendees": attendees, "is_host": mt.created_by == user["user_id"]}
+
+@router.post("/meetings/{meeting_id}/end")
+async def end_meeting(meeting_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    if not mt:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    if mt.created_by != user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only host (creator) can end meeting")
+    mt.status = "ended"
+    # Compute durations for attendees who joined
+    attendees = (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id))).scalars().all()
+    now = datetime.utcnow().isoformat()
+    for at in attendees:
+        if at.joined_at and not at.left_at:
+            at.left_at = now
+            try:
+                j = datetime.fromisoformat(at.joined_at.replace("Z", ""))
+                l = datetime.fromisoformat(now.replace("Z", ""))
+                at.duration_secs = int((l - j).total_seconds())
+            except:
+                pass
+    await db.commit()
+    return {"ok": True, "meeting_id": meeting_id}
+
+@router.get("/meetings/{meeting_id}/attendance")
+async def attendance_report(meeting_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    if not mt:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    if mt.created_by != user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only host can view attendance")
+    rows = (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id))).scalars().all()
+    return [{"user_id": r.user_id, "joined_at": r.joined_at, "left_at": r.left_at, "duration_secs": r.duration_secs, "status": r.status, "is_host": bool(r.is_host)} for r in rows]
+
+from typing import Any

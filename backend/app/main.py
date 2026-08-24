@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 from app.core.config import settings
-from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees
+from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings
 
 app = FastAPI(title="Markom Workplace API", version="0.1.0")
 
@@ -27,6 +27,7 @@ ROUTERS: dict[str, object] = {
     "chat": chat.router,
     "storage": storage.router,
     "rpc": rpc.router,
+    "meetings": meetings.router,
     "generic": generic.router,
 }
 
