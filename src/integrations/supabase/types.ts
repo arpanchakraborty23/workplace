@@ -1058,6 +1058,7 @@ export type Database = {
       tasks: {
         Row: {
           assigned_to: string | null
+          assignees: string[] | null
           completed_at: string | null
           created_at: string
           created_by: string
@@ -1073,6 +1074,7 @@ export type Database = {
         }
         Insert: {
           assigned_to?: string | null
+          assignees?: string[] | null
           completed_at?: string | null
           created_at?: string
           created_by: string
@@ -1088,6 +1090,7 @@ export type Database = {
         }
         Update: {
           assigned_to?: string | null
+          assignees?: string[] | null
           completed_at?: string | null
           created_at?: string
           created_by?: string
@@ -1132,6 +1135,7 @@ export type Database = {
       workplace_files: {
         Row: {
           client_id: string | null
+          comment_id: string | null
           created_at: string
           file_name: string
           file_path: string
@@ -1146,6 +1150,7 @@ export type Database = {
         }
         Insert: {
           client_id?: string | null
+          comment_id?: string | null
           created_at?: string
           file_name: string
           file_path: string
@@ -1160,6 +1165,7 @@ export type Database = {
         }
         Update: {
           client_id?: string | null
+          comment_id?: string | null
           created_at?: string
           file_name?: string
           file_path?: string

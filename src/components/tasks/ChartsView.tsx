@@ -3,6 +3,7 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, ChartLegend, ChartLe
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_COLORS, TASK_TYPES, TASK_TYPE_LABELS, TASK_TYPE_COLORS, PRIORITIES, PRIORITY_LABELS, PRIORITY_HEX } from "@/hooks/use-workplace";
 import type { TaskBundle } from "./types";
+import { taskAssigneeIds } from "./types";
 
 export function ChartsView({ bundle }: { bundle: TaskBundle }) {
   const tasks = bundle.tasks;
@@ -42,8 +43,15 @@ export function ChartsView({ bundle }: { bundle: TaskBundle }) {
   const assigneeData = useMemo(() => {
     const map: Record<string, number> = {};
     tasks.forEach((t) => {
-      const k = t.assigned_to ? nameOf(t.assigned_to) : "Unassigned";
-      map[k] = (map[k] || 0) + 1;
+      const ids = taskAssigneeIds(t);
+      if (!ids.length) {
+        map["Unassigned"] = (map["Unassigned"] || 0) + 1;
+        return;
+      }
+      ids.forEach((id) => {
+        const k = nameOf(id);
+        map[k] = (map[k] || 0) + 1;
+      });
     });
     return Object.entries(map)
       .map(([name, count]) => ({ name, count }))

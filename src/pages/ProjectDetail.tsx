@@ -21,6 +21,7 @@ import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/Tas
 import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { AvatarStack } from "@/components/tasks/primitives";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
+import { taskAssigneeIds } from "@/components/tasks/types";
 import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
@@ -34,6 +35,7 @@ const STATUS_CHART_COLORS: Record<string, string> = {
   todo: "hsl(220, 9%, 62%)",
   in_progress: "hsl(38, 92%, 50%)",
   blocked: "hsl(0, 72%, 51%)",
+  bug: "hsl(280, 65%, 55%)",
   done: "hsl(142, 70%, 40%)",
 };
 
@@ -156,7 +158,9 @@ export default function ProjectDetail() {
   useEffect(() => { if (id) reload(); }, [id, reload]);
 
   const isMember = !!user && members.some((m) => m.user_id === user.id);
-  const canManageTasks = isManager || isMember;
+  const isLead = !!user && project?.created_by === user.id;
+  // Only managers / team leads manage task metadata & creation.
+  const canManageTasks = !!isManager || isLead;
   const tasks = bundle.tasks;
 
   // --- derived KPIs / insights ----------------------------------------------
@@ -420,7 +424,7 @@ export default function ProjectDetail() {
   const taskHandlers: TaskCallbacks = {
     onOpen: (t) => setActiveTaskId(t.id),
     onUpdate: updateTask,
-    onQuickAdd: quickAddTask,
+    onQuickAdd: canManageTasks ? quickAddTask : () => toast.error("Only the project lead or a manager can create tasks"),
     onDelete: deleteTask,
   };
 
@@ -440,10 +444,57 @@ export default function ProjectDetail() {
       await supabase.from("task_checklist").delete().eq("id", itemId);
       reload();
     },
-    onAddComment: async (taskId, noteText) => {
+    onAddComment: async (taskId, note, files) => {
       if (!user) return;
-      const { error } = await supabase.from("task_comments").insert({ task_id: taskId, user_id: user.id, note: noteText });
+      const { data, error } = await supabase.from("task_comments")
+        .insert({ task_id: taskId, user_id: user.id, note })
+        .select("id")
+        .single();
       if (error) return toast.error(error.message);
+      const commentId = (data as { id?: string })?.id;
+      if (files?.length) {
+        for (const file of files) {
+          const path = `${user.id}/${taskId}/${Date.now()}-${file.name}`;
+          const { error: upErr } = await supabase.storage.from("workplace-files").upload(path, file);
+          if (upErr) { toast.error(`Upload failed: ${file.name}`); continue; }
+          await supabase.from("workplace_files").insert({
+            project_id: id,
+            task_id: taskId,
+            comment_id: commentId ?? null,
+            uploaded_by: user.id,
+            file_name: file.name,
+            file_path: path,
+            file_size: file.size,
+            mime_type: file.type || "application/octet-stream",
+            version: 1,
+            visibility: "project",
+          });
+        }
+        toast.success(note ? "Update posted with attachments" : "Files attached to update");
+      } else if (note) {
+        toast.success("Update posted");
+      }
+      reload();
+    },
+    onAttachFiles: async (taskId, files) => {
+      if (!user) return;
+      for (const file of files) {
+        const path = `${user.id}/${taskId}/${Date.now()}-${file.name}`;
+        const { error: upErr } = await supabase.storage.from("workplace-files").upload(path, file);
+        if (upErr) { toast.error(`Upload failed: ${file.name}`); continue; }
+        await supabase.from("workplace_files").insert({
+          project_id: id,
+          task_id: taskId,
+          uploaded_by: user.id,
+          file_name: file.name,
+          file_path: path,
+          file_size: file.size,
+          mime_type: file.type || "application/octet-stream",
+          version: 1,
+          visibility: "project",
+        });
+      }
+      toast.success(`${files.length} file${files.length > 1 ? "s" : ""} attached`);
       reload();
     },
     onDeleteTask: deleteTask,
@@ -454,6 +505,11 @@ export default function ProjectDetail() {
 
   const assignees = members.length ? members.map((m) => m.user_id) : people.map((p) => p.user_id);
   const activeTask = tasks.find((t) => t.id === activeTaskId) ?? null;
+  // Assigned employees (and project members) can post progress, checklist & files.
+  const activeCanWork =
+    canManageTasks ||
+    isMember ||
+    (!!user && !!activeTask && taskAssigneeIds(activeTask).includes(user.id));
 
   return (
     <PageShell
@@ -775,7 +831,14 @@ export default function ProjectDetail() {
             <ChartsView bundle={bundle} />
           )}
 
-          <TaskDetailPane task={activeTask} bundle={bundle} people={people} canEdit={canManageTasks} callbacks={detailCallbacks} />
+          <TaskDetailPane
+            task={activeTask}
+            bundle={bundle}
+            people={people}
+            canManage={canManageTasks}
+            canWork={activeCanWork}
+            callbacks={detailCallbacks}
+          />
         </TabsContent>
 
         {/* ========================= MEETINGS ========================= */}

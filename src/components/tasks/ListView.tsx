@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { AvatarStack, PriorityBadge, DueDateBadge, CardMeta, ChecklistBar } from "./primitives";
-import { taskCheckState, type Task, type TaskBundle, type TaskCallbacks } from "./types";
+import { taskAssigneeIds, taskCheckState, type Task, type TaskBundle, type TaskCallbacks } from "./types";
 import { TASK_STATUS_LABELS } from "@/hooks/use-workplace";
 
 export function ListView({
@@ -62,7 +62,7 @@ function Row({
         <span className="hidden text-[10px] text-muted-foreground sm:block">{bundle.projectName(task.project_id)}</span>
         {overdue && <span className="text-[10px] font-medium text-[hsl(var(--destructive))]">Overdue</span>}
         <span className="hidden md:block">
-          <AvatarStack ids={[task.assigned_to]} nameOf={bundle.nameOf} size={6} max={1} />
+          <AvatarStack ids={taskAssigneeIds(task)} nameOf={bundle.nameOf} size={6} max={2} />
         </span>
         <DueDateBadge due={task.due_date} />
         <PriorityBadge priority={task.priority} />

@@ -1,4 +1,5 @@
 import uuid
+import json
 from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import String, DateTime, Text, Boolean
@@ -9,6 +10,7 @@ class Task(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     project_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     assigned_to: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    assignees_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON array of user ids
     created_by: Mapped[str] = mapped_column(String)
     title: Mapped[str] = mapped_column(String)
     description: Mapped[str] = mapped_column(Text, default="")
@@ -19,6 +21,17 @@ class Task(Base):
     completed_at: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    @property
+    def assignees(self) -> list[str]:
+        try:
+            return json.loads(self.assignees_json) if self.assignees_json else []
+        except (ValueError, TypeError):
+            return []
+
+    @assignees.setter
+    def assignees(self, value: list[str]) -> None:
+        self.assignees_json = json.dumps(value)
 
 class TaskChecklist(Base):
     __tablename__ = "task_checklist"
