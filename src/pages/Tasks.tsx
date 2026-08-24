@@ -27,7 +27,7 @@ const EMPTY_FORM = {
 };
 
 export default function Tasks() {
-  const { user, isManager } = useAuth();
+  const { user, isManager, roles } = useAuth();
   const { people, nameOf } = useDirectory();
   const { bundle, loading, reload, projects } = useTasksBundle();
   const [view, setView] = useState<TaskView>("board");
@@ -38,6 +38,7 @@ export default function Tasks() {
   const [filterType, setFilterType] = useState("all");
   const canSeeAll = !!isManager;
   const effectiveScope: "mine" | "all" = canSeeAll ? scope : "mine";
+  const isEmployee = !roles.includes("manager") && !roles.includes("admin");
 
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -54,13 +55,16 @@ export default function Tasks() {
   const filtered = useMemo(
     () =>
       bundle.tasks.filter((t) => {
-        if (effectiveScope === "mine" && t.assigned_to !== user?.id) return false;
+        // Employees only see their own assigned tasks
+        if (isEmployee && t.assigned_to !== user?.id) return false;
+        // Manager/admin can see all or mine based on scope
+        if (effectiveScope === "mine" && !isManager && t.assigned_to !== user?.id) return false;
         if (filterProject !== "all" && t.project_id !== filterProject) return false;
         if (filterAssignee !== "all" && t.assigned_to !== filterAssignee) return false;
         if (filterType !== "all" && t.task_type !== filterType) return false;
         return true;
       }),
-    [bundle.tasks, effectiveScope, filterProject, filterAssignee, filterType, user]
+    [bundle.tasks, effectiveScope, filterProject, filterAssignee, filterType, user, isManager, isEmployee, roles]
   );
 
   const visibleBundle = useMemo(() => ({ ...bundle, tasks: filtered }), [bundle, filtered]);
@@ -100,13 +104,24 @@ export default function Tasks() {
   };
 
   const updateTask = async (taskId: string, patch: Partial<Task>) => {
-    const withTs = { ...patch, updated_at: new Date().toISOString() };
-    if (withTs.status) {
-      if (withTs.status === "done") withTs.completed_at = new Date().toISOString();
-      else if (withTs.status !== "done") withTs.completed_at = null;
+    // Employees can only update allowed fields
+    if (isEmployee) {
+      const allowedUpdates: Partial<Task> = {};
+      if (patch.status) allowedUpdates.status = patch.status;
+      if (patch.description) allowedUpdates.description = patch.description;
+      if (patch.due_date !== undefined) allowedUpdates.due_date = patch.due_date;
+      
+      const { error } = await supabase.from("tasks").update(allowedUpdates).eq("id", taskId);
+      if (error) return toast.error(error.message);
+    } else {
+      const withTs = { ...patch, updated_at: new Date().toISOString() };
+      if (withTs.status) {
+        if (withTs.status === "done") withTs.completed_at = new Date().toISOString();
+        else if (withTs.status !== "done") withTs.completed_at = null;
+      }
+      const { error } = await supabase.from("tasks").update(withTs).eq("id", taskId);
+      if (error) return toast.error(error.message);
     }
-    const { error } = await supabase.from("tasks").update(withTs).eq("id", taskId);
-    if (error) return toast.error(error.message);
     reload();
   };
 
@@ -170,6 +185,24 @@ export default function Tasks() {
     onAddComment: async (taskId, note) => {
       if (!user) return;
       const { error } = await supabase.from("task_comments").insert({ task_id: taskId, user_id: user.id, note });
+      if (error) return toast.error(error.message);
+      reload();
+    },
+    onAddUpdate: async (taskId, content) => {
+      if (!user) return;
+      const { error } = await supabase.from("task_updates").insert({ task_id: taskId, user_id: user.id, content });
+      if (error) return toast.error(error.message);
+      reload();
+    },
+    onAddCodeSnippet: async (taskId, title, code, language) => {
+      if (!user) return;
+      const { error } = await supabase.from("task_code_snippets").insert({ task_id: taskId, user_id: user.id, title, code, language });
+      if (error) return toast.error(error.message);
+      reload();
+    },
+    onReportIssue: async (taskId, summary) => {
+      if (!user) return;
+      const { error } = await supabase.from("issues").insert({ task_id: taskId, reporter_id: user.id, summary, status: "open" });
       if (error) return toast.error(error.message);
       reload();
     },
