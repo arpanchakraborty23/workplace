@@ -1,5 +1,5 @@
 import { AvatarStack, PriorityBadge, DueDateBadge, CardMeta, ChecklistBar } from "./primitives";
-import { taskAssigneeIds, taskCheckState, type Task, type TaskBundle } from "./types";
+import { taskCheckState, type Task, type TaskBundle } from "./types";
 
 export function TaskCard({
   task,
@@ -41,7 +41,7 @@ export function TaskCard({
         <div className="flex items-center gap-1.5">
           <DueDateBadge due={task.due_date} />
         </div>
-        <AvatarStack ids={taskAssigneeIds(task)} nameOf={bundle.nameOf} />
+        <AvatarStack ids={[task.assigned_to]} nameOf={bundle.nameOf} />
       </div>
 
       <div className="mt-1 flex items-center justify-between gap-2">

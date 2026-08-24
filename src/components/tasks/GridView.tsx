@@ -4,7 +4,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { AvatarStack, PriorityBadge } from "./primitives";
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITY_LABELS, PRIORITIES } from "@/hooks/use-workplace";
 import type { Task, TaskBundle, TaskCallbacks } from "./types";
-import { taskAssigneeIds } from "./types";
 
 type SortKey = "title" | "status" | "priority" | "assignee" | "due" | "project";
 type GroupKey = "none" | "status" | "priority" | "assignee" | "project";
@@ -24,7 +23,7 @@ function sortTasks(tasks: Task[], key: SortKey, dir: 1 | -1): Task[] {
       case "title": return t.title.toLowerCase();
       case "status": return TASK_STATUSES.indexOf(t.status as never) ?? 99;
       case "priority": return PRIORITIES.indexOf(t.priority as never) ?? 99;
-      case "assignee": return taskAssigneeIds(t)[0] ?? "";
+      case "assignee": return t.assigned_to ?? "";
       case "project": return t.project_id ?? "";
       case "due": return t.due_date ?? "9999-12-31";
     }
@@ -80,10 +79,7 @@ export function GridView({
       switch (groupBy) {
         case "status": return TASK_STATUS_LABELS[t.status] ?? t.status;
         case "priority": return PRIORITY_LABELS[t.priority] ?? t.priority;
-        case "assignee": {
-          const ids = taskAssigneeIds(t);
-          return ids.length ? ids.map((id) => bundle.nameOf(id)).join(", ") : "Unassigned";
-        }
+        case "assignee": return t.assigned_to ? bundle.nameOf(t.assigned_to) : "Unassigned";
         case "project": return t.project_id ? bundle.projectName(t.project_id) : "No project";
         default: return null;
       }
@@ -275,7 +271,7 @@ function Row({
       </td>
       <td className="hidden px-3 py-2 text-[11px] text-muted-foreground md:table-cell">{bundle.projectName(task.project_id)}</td>
       <td className="hidden px-3 py-2 md:table-cell">
-        <AvatarStack ids={taskAssigneeIds(task)} nameOf={bundle.nameOf} size={6} max={2} />
+        <AvatarStack ids={[task.assigned_to]} nameOf={bundle.nameOf} size={6} max={1} />
       </td>
       <td className="hidden px-3 py-2 md:table-cell">
         <PriorityBadge priority={task.priority} />

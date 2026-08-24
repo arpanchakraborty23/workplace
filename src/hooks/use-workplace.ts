@@ -42,14 +42,13 @@ export function initials(name?: string | null) {
     .slice(0, 2);
 }
 
-export const TASK_STATUSES = ["todo", "in_progress", "blocked", "bug", "done"] as const;
+export const TASK_STATUSES = ["todo", "in_progress", "blocked", "done"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
   todo: "To Do",
   in_progress: "In Progress",
   blocked: "Blocked",
-  bug: "Bug Found",
   done: "Done",
 };
 
@@ -57,7 +56,6 @@ export const TASK_STATUS_COLORS: Record<string, string> = {
   todo: "hsl(var(--muted-foreground))",
   in_progress: "hsl(var(--info))",
   blocked: "hsl(var(--destructive))",
-  bug: "hsl(280, 65%, 55%)",
   done: "hsl(var(--success))",
 };
 
@@ -107,7 +105,6 @@ export const STATUS_TONE: Record<string, ChipTone> = {
   todo: "muted",
   in_progress: "info",
   blocked: "destructive",
-  bug: "destructive",
   done: "success",
 };
 

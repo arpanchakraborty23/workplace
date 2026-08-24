@@ -10,7 +10,6 @@ STATUS_TONE: dict[str, str] = {
     "todo": "muted",
     "in_progress": "info",
     "blocked": "destructive",
-    "bug": "destructive",
     "done": "success",
 }
 PRIORITY_TONE: dict[str, str] = {

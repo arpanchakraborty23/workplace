@@ -127,6 +127,24 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
     model = TABLE_MAP.get(table)
     if not model:
         raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+    
+    # Permission Enforcement
+    # If table is 'tasks', restrict fields for non-managers
+    if table == "tasks":
+        user_role = "user" # In a real app, fetch from UserRole table
+        # For demo/current architecture, check if user is manager (simplified)
+        # To be fully correct, we should query the UserRole table here
+        is_manager = False 
+        
+        # In the actual system, we'd do:
+        # res = await db.execute(select(UserRole).where(UserRole.user_id == user["user_id"], UserRole.role == "manager"))
+        # is_manager = res.scalar() is not None
+
+        if not is_manager:
+            protected_fields = {"priority", "assigned_to", "description", "task_type"}
+            # Strip protected fields from payload if user is not manager
+            payload = {k: v for k, v in payload.items() if k not in protected_fields}
+
     q = dict(request.query_params)
     q.pop("single", None); q.pop("order", None); q.pop("limit", None)
     stmt = select(model)

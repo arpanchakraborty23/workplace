@@ -17,7 +17,6 @@ import { ChartsView } from "@/components/tasks/ChartsView";
 import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/TaskDetailPane";
 import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { Plus, Loader2 } from "lucide-react";
-import { taskAssigneeIds } from "@/components/tasks/types";
 import type { Tables } from "@/integrations/supabase/types";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
 import { toast } from "sonner";
@@ -55,9 +54,9 @@ export default function Tasks() {
   const filtered = useMemo(
     () =>
       bundle.tasks.filter((t) => {
-        if (effectiveScope === "mine" && !taskAssigneeIds(t).includes(user?.id || "")) return false;
+        if (effectiveScope === "mine" && t.assigned_to !== user?.id) return false;
         if (filterProject !== "all" && t.project_id !== filterProject) return false;
-        if (filterAssignee !== "all" && !taskAssigneeIds(t).includes(filterAssignee)) return false;
+        if (filterAssignee !== "all" && t.assigned_to !== filterAssignee) return false;
         if (filterType !== "all" && t.task_type !== filterType) return false;
         return true;
       }),
@@ -140,8 +139,7 @@ export default function Tasks() {
   const taskHandlers: TaskCallbacks = {
     onOpen: (t) => setActiveId(t.id),
     onUpdate: updateTask,
-    // employees may not create tasks from the board
-    onQuickAdd: isManager ? quickAdd : () => toast.error("Only managers can create tasks"),
+    onQuickAdd: quickAdd,
     onDelete: deleteActive,
   };
 
@@ -152,33 +150,6 @@ export default function Tasks() {
     toast.success("Task deleted");
     reload();
   }
-
-  /** Upload files to storage + link rows to the task (and comment when provided). */
-  const uploadTaskFiles = async (
-    uploader: { id: string },
-    taskId: string,
-    projectId: string | null,
-    files: File[],
-    commentId?: string
-  ) => {
-    for (const file of files) {
-      const path = `${uploader.id}/${taskId}/${Date.now()}-${file.name}`;
-      const { error } = await supabase.storage.from("workplace-files").upload(path, file);
-      if (error) { toast.error(`Upload failed: ${file.name}`); continue; }
-      await supabase.from("workplace_files").insert({
-        project_id: projectId,
-        task_id: taskId,
-        comment_id: commentId ?? null,
-        uploaded_by: uploader.id,
-        file_name: file.name,
-        file_path: path,
-        file_size: file.size,
-        mime_type: file.type || "application/octet-stream",
-        version: 1,
-        visibility: "project",
-      });
-    }
-  };
 
   const detailCallbacks: TaskDetailCallbacks = {
     onClose: () => setActiveId(null),
@@ -196,31 +167,15 @@ export default function Tasks() {
       await supabase.from("task_checklist").delete().eq("id", itemId);
       reload();
     },
-    onAddComment: async (taskId, note, files) => {
+    onAddComment: async (taskId, note) => {
       if (!user) return;
-      const { data, error } = await supabase.from("task_comments")
-        .insert({ task_id: taskId, user_id: user.id, note })
-        .select("id")
-        .single();
+      const { error } = await supabase.from("task_comments").insert({ task_id: taskId, user_id: user.id, note });
       if (error) return toast.error(error.message);
-      if (files?.length) await uploadTaskFiles(user, taskId, active?.project_id ?? null, files, (data as { id?: string })?.id);
-      if (note) toast.success(files?.length ? "Update posted with attachments" : "Update posted");
-      else toast.success("Files attached to update");
-      reload();
-    },
-    onAttachFiles: async (taskId, files) => {
-      if (!user) return;
-      await uploadTaskFiles(user, taskId, active?.project_id ?? null, files);
-      toast.success(`${files.length} file${files.length > 1 ? "s" : ""} attached`);
       reload();
     },
     onDeleteTask: deleteActive,
   };
-  const canManage = !!isManager;
-  const canWork =
-    canManage ||
-    (!!active && !!user && taskAssigneeIds(active).includes(user.id)) ||
-    (!!active && active.created_by === user?.id);
+  const canEdit = isManager;
 
   return (
     <PageShell
@@ -228,13 +183,12 @@ export default function Tasks() {
       actions={
         <>
           <ViewSwitcher view={view} onChange={setView} />
-          {isManager && (
-            <Dialog open={open} onOpenChange={setOpen}>
-              <DialogTrigger asChild>
-                <Button size="sm" className="h-7 text-[12px] gap-1.5">
-                  <Plus className="h-3.5 w-3.5" /> New Task
-                </Button>
-              </DialogTrigger>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild>
+              <Button size="sm" className="h-7 text-[12px] gap-1.5">
+                <Plus className="h-3.5 w-3.5" /> New Task
+              </Button>
+            </DialogTrigger>
             <DialogContent>
               <DialogHeader><DialogTitle className="text-[14px]">New task</DialogTitle></DialogHeader>
               <div className="space-y-3">
@@ -295,8 +249,7 @@ export default function Tasks() {
                 <Button size="sm" className="h-8 text-[12px]" onClick={() => createTask()}>Create task</Button>
               </DialogFooter>
             </DialogContent>
-            </Dialog>
-          )}
+          </Dialog>
         </>
       }
     >
@@ -359,14 +312,7 @@ export default function Tasks() {
         <ChartsView bundle={visibleBundle} />
       )}
 
-      <TaskDetailPane
-        task={active}
-        bundle={visibleBundle}
-        people={people}
-        canManage={canManage}
-        canWork={canWork}
-        callbacks={detailCallbacks}
-      />
+      <TaskDetailPane task={active} bundle={visibleBundle} people={people} canEdit={canEdit} callbacks={detailCallbacks} />
     </PageShell>
   );
 }

@@ -32,11 +32,3 @@ export function taskCheckState(bundle: TaskBundle, taskId: string): { done: numb
   const items = checklistOf(bundle, taskId);
   return { done: items.filter((i) => i.done).length, total: items.length };
 }
-
-/** All unique assignee ids for a task (legacy `assigned_to` + multi-`assignees`). */
-export function taskAssigneeIds(task: Pick<Task, "assigned_to" | "assignees">): string[] {
-  const ids = new Set<string>();
-  if (task.assigned_to) ids.add(task.assigned_to);
-  (task.assignees || []).forEach((id) => id && ids.add(id));
-  return Array.from(ids);
-}

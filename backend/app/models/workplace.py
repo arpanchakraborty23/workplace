@@ -14,7 +14,6 @@ class WorkplaceFile(Base):
     uploaded_by: Mapped[str] = mapped_column(String)
     project_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     task_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    comment_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)  # links file to a task_comment
     client_id: Mapped[str | None] = mapped_column(String, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     visibility: Mapped[str] = mapped_column(String, default="private")
