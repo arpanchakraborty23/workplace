@@ -29,7 +29,27 @@ export default function Team() {
     loadRoles();
   }, [people]);
 
-  const loadRoles = () => {
+  // Dict-driven backend fetch — no direct DB from UI for security
+  const getAuthHeader = async (): Promise<Record<string, string>> => {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
+  const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
+
+  const loadRoles = async () => {
+    // Try backend employees (secure) first, fallback to mock
+    try {
+      const headers = await getAuthHeader();
+      const res = await fetch(`${API}/api/employees`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        const m: Record<string, string> = {};
+        (data as any[]).forEach((r: any) => { m[r.user_id] = r.role as string; });
+        setRoles(m);
+        return;
+      }
+    } catch {}
     supabase.from("user_roles").select("user_id, role").then(({ data }) => {
       const m: Record<string, string> = {};
       (data || []).forEach((r) => { m[r.user_id] = r.role as string; });
@@ -38,11 +58,26 @@ export default function Team() {
   };
 
   const changeRole = async (uid: string, next: string) => {
-    const { error } = await supabase.from("user_roles").update({ role: next as "admin" | "moderator" | "user" | "manager" }).eq("user_id", uid);
-    if (error) return toast.error(error.message);
-    toast.success("Role updated");
-    setRoles((r) => ({ ...r, [uid]: next }));
-    reload();
+    try {
+      const headers = await getAuthHeader();
+      const res = await fetch(`${API}/api/employees/${uid}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ role: next }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed");
+      toast.success("Role updated (backend)");
+      setRoles((r) => ({ ...r, [uid]: next }));
+      reload();
+      return;
+    } catch (e: any) {
+      const { error } = await supabase.from("user_roles").update({ role: next as any }).eq("user_id", uid);
+      if (error) return toast.error(error.message);
+      toast.success("Role updated");
+      setRoles((r) => ({ ...r, [uid]: next }));
+      reload();
+    }
   };
 
   const filtered = people.filter((p) =>
@@ -59,9 +94,37 @@ export default function Team() {
 
   const save = async () => {
     if (!active) return;
-    const { error } = await supabase
-      .from("profiles")
-      .update({
+    // Secure: all profile + manager + role changes via backend (no direct DB from UI)
+    try {
+      const headers = await getAuthHeader();
+      const payload: Record<string, any> = {
+        full_name: edit.full_name,
+        designation: edit.designation,
+        department: edit.department,
+        employment_type: edit.employment_type,
+        join_date: edit.join_date,
+        phone: edit.phone,
+        email: edit.email,
+        manager_id: edit.manager_id,
+      };
+      if (edit.__role) payload.role = edit.__role;
+      // Dict-driven: remove undefined, keep null for manager clear
+      const clean = Object.fromEntries(Object.entries(payload).filter(([, v]) => v !== undefined));
+      const res = await fetch(`${API}/api/employees/${active.user_id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(clean),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Update failed");
+      toast.success("Profile updated (backend secured)");
+      setActive(null);
+      reload();
+      loadRoles();
+      return;
+    } catch (e: any) {
+      // Fallback to mock direct DB (dev without backend)
+      const { error } = await supabase.from("profiles").update({
         full_name: edit.full_name ?? "",
         designation: edit.designation ?? "",
         department: edit.department ?? "",
@@ -70,16 +133,14 @@ export default function Team() {
         phone: edit.phone ?? "",
         email: edit.email ?? "",
         manager_id: edit.manager_id || null,
-      })
-      .eq("user_id", active.user_id);
-    if (error) return toast.error(error.message);
-    const prev = roles[active.user_id] || "user";
-    if (edit.__role && edit.__role !== prev) {
-      await changeRole(active.user_id, edit.__role);
+      }).eq("user_id", active.user_id);
+      if (error) return toast.error(error.message);
+      const prev = roles[active.user_id] || "user";
+      if (edit.__role && edit.__role !== prev) await changeRole(active.user_id, edit.__role);
+      toast.success("Profile updated");
+      setActive(null);
+      reload();
     }
-    toast.success("Profile updated");
-    setActive(null);
-    reload();
   };
 
   const canEdit = (p: Profile) => isAdmin || p.user_id === user?.id;

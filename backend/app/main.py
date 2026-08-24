@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 from app.core.config import settings
-from app.routers import auth, profiles, livekit, chat, storage, rpc, generic
+from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees
 
 app = FastAPI(title="Markom Workplace API", version="0.1.0")
 
@@ -18,10 +18,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Dict-driven router registration
+# Dict-driven router registration — dict not if/else
 ROUTERS: dict[str, object] = {
     "auth": auth.router,
     "profiles": profiles.router,
+    "employees": employees.router,
     "livekit": livekit.router,
     "chat": chat.router,
     "storage": storage.router,
