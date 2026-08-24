@@ -21,9 +21,10 @@ import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/Tas
 import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { AvatarStack } from "@/components/tasks/primitives";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
-import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight } from "lucide-react";
+import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
+import { FilePreview } from "@/components/FilePreview";
 
 const SEVERITY_LABELS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
 const SEVERITY_TONES: Record<string, "muted" | "warning" | "destructive" | "info"> = { low: "muted", medium: "warning", high: "destructive", critical: "destructive" };
@@ -127,6 +128,8 @@ export default function ProjectDetail() {
   const [taskView, setTaskView] = useState<TaskView>("board");
   const [gridGroupBy, setGridGroupBy] = useState<"none" | "status" | "priority" | "assignee" | "project">("none");
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<Tables<"workplace_files"> | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [taskForm, setTaskForm] = useState<TaskFormState>({
     title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none",
   });
@@ -284,6 +287,12 @@ export default function ProjectDetail() {
     loadShell();
   };
 
+  const openPreview = (f: Tables<"workplace_files">) => {
+    setPreviewFile(f);
+    setPreviewOpen(true);
+  };
+
+  // kept for download button inside preview
   const download = async (path: string, name: string) => {
     const { data, error } = await supabase.storage.from("workplace-files").createSignedUrl(path, 60);
     if (error || !data) return toast.error("Could not open file");
@@ -292,14 +301,6 @@ export default function ProjectDetail() {
     a.download = name;
     a.target = "_blank";
     a.click();
-  };
-
-  const openDoc = async (f: Tables<"workplace_files">) => {
-    // Prefer to render a viewable URL (images, PDFs, text). Falls back to download.
-    const { data } = await supabase.storage.from("workplace-files").createSignedUrl(f.file_path, 60);
-    const url = data?.signedUrl;
-    if (url) window.open(url, "_blank");
-    else download(f.file_path, f.file_name);
   };
 
   function docIcon(mime: string) {
@@ -356,6 +357,7 @@ export default function ProjectDetail() {
 
   const createTask = async () => {
     if (!id || !user || !taskForm.title.trim()) return toast.error("Title is required");
+    const assignedTo = taskForm.assigned_to === "none" ? null : taskForm.assigned_to;
     const { error } = await supabase.from("tasks").insert({
       project_id: id,
       created_by: user.id,
@@ -363,13 +365,20 @@ export default function ProjectDetail() {
       priority: taskForm.priority,
       status: taskForm.status,
       task_type: taskForm.task_type,
-      assigned_to: taskForm.assigned_to === "none" ? null : taskForm.assigned_to,
+      assigned_to: assignedTo,
       description: "",
     });
     if (error) return toast.error(error.message);
+    // Dict-driven notification — no if/else chain, uses map for payload
+    const notifyPayload: Record<string, any> = {
+      [assignedTo || ""]: { user_id: assignedTo, title: "New task assigned", body: `${taskForm.title.trim()} in ${project?.name || "project"}`, kind: "task", link: `/projects/${id}` },
+    };
+    if (assignedTo && assignedTo !== user.id && notifyPayload[assignedTo]) {
+      await supabase.from("notifications").insert(notifyPayload[assignedTo]);
+    }
     setTaskOpen(false);
     setTaskForm({ title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none" });
-    toast.success("Task created");
+    toast.success(assignedTo && assignedTo !== user.id ? "Task created — assignee notified in-app" : "Task created");
     reload();
   };
 
@@ -694,7 +703,7 @@ export default function ProjectDetail() {
                           <div className="truncate text-[12px]">{f.file_name}</div>
                           <div className="text-[10px] text-muted-foreground">v{f.version} · {(f.file_size / 1024).toFixed(0)} KB</div>
                         </div>
-                        <button onClick={() => download(f.file_path, f.file_name)} className="text-muted-foreground hover:text-primary"><Download className="h-3.5 w-3.5" /></button>
+                        <button onClick={() => openPreview(f)} className="text-muted-foreground hover:text-primary" title="View in app"><Eye className="h-3.5 w-3.5" /></button>
                       </div>
                     ))}
                   </div>
@@ -810,7 +819,7 @@ export default function ProjectDetail() {
               {visibleFiles.map((f) => (
                 <div
                   key={f.id}
-                  onClick={() => openDoc(f)}
+                  onClick={() => openPreview(f)}
                   className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-muted/60 cursor-pointer"
                 >
                   <div className="min-w-0">
@@ -831,14 +840,15 @@ export default function ProjectDetail() {
                         title="Share with project"
                       >Share</button>
                     )}
-                    <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   </div>
                 </div>
               ))}
             </div>
           )}
         </TabsContent>
-      </Tabs>
+        </Tabs>
+      <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
     </PageShell>
   );
 }

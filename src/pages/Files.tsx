@@ -5,9 +5,10 @@ import { useDirectory } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Download, Upload, Search, Trash2, FileText } from "lucide-react";
+import { Eye, Download, Upload, Search, Trash2, FileText } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
+import { FilePreview } from "@/components/FilePreview";
 
 type FileRow = Tables<"workplace_files">;
 
@@ -20,6 +21,8 @@ export default function Files() {
   const [project, setProject] = useState("all");
   const [uploadTo, setUploadTo] = useState("none");
   const [uploading, setUploading] = useState(false);
+  const [previewFile, setPreviewFile] = useState<FileRow | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const load = async () => {
     const [f, p] = await Promise.all([
@@ -54,10 +57,9 @@ export default function Files() {
     load();
   };
 
-  const download = async (f: FileRow) => {
-    const { data, error } = await supabase.storage.from("workplace-files").createSignedUrl(f.file_path, 60);
-    if (error || !data) return toast.error("Could not open file");
-    window.open(data.signedUrl, "_blank");
+  const openPreview = (f: FileRow) => {
+    setPreviewFile(f);
+    setPreviewOpen(true);
   };
 
   const remove = async (f: FileRow) => {
@@ -126,7 +128,7 @@ export default function Files() {
                 <div className="flex items-center gap-2 shrink-0">
                   <Chip>{projectName(f.project_id)}</Chip>
                   <Chip tone="info">v{f.version}</Chip>
-                  <button onClick={() => download(f)} className="text-muted-foreground hover:text-primary"><Download className="h-3.5 w-3.5" /></button>
+                  <button onClick={() => openPreview(f)} className="text-muted-foreground hover:text-primary" title="View in app"><Eye className="h-3.5 w-3.5" /></button>
                   {f.uploaded_by === user?.id && (
                     <button onClick={() => remove(f)} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
                   )}
@@ -136,6 +138,7 @@ export default function Files() {
           </div>
         )}
       </SectionCard>
+      <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
     </PageShell>
   );
 }

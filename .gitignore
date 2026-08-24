@@ -39,3 +39,4 @@ backend/uploads/
 backend/gcp-key.json
 .pytest_cache/
 alembic/__pycache__/
+.playwright-mcp

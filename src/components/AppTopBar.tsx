@@ -34,19 +34,26 @@ function useBreadcrumbs() {
   return { group: group?.label, page: item?.label ?? fallback };
 }
 
-const INITIAL_NOTIFICATIONS = [
-  { id: 1, title: "New meeting invitation", body: "Priya Patel invited you to a team stand-up.", time: "5m ago", unread: true },
-  { id: 2, title: "Comment on your task", body: "Alex Rivera commented on 'Checkout flow implementation'.", time: "1h ago", unread: true },
-  { id: 3, title: "Leave request approved", body: "Maya Rao approved your WFH request.", time: "3h ago", unread: false },
+const FALLBACK_NOTIFICATIONS = [
+  { id: "fb1", title: "Welcome to Markom Workplace", body: "You are all caught up — no new notifications.", time: "now", unread: false, link: null as string | null, is_read: true },
 ];
+
+// Dict-driven notification kind styling — no if/else
+const KIND_STYLE: Record<string, string> = {
+  task: "bg-info",
+  comment: "bg-warning",
+  leave: "bg-success",
+  meeting: "bg-primary",
+  info: "bg-muted-foreground",
+};
 
 export function AppTopBar() {
   const { group, page } = useBreadcrumbs();
   const navigate = useNavigate();
-  const { profile, signOut } = useAuth();
+  const { profile, signOut, user } = useAuth();
   const [focus, setFocus] = useState(false);
   const [query, setQuery] = useState("");
-  const [notifs, setNotifs] = useState(INITIAL_NOTIFICATIONS);
+  const [notifs, setNotifs] = useState<typeof FALLBACK_NOTIFICATIONS>(FALLBACK_NOTIFICATIONS);
   const ref = useRef<HTMLDivElement>(null);
   const unread = notifs.filter((n) => n.unread).length;
 
@@ -61,6 +68,36 @@ export function AppTopBar() {
         : navGroups.flatMap((g) => g.items.map((i) => ({ icon: i.icon, label: i.label, path: i.path, group: g.label }))),
     [query],
   );
+
+  // Fetch real notifications — dict-driven, Pydantic-like shape
+  useEffect(() => {
+    if (!user) return;
+    const fetchNotifs = async () => {
+      const { data } = await (await import("@/integrations/supabase/client")).supabase
+        .from("notifications")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(20);
+      if (data && data.length > 0) {
+        const mapped = data.map((n: any) => ({
+          id: n.id,
+          title: n.title,
+          body: n.body,
+          time: new Date(n.created_at).toLocaleDateString(),
+          unread: !n.is_read,
+          link: n.link,
+          is_read: n.is_read,
+          kind: n.kind,
+        }));
+        setNotifs(mapped);
+      }
+    };
+    fetchNotifs();
+    // Poll every 30s for new assignments
+    const iv = setInterval(fetchNotifs, 30000);
+    return () => clearInterval(iv);
+  }, [user]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -150,7 +187,14 @@ export function AppTopBar() {
                 variant="ghost"
                 size="sm"
                 className="h-6 text-[11px] gap-1"
-                onClick={() => setNotifs((prev) => prev.map((n) => ({ ...n, unread: false })))}
+                onClick={async () => {
+                  // Mark all read in DB + local
+                  if (user) {
+                    const { supabase } = await import("@/integrations/supabase/client");
+                    await supabase.from("notifications").update({ is_read: true }).eq("user_id", user.id).eq("is_read", false);
+                  }
+                  setNotifs((prev) => prev.map((n) => ({ ...n, unread: false, is_read: true })));
+                }}
               >
                 Mark all read
               </Button>
@@ -161,14 +205,26 @@ export function AppTopBar() {
               ) : (
                 <div className="divide-y divide-border">
                   {notifs.map((n) => (
-                    <div key={n.id} className="flex w-full flex-col gap-1 px-3 py-2 text-left">
+                    <button
+                      key={n.id}
+                      onClick={async () => {
+                        // In-app click: mark read + navigate if link
+                        if ((n as any).unread && user) {
+                          const { supabase } = await import("@/integrations/supabase/client");
+                          await supabase.from("notifications").update({ is_read: true }).eq("id", n.id);
+                          setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, unread: false, is_read: true } : x)));
+                        }
+                        if ((n as any).link) navigate((n as any).link);
+                      }}
+                      className="flex w-full flex-col gap-1 px-3 py-2 text-left hover:bg-muted/50"
+                    >
                       <div className="flex items-center gap-2">
-                        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", n.unread ? "bg-primary" : "bg-transparent")} />
-                        <span className={cn("text-[12px]", n.unread ? "font-medium" : "text-muted-foreground")}>{n.title}</span>
+                        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", (n as any).unread ? KIND_STYLE[(n as any).kind || "info"] : "bg-transparent")} />
+                        <span className={cn("text-[12px]", (n as any).unread ? "font-medium" : "text-muted-foreground")}>{n.title}</span>
                         <span className="ml-auto text-[10px] text-muted-foreground">{n.time}</span>
                       </div>
-                      <span className="text-[11px] text-muted-foreground pl-3.5">{n.body}</span>
-                    </div>
+                      <span className="text-[11px] text-muted-foreground pl-3.5 line-clamp-2">{n.body}</span>
+                    </button>
                   ))}
                 </div>
               )}
