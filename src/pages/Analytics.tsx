@@ -186,6 +186,16 @@ export default function Analytics() {
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-px bg-border rounded-md overflow-hidden">
               {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-20" />)}
             </div>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 mt-4">
+              <Skeleton className="h-[220px] w-full rounded-md animate-pulse" />
+              <Skeleton className="h-[220px] w-full rounded-md animate-pulse" />
+              <Skeleton className="h-[260px] w-full rounded-md animate-pulse" />
+              <Skeleton className="h-[220px] w-full rounded-md animate-pulse" />
+              <Skeleton className="h-[220px] w-full rounded-md animate-pulse" />
+              <Skeleton className="h-[220px] w-full rounded-md animate-pulse" />
+              <Skeleton className="h-[220px] w-full rounded-md animate-pulse" />
+              <Skeleton className="h-[260px] w-full rounded-md animate-pulse" />
+            </div>
           </div>
         </div>
       </AppLayout>
@@ -222,13 +232,13 @@ export default function Analytics() {
             {/* Charts grid */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {/* Task status Bar */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Task status</p>
                   <p className="text-[10px] text-muted-foreground">across workflow stages</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={taskStatusConfig} className="h-[220px] w-full">
+                  <ChartContainer config={taskStatusConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">
                     <BarChart data={taskStatusData}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                       <XAxis dataKey="status" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
@@ -243,13 +253,13 @@ export default function Analytics() {
               </div>
 
               {/* Issue severity Pie */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
-                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
-                  <p className="text-[12px] font-medium">Issue severity</p>
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
+                  <p className="text-sm font-medium">Issue severity</p>
                   <p className="text-[10px] text-muted-foreground">by reported issues</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={issueSeverityConfig} className="h-[220px] w-full">
+                  <ChartContainer config={issueSeverityConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">
                     <PieChart>
                       <ChartTooltip content={<ChartTooltipContent />} />
                       <Pie data={issueSeverityData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={52} outerRadius={84} paddingAngle={3}>
@@ -262,13 +272,13 @@ export default function Analytics() {
               </div>
 
               {/* Completion trend Line */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Task completion trend</p>
                   <p className="text-[10px] text-muted-foreground">last 30 days</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={completionTrendConfig} className="h-[220px] w-full">
+                  <ChartContainer config={completionTrendConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">
                     <LineChart data={completionTrend}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                       <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={4} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
@@ -281,13 +291,13 @@ export default function Analytics() {
               </div>
 
               {/* Attendance trend */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Attendance trend</p>
                   <p className="text-[10px] text-muted-foreground">present vs late</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={attendanceConfig} className="h-[220px] w-full">
+                  <ChartContainer config={attendanceConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">
                     <AreaChart data={attendanceTrend}>
                       <defs>
                         <linearGradient id="fillPresent" x1="0" y1="0" x2="0" y2="1">
@@ -312,13 +322,13 @@ export default function Analytics() {
               </div>
 
               {/* Project health */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Project health</p>
                   <p className="text-[10px] text-muted-foreground">completion per project</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={projectHealthConfig} className="h-[260px] w-full">
+                  <ChartContainer config={projectHealthConfig} className="h-[260px] w-full group-hover:bg-muted/50 transition-colors">
                     <BarChart data={projectHealth} layout="vertical" margin={{ left: 8, right: 8 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" horizontal={false} />
                       <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
@@ -333,13 +343,13 @@ export default function Analytics() {
               </div>
 
               {/* Open vs resolved */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Issue open vs resolved</p>
                   <p className="text-[10px] text-muted-foreground">last 30 days</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={openVsResolvedConfig} className="h-[220px] w-full">
+                  <ChartContainer config={openVsResolvedConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">
                     <AreaChart data={openVsResolved}>
                       <defs>
                         <linearGradient id="fillOpen" x1="0" y1="0" x2="0" y2="1">
@@ -363,13 +373,13 @@ export default function Analytics() {
               </div>
 
               {/* Issue status */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Issues by status</p>
                   <p className="text-[10px] text-muted-foreground">across the lifecycle</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={issueStatusConfig} className="h-[220px] w-full">
+                  <ChartContainer config={issueStatusConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">
                     <BarChart data={issueStatusData}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                       <XAxis dataKey="status" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />
@@ -384,13 +394,13 @@ export default function Analytics() {
               </div>
 
               {/* Daily log activity */}
-              <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Daily log activity</p>
                   <p className="text-[10px] text-muted-foreground">last 30 days · logs vs blockers</p>
                 </div>
                 <div className="p-3">
-                  <ChartContainer config={logActivityConfig} className="h-[220px] w-full">
+                  <ChartContainer config={logActivityConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">
                     <BarChart data={logActivity} margin={{ left: 8, right: 8 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={4} stroke="hsl(var(--muted-foreground))" axisLine={false} tickLine={false} />

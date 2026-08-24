@@ -175,7 +175,7 @@ export default function Tasks() {
     },
     onDeleteTask: deleteActive,
   };
-  const canEdit = true;
+  const canEdit = isManager;
 
   return (
     <PageShell

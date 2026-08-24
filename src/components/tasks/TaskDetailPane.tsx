@@ -61,7 +61,7 @@ export function TaskDetailPane({
 
   return (
     <Sheet open={!!task} onOpenChange={(open) => !open && callbacks.onClose()}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-[440px]">
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-[600px]">
         <SheetHeader className="border-b border-border px-4 py-3">
           <SheetTitle className="text-[15px]">
             {editingTitle ? (
