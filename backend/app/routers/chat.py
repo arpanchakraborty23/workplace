@@ -1,0 +1,105 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel
+
+from app.db.session import get_db
+from app.core.security import get_current_user, require_roles
+from app.models.workplace import Channel, ChannelMember, Message
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+# Pydantic schemas — dict-driven, no if/else
+class CreateChannelRequest(BaseModel):
+    name: str | None = None
+    type: str = "company"
+    project_id: str | None = None
+    member_ids: list[str] = []
+
+class SendMessageRequest(BaseModel):
+    channel_id: str
+    content: str
+    file_id: str | None = None
+
+# Privacy map: who can see what — dict instead of if/else
+VISIBILITY: dict[str, str] = {"dm": "member_only", "project": "member_only", "company": "all_authenticated"}
+
+async def _is_member(db: AsyncSession, channel_id: str, user_id: str) -> bool:
+    r = await db.execute(select(ChannelMember).where(ChannelMember.channel_id == channel_id, ChannelMember.user_id == user_id))
+    return r.scalars().first() is not None
+
+@router.get("/channels")
+async def list_channels(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    uid = user["user_id"]
+    roles = user["roles"]
+    # Company channels visible to all authenticated; others only if member — dict drives filter
+    all_channels = (await db.execute(select(Channel))).scalars().all()
+    # Filter via dict: membership check
+    visible: list[Channel] = []
+    for ch in all_channels:
+        policy = VISIBILITY.get(ch.type, "member_only")
+        if policy == "all_authenticated":
+            visible.append(ch)
+        elif await _is_member(db, ch.id, uid):
+            visible.append(ch)
+        # admin does NOT bypass — privacy enforced (no role check here)
+    return visible
+
+@router.post("/channels")
+async def create_channel(payload: CreateChannelRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    uid = user["user_id"]
+    # Deterministic DM id handled by frontend dm:<sorted>; if exists return it
+    if payload.type == "dm" and payload.member_ids:
+        ids = sorted(set(payload.member_ids + [uid]))
+        dm_id = "dm:" + ":".join(ids)
+        existing = (await db.execute(select(Channel).where(Channel.id == dm_id))).scalars().first()
+        if existing:
+            return existing
+        ch = Channel(id=dm_id, name=payload.name or "DM", type="dm", project_id=None)
+        db.add(ch)
+        for mid in ids:
+            db.add(ChannelMember(channel_id=dm_id, user_id=mid))
+        await db.commit()
+        return ch
+    # Project/company channels — creator must be member; admin still must be member
+    ch_id = f"{payload.type}:{payload.name}:{uid}" if payload.type != "company" else payload.name or "General"
+    ch = Channel(id=ch_id, name=payload.name or "General", type=payload.type, project_id=payload.project_id)
+    db.add(ch)
+    db.add(ChannelMember(channel_id=ch_id, user_id=uid))
+    for mid in payload.member_ids:
+        if mid != uid:
+            db.add(ChannelMember(channel_id=ch_id, user_id=mid))
+    await db.commit()
+    return ch
+
+@router.get("/channels/{channel_id}/messages")
+async def list_messages(channel_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    if not await _is_member(db, channel_id, user["user_id"]):
+        # company channels are open to all authenticated — allow if company type
+        ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
+        if not ch or VISIBILITY.get(ch.type) != "all_authenticated":
+            raise HTTPException(status_code=403, detail="Not a member of this channel")
+    msgs = (await db.execute(select(Message).where(Message.channel_id == channel_id).order_by(Message.created_at))).scalars().all()
+    return msgs
+
+@router.post("/messages")
+async def send_message(payload: SendMessageRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    if not await _is_member(db, payload.channel_id, user["user_id"]):
+        ch = (await db.execute(select(Channel).where(Channel.id == payload.channel_id))).scalars().first()
+        if not ch or VISIBILITY.get(ch.type) != "all_authenticated":
+            raise HTTPException(status_code=403, detail="Not a member of this channel")
+    msg = Message(channel_id=payload.channel_id, sender_id=user["user_id"], content=payload.content, file_id=payload.file_id)
+    db.add(msg)
+    await db.commit()
+    await db.refresh(msg)
+    return msg
+
+@router.post("/channels/{channel_id}/members")
+async def add_member(channel_id: str, user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
+    if not await _is_member(db, channel_id, cur["user_id"]):
+        raise HTTPException(status_code=403, detail="Only members can add")
+    if await _is_member(db, channel_id, user_id):
+        return {"ok": True}
+    db.add(ChannelMember(channel_id=channel_id, user_id=user_id))
+    await db.commit()
+    return {"ok": True}
