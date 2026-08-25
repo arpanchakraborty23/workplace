@@ -35,7 +35,7 @@ function useBreadcrumbs() {
 }
 
 const FALLBACK_NOTIFICATIONS = [
-  { id: "fb1", title: "Welcome to Markom Workplace", body: "You are all caught up — no new notifications.", time: "now", unread: false, link: null as string | null, is_read: true },
+  { id: "fb1", title: "Welcome to MarKom Workplace", body: "You are all caught up — no new notifications.", time: "now", unread: false, link: null as string | null, is_read: true },
 ];
 
 // Dict-driven notification kind styling — no if/else

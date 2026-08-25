@@ -4,7 +4,7 @@ import { AppTopBar } from "./AppTopBar";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Menu } from "lucide-react";
-import { StackedLogo } from "./StackedLogo";
+import { MarkomLogo } from "./MarkomLogo";
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -29,7 +29,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             </SheetContent>
           </Sheet>
           <div className="flex items-center gap-1.5">
-            <StackedLogo size={16} />
+            <MarkomLogo size={16} />
             <span className="font-bold uppercase tracking-[0.08em] text-[14px] text-foreground">Markom Workplace</span>
           </div>
           <div className="w-7" />

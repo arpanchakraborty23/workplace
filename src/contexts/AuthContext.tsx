@@ -1,8 +1,20 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { supabase, MockAuthUser, MockAuthSession } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 
 type Profile = Tables<"profiles">;
+
+export interface MockAuthUser {
+  id: string;
+  email: string;
+  user_metadata: { full_name?: string };
+}
+export interface MockAuthSession {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  expires_at: number;
+  user: MockAuthUser;
+}
 
 interface AuthContextType {
   user: MockAuthUser | null;
@@ -20,6 +32,30 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+const TOKEN_KEY = "mk_token";
+const USER_KEY = "mk_user";
+
+function saveAuth(token: string, user: { id: string; email: string; full_name?: string | null }, roles: string[]) {
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(USER_KEY, JSON.stringify({ user, roles }));
+}
+function clearAuth() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+function readStored(): { token: string | null; user: any | null; roles: string[] } {
+  try {
+    const token = localStorage.getItem(TOKEN_KEY);
+    const raw = localStorage.getItem(USER_KEY);
+    if (!token || !raw) return { token: null, user: null, roles: [] };
+    const parsed = JSON.parse(raw);
+    return { token, user: parsed.user, roles: parsed.roles || [] };
+  } catch {
+    return { token: null, user: null, roles: [] };
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<MockAuthUser | null>(null);
   const [session, setSession] = useState<MockAuthSession | null>(null);
@@ -27,68 +63,120 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [roles, setRoles] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchProfile = async (userId: string) => {
-    const { data } = await supabase
-      .from("profiles")
-      .select("*")
-      .eq("user_id", userId)
-      .single();
-    setProfile(data);
-    const { data: roleRows } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId);
-    setRoles((roleRows || []).map((r) => r.role as string));
+  // Clear old mock demo data so app starts truly empty (real DB is empty)
+  useEffect(() => {
+    try {
+      const keys = Object.keys(localStorage);
+      keys.forEach((k) => {
+        if (k.startsWith("mk_mock_table_") || k === "mk_mock_seeded_v1" || k === "mk_mock_session") {
+          localStorage.removeItem(k);
+        }
+      });
+    } catch {}
+  }, []);
+
+  const applyAuth = (token: string, backendUser: { id: string; email: string; full_name?: string | null }, backendRoles: string[]) => {
+    const mockUser: MockAuthUser = { id: backendUser.id, email: backendUser.email, user_metadata: { full_name: backendUser.full_name || undefined } };
+    const mockSession: MockAuthSession = {
+      access_token: token,
+      refresh_token: token,
+      expires_in: 3600,
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      user: mockUser,
+    };
+    const mockProfile = {
+      id: backendUser.id,
+      user_id: backendUser.id,
+      email: backendUser.email,
+      full_name: backendUser.full_name || backendUser.email.split("@")[0],
+      department: null,
+      designation: null,
+      job_title: null,
+      employment_type: null,
+      join_date: null,
+      manager_id: null,
+      phone: null,
+      avatar_url: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    } as unknown as Profile;
+    setUser(mockUser);
+    setSession(mockSession);
+    setRoles(backendRoles);
+    setProfile(mockProfile);
+  };
+
+  const fetchMe = async (token: string) => {
+    const res = await fetch(`${API}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error("Session expired");
+    const data = await res.json();
+    // data: { user: {id,email,full_name}, roles: [] }
+    return data as { user: { id: string; email: string; full_name: string | null }; roles: string[] };
   };
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
-        setSession(session);
-        setUser(session?.user ?? null);
-        if (session?.user) {
-          setTimeout(() => fetchProfile(session.user.id), 0);
-        } else {
-          setProfile(null);
-          setRoles([]);
-        }
+    const init = async () => {
+      const { token } = readStored();
+      if (!token) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const data = await fetchMe(token);
+        applyAuth(token, data.user, data.roles);
+      } catch {
+        clearAuth();
+      } finally {
         setLoading(false);
       }
-    );
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        fetchProfile(session.user.id);
-      }
-      setLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
+    };
+    init();
   }, []);
 
   const signUp = async (email: string, password: string, fullName: string) => {
-    await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { full_name: fullName },
-        emailRedirectTo: window.location.origin,
-      },
+    const res = await fetch(`${API}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, full_name: fullName }),
     });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || "Signup failed");
+    // body: { user, access_token, roles }
+    saveAuth(body.access_token, body.user, body.roles);
+    applyAuth(body.access_token, body.user, body.roles);
   };
 
   const signIn = async (email: string, password: string) => {
-    await supabase.auth.signInWithPassword({ email, password });
+    const res = await fetch(`${API}/api/auth/signin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || "Invalid credentials");
+    saveAuth(body.access_token, body.user, body.roles);
+    applyAuth(body.access_token, body.user, body.roles);
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    try {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (token) await fetch(`${API}/api/auth/signout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    } catch {}
+    clearAuth();
+    setUser(null);
+    setSession(null);
+    setProfile(null);
+    setRoles([]);
   };
 
   const refreshProfile = async () => {
-    if (user) await fetchProfile(user.id);
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    try {
+      const data = await fetchMe(token);
+      applyAuth(token, data.user, data.roles);
+    } catch {}
   };
 
   return (

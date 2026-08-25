@@ -34,6 +34,9 @@ class Task(Base):
     code_snippets: Mapped[list["TaskCodeSnippet"]] = relationship(
         "TaskCodeSnippet", back_populates="task", cascade="all, delete-orphan"
     )
+    files: Mapped[list["TaskFile"]] = relationship(
+        "TaskFile", back_populates="task", cascade="all, delete-orphan"
+    )
 
 class TaskAssignee(Base):
     __tablename__ = "task_assignees"
@@ -93,3 +96,17 @@ class TaskCodeSnippet(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     task: Mapped["Task"] = relationship("Task", back_populates="code_snippets")
+
+class TaskFile(Base):
+    """File attachment scoped to a task."""
+    __tablename__ = "task_files"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    task_id: Mapped[str] = mapped_column(String, index=True)
+    uploaded_by: Mapped[str] = mapped_column(String, index=True)
+    file_name: Mapped[str] = mapped_column(String)
+    file_path: Mapped[str] = mapped_column(String)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    mime_type: Mapped[str] = mapped_column(String, default="application/octet-stream")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="files")

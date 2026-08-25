@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loader2 } from "lucide-react";
-import { StackedLogo } from "@/components/StackedLogo";
+import { MarkomLogo } from "@/components/MarkomLogo";
 import { useToast } from "@/hooks/use-toast";
 
 export default function Auth() {
@@ -66,10 +66,10 @@ export default function Auth() {
         {/* Logo */}
         <div className="flex flex-col items-start gap-3">
           <Link to="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity">
-            <StackedLogo size={16} />
+            <MarkomLogo size={16} />
             <span className="text-[14px] font-bold text-foreground tracking-[0.08em] uppercase">Markom Workplace</span>
           </Link>
-          <p className="text-[13px] text-muted-foreground">Track, prioritize, and resolve bugs</p>
+          <p className="text-[13px] text-muted-foreground">Your MarKom internal workspace</p>
         </div>
 
         {/* Email auth */}
