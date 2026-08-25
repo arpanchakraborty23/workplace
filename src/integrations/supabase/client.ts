@@ -98,8 +98,8 @@ function sessionFrom(t: string, user: MockAuthUser): MockAuthSession {
   return {
     access_token: t,
     refresh_token: t,
-    expires_in: 3600,
-    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    expires_in: 864000,
+    expires_at: Math.floor(Date.now() / 1000) + 864000,
     user,
   };
 }

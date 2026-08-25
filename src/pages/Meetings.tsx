@@ -1,8 +1,7 @@
 import { useEffect, useState, useMemo, useRef } from "react";
 import { useSearchParams, Link } from "react-router-dom";
-import { LiveKitRoom, PreJoin, VideoConference } from "@livekit/components-react";
+import { LiveKitRoom } from "@livekit/components-react";
 import "@livekit/components-styles";
-import type { LocalUserChoices } from "@livekit/components-core";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, todayISO } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -17,6 +16,7 @@ import { apiList, apiCreate, apiUpdate, buildQuery } from "@/lib/api";
 import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye, PhoneOff, PhoneIncoming } from "lucide-react";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
+import MeetingRoom from "@/components/meetings/MeetingRoom";
 
 const TOKEN_SERVER_URL = (import.meta.env.VITE_TOKEN_SERVER_URL as string) || "http://localhost:7881";
 const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
@@ -119,46 +119,14 @@ export default function Meetings() {
 
   // Poll for incoming direct calls (ringtone like Teams)
   useEffect(() => {
-    if (!user) return;
-    const poll = async () => {
-      try {
-        const { data } = await supabase.from("notifications").select("*").eq("user_id", user.id).eq("kind", "call").eq("is_read", false).order("created_at", { ascending: false }).limit(1);
-        const callNotif = data && data[0];
-        if (callNotif && !incomingCall) {
-          const room = new URLSearchParams(new URL(callNotif.link, window.location.origin).search).get("room") || callNotif.link;
-          setIncomingCall({ ...callNotif, room });
-          // Ringtone via Web Audio oscillator — no file needed
-          try {
-            const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine"; osc.frequency.value = 880; osc.connect(gain); gain.connect(ctx.destination);
-            gain.gain.value = 0.1; osc.start();
-            audioRef.current = { stop: () => { try { osc.stop(); ctx.close(); } catch {} } } as any;
-            setTimeout(() => { try { osc.stop(); ctx.close(); } catch {} }, 30000);
-          } catch {}
-        }
-      } catch {}
-    };
-    poll();
-    const iv = setInterval(poll, 5000);
-    return () => clearInterval(iv);
+    // Removed: Moved to global CallContext.tsx for app-wide ringing
   }, [user, incomingCall]);
-
+  
   const answerCall = async () => {
-    if (!incomingCall) return;
-    try { (audioRef.current as any)?.stop?.(); } catch {}
-    const room = incomingCall.room;
-    // Mark notification read
-    await supabase.from("notifications").update({ is_read: true }).eq("id", incomingCall.id);
-    setIncomingCall(null);
-    startCall(room);
+    // Removed: Moved to global CallContext.tsx
   };
   const declineCall = async () => {
-    try { (audioRef.current as any)?.stop?.(); } catch {}
-    if (incomingCall) await supabase.from("notifications").update({ is_read: true }).eq("id", incomingCall.id);
-    setIncomingCall(null);
-    toast("Call declined");
+    // Removed: Moved to global CallContext.tsx
   };
 
   useEffect(() => { if (initialRoom) setRoomName(initialRoom); }, [initialRoom]);
@@ -277,13 +245,17 @@ export default function Meetings() {
   if (token) {
     return (
       <div data-lk-theme="default" className="lk-theme h-full flex flex-col">
-        {!inCall ? (
-          <PreJoin joinLabel="Join meeting" defaults={{ username: user?.user_metadata?.full_name || user?.email || "" }} onSubmit={(v) => { setChoices(v); setInCall(true); }} />
-        ) : (
-          <LiveKitRoom token={token.token || token.participant_token} serverUrl={token.url || token.server_url} connect audio={choices?.audioEnabled ? { deviceId: choices.audioDeviceId } : false} video={choices?.videoEnabled ? { deviceId: choices.videoDeviceId } : false} onDisconnected={leave} style={{ height: "100%", flex: 1 }}>
-            <VideoConference />
-          </LiveKitRoom>
-        )}
+        <LiveKitRoom 
+          token={token.token || token.participant_token} 
+          serverUrl={token.url || token.server_url} 
+          connect 
+          audio={true} 
+          video={true} 
+          onDisconnected={leave} 
+          style={{ height: "100%", flex: 1 }}
+        >
+          <MeetingRoom onLeave={leave} />
+        </LiveKitRoom>
       </div>
     );
   }
@@ -336,21 +308,21 @@ export default function Meetings() {
         <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={() => { const r = prompt("Room name"); if (r) startCall(r); }}><Video className="h-3.5 w-3.5" /> Join by name</Button>
       </div>
     }>
-      {/* Incoming call ringing — Teams-like */}
-      {incomingCall && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="bg-card border rounded-xl p-6 w-80 text-center shadow-xl">
-            <div className="h-16 w-16 rounded-full bg-primary/15 flex items-center justify-center mx-auto mb-3"><PhoneIncoming className="h-8 w-8 text-primary animate-pulse" /></div>
-            <p className="text-[13px] font-medium">{incomingCall.title}</p>
-            <p className="text-[11px] text-muted-foreground mt-1">{incomingCall.body}</p>
-            <p className="text-[10px] text-muted-foreground mt-1">Incoming call — ringing...</p>
-            <div className="flex gap-2 mt-4">
-              <Button size="sm" variant="outline" className="flex-1 h-8 gap-1" onClick={declineCall}><PhoneOff className="h-3.5 w-3.5" /> Decline</Button>
-              <Button size="sm" className="flex-1 h-8 gap-1 bg-success hover:bg-success/90" onClick={answerCall}><Phone className="h-3.5 w-3.5" /> Answer</Button>
-            </div>
-          </div>
-        </div>
-      )}
+       {/* Incoming call ringing — Teams-like */}
+       {false && (
+         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+           <div className="bg-card border rounded-xl p-6 w-80 text-center shadow-xl">
+             <div className="h-16 w-16 rounded-full bg-primary/15 flex items-center justify-center mx-auto mb-3"><PhoneIncoming className="h-8 w-8 text-primary animate-pulse" /></div>
+             <p className="text-[13px] font-medium">{incomingCall?.title}</p>
+             <p className="text-[11px] text-muted-foreground mt-1">{incomingCall?.body}</p>
+             <p className="text-[10px] text-muted-foreground mt-1">Incoming call — ringing...</p>
+             <div className="flex gap-2 mt-4">
+               <Button size="sm" variant="outline" className="flex-1 h-8 gap-1" onClick={declineCall}><PhoneOff className="h-3.5 w-3.5" /> Decline</Button>
+               <Button size="sm" className="flex-1 h-8 gap-1 bg-success hover:bg-success/90" onClick={answerCall}><Phone className="h-3.5 w-3.5" /> Answer</Button>
+             </div>
+           </div>
+         </div>
+       )}
 
       <div className="flex gap-2 mb-3">
         <Input className="h-8 text-[12px] max-w-xs" placeholder="Meeting name to join..." value={roomName} onChange={(e) => setRoomName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && startCall(roomName)} />

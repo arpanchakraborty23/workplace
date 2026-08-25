@@ -96,8 +96,27 @@ export default function Chat() {
     setSending(false);
   };
 
-  const startCall = () => {
+  const startCall = async () => {
+    if (!activeId || !selfId) return;
+    const peerId = activeKind === "dm" ? activeId.split(":")[1] : null; // Simplified DM extraction
     const room = (activeTitle || "chat").replace(/[^a-zA-Z0-9-_]/g, "-").toLowerCase() || "chat";
+    
+    if (peerId) {
+      try {
+        const h = await (await import("@/integrations/supabase/client")).supabase.auth.getSession();
+        const authHeader = h.data.session ? { Authorization: `Bearer ${h.data.session.access_token}` } : {};
+        
+        // Trigger ringing in backend
+        await fetch(`${(import.meta.env.VITE_API_URL as string) || "http://localhost:8000"}/api/calls/direct`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeader },
+          body: JSON.stringify({ callee_ids: [peerId], title: `Call with ${activeTitle}` }),
+        });
+      } catch (e) {
+        console.error("Call ringing failed", e);
+      }
+    }
+    
     navigate(`/meetings?room=${encodeURIComponent(room)}`);
   };
 

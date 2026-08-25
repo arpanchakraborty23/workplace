@@ -82,8 +82,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const mockSession: MockAuthSession = {
       access_token: token,
       refresh_token: token,
-      expires_in: 3600,
-      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      expires_in: 864000,
+      expires_at: Math.floor(Date.now() / 1000) + 864000,
       user: mockUser,
     };
     const mockProfile = {
