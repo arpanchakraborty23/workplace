@@ -1,14 +1,19 @@
 """Generic CRUD router using dict-driven dispatch — no if/else chains.
 Provides PostgREST-like query params for the frontend adapter.
 """
+import sys
+import logging
 from typing import Any
 from fastapi import APIRouter, Depends, Query, HTTPException
-from sqlalchemy import select, asc, desc, delete as sa_delete
+from sqlalchemy import select, asc, desc, delete as sa_delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.core.security import get_current_user, require_roles
 from app.db.base import Base
+from app.core.exceptions import CustomException
+
+logger = logging.getLogger("markom")
 
 router = APIRouter(prefix="/api", tags=["generic"])
 
@@ -92,129 +97,169 @@ from fastapi import Request
 
 @router.get("/g/{table}")
 async def generic_list(table: str, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    model = TABLE_MAP.get(table)
-    if not model:
-        raise HTTPException(status_code=404, detail=f"Unknown table {table}")
-    # Privacy: channel/messages already gated in chat router; generic still needs member check for private tables
-    # For workplace_files/files: visibility gated later; allow list but filter via query
-    stmt = select(model)
-    q = dict(request.query_params)
-    single = q.pop("single", None)
-    order = q.pop("order", None)
-    limit = q.pop("limit", None)
-    # Remaining keys are filters dict-driven
-    stmt = _apply_filters(stmt, model, q)
-    if order:
-        # format: col.asc or col.desc or col
-        for part in order.split(","):
-            col_name = part.split(".")[0]
-            direction = part.split(".")[1] if "." in part else "asc"
-            if hasattr(model, col_name):
-                col = getattr(model, col_name)
-                stmt = stmt.order_by(asc(col) if direction == "asc" else desc(col))
-    if limit:
-        try:
-            stmt = stmt.limit(int(limit))
-        except: pass
-    res = await db.execute(stmt)
-    rows = res.scalars().all()
-    if single == "true":
-        return rows[0] if rows else None
-    return rows
+    try:
+        model = TABLE_MAP.get(table)
+        if not model:
+            raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+        # Backend enforcement: employees only see own / assigned tasks
+        is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
+        stmt = select(model)
+        if table == "tasks" and not is_manager:
+            uid = user.get("user_id")
+            # also check multi-assignee table
+            try:
+                assignee_rows = (await db.execute(select(TaskAssignee.task_id).where(TaskAssignee.user_id == uid))).scalars().all()
+            except:
+                assignee_rows = []
+            if assignee_rows:
+                stmt = stmt.where(or_(model.created_by == uid, model.assigned_to == uid, model.id.in_(assignee_rows)))
+            else:
+                stmt = stmt.where(or_(model.created_by == uid, model.assigned_to == uid))
+        elif table == "task_assignees" and not is_manager:
+            stmt = stmt.where(model.user_id == user.get("user_id"))
+        q = dict(request.query_params)
+        single = q.pop("single", None)
+        order = q.pop("order", None)
+        limit = q.pop("limit", None)
+        stmt = _apply_filters(stmt, model, q)
+        if order:
+            for part in order.split(","):
+                col_name = part.split(".")[0]
+                direction = part.split(".")[1] if "." in part else "asc"
+                if hasattr(model, col_name):
+                    col = getattr(model, col_name)
+                    stmt = stmt.order_by(asc(col) if direction == "asc" else desc(col))
+        if limit:
+            try:
+                stmt = stmt.limit(int(limit))
+            except Exception as e:
+                logger.warning(CustomException(e, sys))
+                pass
+        res = await db.execute(stmt)
+        rows = res.scalars().all()
+        if single == "true":
+            return rows[0] if rows else None
+        return rows
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(CustomException(e, sys))
+        raise HTTPException(status_code=500, detail=str(CustomException(e, sys)))
 
 @router.post("/g/{table}")
 async def generic_insert(table: str, payload: dict, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    model = TABLE_MAP.get(table)
-    if not model:
-        raise HTTPException(status_code=404, detail=f"Unknown table {table}")
-    # prevent manual audit injection
-    if table == "audit_logs":
-        raise HTTPException(status_code=403, detail="Cannot write audit_logs directly")
-    # Dict-driven creation: filter payload to model columns
-    cols = {c.name for c in model.__table__.columns}
-    clean = {k: v for k, v in payload.items() if k in cols}
-    # Auto-inject user context for certain tables via dict
-    auto_fields: dict[str, dict[str, str]] = {
-        "tasks": {"created_by": user["user_id"]},
-        "daily_logs": {"user_id": user["user_id"]},
-        "attendance": {"user_id": user["user_id"]},
-    }
-    for k, v in auto_fields.get(table, {}).items():
-        if k not in clean or not clean[k]:
-            clean[k] = v
-    obj = model(**clean)
-    db.add(obj)
-    await db.flush()
-    # audit every create
     try:
-        audit_action = "check_in" if table == "attendance" and clean.get("check_in") and not clean.get("check_out") else "check_out" if table == "attendance" and clean.get("check_out") else "create"
-        db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean}))
-    except:
-        pass
-    await db.commit()
-    await db.refresh(obj)
-    return obj
+        model = TABLE_MAP.get(table)
+        if not model:
+            raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+        if table == "audit_logs":
+            raise HTTPException(status_code=403, detail="Cannot write audit_logs directly")
+        cols = {c.name for c in model.__table__.columns}
+        clean = {k: v for k, v in payload.items() if k in cols}
+        auto_fields: dict[str, dict[str, str]] = {
+            "tasks": {"created_by": user["user_id"]},
+            "daily_logs": {"user_id": user["user_id"]},
+            "attendance": {"user_id": user["user_id"]},
+        }
+        for k, v in auto_fields.get(table, {}).items():
+            if k not in clean or not clean[k]:
+                clean[k] = v
+        # Backend enforcement: employees can only create tasks for themselves and assign to self
+        is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
+        if table == "tasks" and not is_manager:
+            clean["assigned_to"] = user.get("user_id")
+        if table == "task_assignees" and not is_manager:
+            if clean.get("user_id") and clean.get("user_id") != user.get("user_id"):
+                raise HTTPException(status_code=403, detail="Employees can only assign tasks to themselves")
+            clean["user_id"] = user.get("user_id")
+        obj = model(**clean)
+        db.add(obj)
+        await db.flush()
+        try:
+            audit_action = "check_in" if table == "attendance" and clean.get("check_in") and not clean.get("check_out") else "check_out" if table == "attendance" and clean.get("check_out") else "create"
+            db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean}))
+        except Exception as ae:
+            logger.warning(CustomException(ae, sys))
+        await db.commit()
+        await db.refresh(obj)
+        logger.info(f"[AUDIT] {user.get('user_id')} {audit_action} {table} id={getattr(obj,'id',None)}")
+        return obj
+    except HTTPException:
+        raise
+    except Exception as e:
+        await db.rollback()
+        logger.error(CustomException(e, sys))
+        raise HTTPException(status_code=500, detail=str(CustomException(e, sys)))
 
 @router.patch("/g/{table}")
 async def generic_update(table: str, payload: dict, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    model = TABLE_MAP.get(table)
-    if not model:
-        raise HTTPException(status_code=404, detail=f"Unknown table {table}")
-    if table == "audit_logs":
-        raise HTTPException(status_code=403, detail="Cannot modify audit_logs")
-    
-    # Permission Enforcement
-    if table == "tasks":
-        # Check if user has manager/admin role
-        is_manager = False
-        if user.get("roles"):
-            is_manager = "manager" in user["roles"] or "admin" in user["roles"]
-        
-        if not is_manager:
-            protected_fields = {"priority", "assigned_to", "description", "task_type"}
-            # Strip protected fields from payload if user is not manager
-            payload = {k: v for k, v in payload.items() if k not in protected_fields}
-
-    q = dict(request.query_params)
-    q.pop("single", None); q.pop("order", None); q.pop("limit", None)
-    stmt = select(model)
-    stmt = _apply_filters(stmt, model, q)
-    res = await db.execute(stmt)
-    rows = res.scalars().all()
-    if not rows:
-        raise HTTPException(status_code=404, detail="Not found")
-    cols = {c.name for c in model.__table__.columns}
-    clean = {k: v for k, v in payload.items() if k in cols}
-    for obj in rows:
-        for k, v in clean.items():
-            setattr(obj, k, v)
-    # audit
     try:
-        audit_action = "check_out" if table == "attendance" and "check_out" in clean else "update"
+        model = TABLE_MAP.get(table)
+        if not model:
+            raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+        if table == "audit_logs":
+            raise HTTPException(status_code=403, detail="Cannot modify audit_logs")
+        if table == "tasks":
+            is_manager = False
+            if user.get("roles"):
+                is_manager = "manager" in user["roles"] or "admin" in user["roles"]
+            if not is_manager:
+                protected_fields = {"priority", "assigned_to", "description", "task_type"}
+                payload = {k: v for k, v in payload.items() if k not in protected_fields}
+        q = dict(request.query_params)
+        q.pop("single", None); q.pop("order", None); q.pop("limit", None)
+        stmt = select(model)
+        stmt = _apply_filters(stmt, model, q)
+        res = await db.execute(stmt)
+        rows = res.scalars().all()
+        if not rows:
+            raise HTTPException(status_code=404, detail="Not found")
+        cols = {c.name for c in model.__table__.columns}
+        clean = {k: v for k, v in payload.items() if k in cols}
         for obj in rows:
-            db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean, "filter": q}))
-    except:
-        pass
-    await db.commit()
-    return rows[0] if len(rows)==1 else rows
+            for k, v in clean.items():
+                setattr(obj, k, v)
+        try:
+            audit_action = "check_out" if table == "attendance" and "check_out" in clean else "update"
+            for obj in rows:
+                db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean, "filter": q}))
+        except Exception as ae:
+            logger.warning(CustomException(ae, sys))
+        await db.commit()
+        logger.info(f"[AUDIT] {user.get('user_id')} update {table} count={len(rows)} filter={q}")
+        return rows[0] if len(rows)==1 else rows
+    except HTTPException:
+        raise
+    except Exception as e:
+        await db.rollback()
+        logger.error(CustomException(e, sys))
+        raise HTTPException(status_code=500, detail=str(CustomException(e, sys)))
 
 @router.delete("/g/{table}")
 async def generic_delete(table: str, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    model = TABLE_MAP.get(table)
-    if not model:
-        raise HTTPException(status_code=404, detail=f"Unknown table {table}")
-    if table == "audit_logs":
-        raise HTTPException(status_code=403, detail="Cannot delete audit_logs")
-    q = dict(request.query_params)
-    stmt = select(model)
-    stmt = _apply_filters(stmt, model, q)
-    res = await db.execute(stmt)
-    rows = res.scalars().all()
-    for obj in rows:
-        try:
-            db.add(_audit(request, user, "delete", table, getattr(obj, "id", None), {"filter": q}))
-        except:
-            pass
-        await db.delete(obj)
-    await db.commit()
-    return {"deleted": len(rows)}
+    try:
+        model = TABLE_MAP.get(table)
+        if not model:
+            raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+        if table == "audit_logs":
+            raise HTTPException(status_code=403, detail="Cannot delete audit_logs")
+        q = dict(request.query_params)
+        stmt = select(model)
+        stmt = _apply_filters(stmt, model, q)
+        res = await db.execute(stmt)
+        rows = res.scalars().all()
+        for obj in rows:
+            try:
+                db.add(_audit(request, user, "delete", table, getattr(obj, "id", None), {"filter": q}))
+            except Exception as ae:
+                logger.warning(CustomException(ae, sys))
+            await db.delete(obj)
+        await db.commit()
+        logger.info(f"[AUDIT] {user.get('user_id')} delete {table} count={len(rows)}")
+        return {"deleted": len(rows)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        await db.rollback()
+        logger.error(CustomException(e, sys))
+        raise HTTPException(status_code=500, detail=str(CustomException(e, sys)))

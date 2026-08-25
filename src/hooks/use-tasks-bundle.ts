@@ -1,13 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { useDirectory } from "@/hooks/use-workplace";
 import type { Tables } from "@/integrations/supabase/types";
 import type { Task, TaskBundle } from "@/components/tasks/types";
 
+const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+function authHeaders(): Record<string, string> {
+  const t = localStorage.getItem("mk_token");
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
+async function fetchList<T>(table: string, query: string = ""): Promise<T[]> {
+  try {
+    const res = await fetch(`${API}/api/g/${table}${query}`, { headers: authHeaders() });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : data ? [data] : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Loads tasks (optionally scoped to one project) plus their checklist items,
- * comments and task attachments, and exposes them as a `TaskBundle` for the
- * Planner-style views. Consumers call `reload()` after any mutation.
+ * Loads tasks (optionally scoped to one project) plus checklist, comments
+ * and files via real backend /api/g/* (IST). Employees only see own/assigned
+ * tasks due to backend enforcement in generic.py.
  */
 export function useTasksBundle(projectId?: string | null) {
   const { nameOf } = useDirectory();
@@ -20,26 +35,20 @@ export function useTasksBundle(projectId?: string | null) {
   const loadedRef = useRef(false);
 
   const reload = useCallback(async () => {
-    // Only show the full-page loading state on the very first load. Refreshing
-    // after a mutation must NOT unmount the page (that would drop tab/filter
-    // state and flip an uncontrolled Tabs back to its default tab).
     if (!loadedRef.current) setLoading(true);
-    const base = supabase.from("tasks").select("*");
-    const tq = projectId
-      ? base.eq("project_id", projectId).order("created_at", { ascending: false })
-      : base.order("created_at", { ascending: false });
+    const taskQuery = projectId ? `?project_id=${projectId}&order=created_at.desc` : `?order=created_at.desc`;
     const [t, c, cm, f, p] = await Promise.all([
-      tq,
-      supabase.from("task_checklist").select("*").order("created_at", { ascending: true }),
-      supabase.from("task_comments").select("*").order("created_at", { ascending: false }),
-      supabase.from("workplace_files").select("*"),
-      supabase.from("projects").select("*").order("name"),
+      fetchList<Task>("tasks", taskQuery),
+      fetchList<Tables<"task_checklist">>("task_checklist", "?order=created_at.asc"),
+      fetchList<Tables<"task_comments">>("task_comments", "?order=created_at.desc"),
+      fetchList<Tables<"workplace_files">>("workplace_files", ""),
+      fetchList<Tables<"projects">>("projects", "?order=name.asc"),
     ]);
-    setTasks(t.data || []);
-    setChecklist(c.data || []);
-    setComments(cm.data || []);
-    setFiles(f.data || []);
-    setProjects(p.data || []);
+    setTasks(t as Task[]);
+    setChecklist(c);
+    setComments(cm);
+    setFiles(f);
+    setProjects(p);
     loadedRef.current = true;
     setLoading(false);
   }, [projectId]);
@@ -59,7 +68,7 @@ export function useTasksBundle(projectId?: string | null) {
     });
     const filesByTask: Record<string, typeof files> = {};
     files.forEach((f) => {
-      if (f.task_id) (filesByTask[f.task_id] = filesByTask[f.task_id] || []).push(f);
+      if ((f as any).task_id) (filesByTask[(f as any).task_id] = filesByTask[(f as any).task_id] || []).push(f);
     });
     return {
       tasks,
@@ -68,7 +77,7 @@ export function useTasksBundle(projectId?: string | null) {
       filesByTask,
       projectName: (id?: string | null) => projects.find((p) => p.id === id)?.name || "No project",
       nameOf,
-    };
+    } as unknown as TaskBundle;
   }, [tasks, checklist, comments, files, projects, nameOf]);
 
   return { bundle, loading, reload, projects };

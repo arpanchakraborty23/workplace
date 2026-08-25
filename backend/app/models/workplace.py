@@ -16,6 +16,7 @@ class WorkplaceFile(Base):
     project_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     task_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     client_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    log_entry_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     visibility: Mapped[str] = mapped_column(String, default="private")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
@@ -62,6 +63,8 @@ class LogEntry(Base):
     log_id: Mapped[str] = mapped_column(String, index=True)
     time: Mapped[str] = mapped_column(String)
     description: Mapped[str] = mapped_column(Text)
+    duration: Mapped[str | None] = mapped_column(String, nullable=True)
+    duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class Issue(Base):

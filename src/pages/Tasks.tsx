@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { useDirectory, TASK_TYPES, TASK_TYPE_LABELS, PRIORITIES } from "@/hooks/use-workplace";
+import { useDirectory, PRIORITIES } from "@/hooks/use-workplace";
 import { useTasksBundle } from "@/hooks/use-tasks-bundle";
 import { PageShell } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,27 @@ import type { Tables } from "@/integrations/supabase/types";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
 import { toast } from "sonner";
 
+const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+function authHeaders(): Record<string, string> {
+  const t = localStorage.getItem("mk_token");
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
+async function apiCreate(table: string, payload: any) {
+  const res = await fetch(`${API}/api/g/${table}`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload) });
+  if (!res.ok) throw new Error((await res.json()).detail || "Create failed");
+  return res.json();
+}
+async function apiUpdate(table: string, query: string, payload: any) {
+  const res = await fetch(`${API}/api/g/${table}?${query}`, { method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload) });
+  if (!res.ok) throw new Error((await res.json()).detail || "Update failed");
+  return res.json();
+}
+async function apiDelete(table: string, query: string) {
+  const res = await fetch(`${API}/api/g/${table}?${query}`, { method: "DELETE", headers: authHeaders() });
+  if (!res.ok) throw new Error((await res.json()).detail || "Delete failed");
+  return res.json();
+}
+
 const EMPTY_FORM = {
   title: "", description: "", priority: "medium", status: "todo", task_type: "engineering",
   due_date: "", project_id: "none", assigned_to: "none",
@@ -35,7 +56,6 @@ export default function Tasks() {
   const [scope, setScope] = useState<"mine" | "all">("mine");
   const [filterProject, setFilterProject] = useState("all");
   const [filterAssignee, setFilterAssignee] = useState("all");
-  const [filterType, setFilterType] = useState("all");
   const canSeeAll = !!isManager;
   const effectiveScope: "mine" | "all" = canSeeAll ? scope : "mine";
   const isEmployee = !roles.includes("manager") && !roles.includes("admin");
@@ -54,101 +74,120 @@ export default function Tasks() {
 
   const filtered = useMemo(
     () =>
-      bundle.tasks.filter((t) => {
-        // Employees only see their own assigned tasks
-        if (isEmployee && t.assigned_to !== user?.id) return false;
-        // Manager/admin can see all or mine based on scope
-        if (effectiveScope === "mine" && !isManager && t.assigned_to !== user?.id) return false;
+      bundle.tasks.filter((t: any) => {
+        if (isEmployee) {
+          const isMine = t.created_by === user?.id || t.assigned_to === user?.id || (Array.isArray(t.assignees) && t.assignees.some((a: any) => (a.user_id || a) === user?.id));
+          if (!isMine) return false;
+        } else if (effectiveScope === "mine" && t.assigned_to !== user?.id && t.created_by !== user?.id) {
+          return false;
+        }
         if (filterProject !== "all" && t.project_id !== filterProject) return false;
         if (filterAssignee !== "all" && t.assigned_to !== filterAssignee) return false;
-        if (filterType !== "all" && t.task_type !== filterType) return false;
         return true;
       }),
-    [bundle.tasks, effectiveScope, filterProject, filterAssignee, filterType, user, isManager, isEmployee, roles]
+    [bundle.tasks, effectiveScope, filterProject, filterAssignee, user, isManager, isEmployee, roles]
   );
 
+  const myPersonalTasks = useMemo(() => filtered.filter((t: any) => !t.project_id), [filtered]);
+  const myProjectTasks = useMemo(() => filtered.filter((t: any) => !!t.project_id), [filtered]);
+
   const visibleBundle = useMemo(() => ({ ...bundle, tasks: filtered }), [bundle, filtered]);
+  const personalBundle = useMemo(() => ({ ...bundle, tasks: myPersonalTasks }), [bundle, myPersonalTasks]);
+  const projectBundle = useMemo(() => ({ ...bundle, tasks: myProjectTasks }), [bundle, myProjectTasks]);
   const active = useMemo(() => filtered.find((t) => t.id === activeId) ?? null, [filtered, activeId]);
+
+  const renderView = (b: typeof bundle) => {
+    if (view === "board") return <BoardView bundle={b} callbacks={taskHandlers} activeTaskId={activeId} />;
+    if (view === "grid") return <GridView bundle={b} callbacks={{ ...taskHandlers, onBulkUpdate: bulkUpdate }} groupBy={groupBy} />;
+    if (view === "list") return <ListView bundle={b} callbacks={taskHandlers} activeTaskId={activeId} />;
+    return <ChartsView bundle={b} />;
+  };
 
   const createTask = async (overrides?: Partial<Task>) => {
     if (!user || !form.title.trim()) {
       if (!form.title.trim()) toast.error("Title is required");
       return;
     }
-    const { error } = await supabase.from("tasks").insert({
-      title: form.title,
-      description: form.description,
-      priority: form.priority,
-      status: form.status,
-      task_type: form.task_type,
-      due_date: form.due_date || null,
-      project_id: form.project_id === "none" ? null : form.project_id,
-      assigned_to: form.assigned_to === "none" ? null : form.assigned_to,
-      created_by: user.id,
-      ...overrides,
-    } as Task);
-    if (error) return toast.error(error.message);
-    if (form.assigned_to !== "none" && form.assigned_to !== user.id) {
-      await supabase.from("notifications").insert({
-        user_id: form.assigned_to,
-        title: "New task assigned",
-        body: form.title,
-        kind: "task",
-        link: "/tasks",
+    try {
+      const forcedAssignee = isEmployee ? user.id : form.assigned_to === "none" ? null : form.assigned_to;
+      const safeOverrides = isEmployee && (overrides as any)?.assigned_to ? { ...overrides, assigned_to: user.id } : overrides;
+      await apiCreate("tasks", {
+        title: form.title,
+        description: form.description,
+        priority: form.priority,
+        status: form.status,
+        task_type: form.task_type,
+        due_date: form.due_date || null,
+        project_id: form.project_id === "none" ? null : form.project_id,
+        assigned_to: forcedAssignee,
+        created_by: user.id,
+        ...safeOverrides,
       });
+      if (!isEmployee && form.assigned_to !== "none" && form.assigned_to !== user.id) {
+        await apiCreate("notifications", { user_id: form.assigned_to, title: "New task assigned", body: form.title, kind: "task", link: "/tasks" });
+      }
+      toast.success("Task created");
+      setOpen(false);
+      setForm(EMPTY_FORM);
+      reload();
+    } catch (e: any) {
+      toast.error(e.message);
     }
-    toast.success("Task created");
-    setOpen(false);
-    setForm(EMPTY_FORM);
-    reload();
   };
 
   const updateTask = async (taskId: string, patch: Partial<Task>) => {
-    // Employees can only update allowed fields
-    if (isEmployee) {
-      const allowedUpdates: Partial<Task> = {};
-      if (patch.status) allowedUpdates.status = patch.status;
-      if (patch.description) allowedUpdates.description = patch.description;
-      if (patch.due_date !== undefined) allowedUpdates.due_date = patch.due_date;
-      
-      const { error } = await supabase.from("tasks").update(allowedUpdates).eq("id", taskId);
-      if (error) return toast.error(error.message);
-    } else {
-      const withTs = { ...patch, updated_at: new Date().toISOString() };
-      if (withTs.status) {
-        if (withTs.status === "done") withTs.completed_at = new Date().toISOString();
-        else if (withTs.status !== "done") withTs.completed_at = null;
+    try {
+      let payload: any = patch;
+      if (isEmployee) {
+        const allowed: any = {};
+        if (patch.status) allowed.status = patch.status;
+        if (patch.description) allowed.description = patch.description;
+        if (patch.due_date !== undefined) allowed.due_date = patch.due_date;
+        payload = allowed;
+        if (!Object.keys(payload).length) return;
+      } else {
+        payload = { ...patch, updated_at: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(" ", "T") + "+05:30" };
+        if (payload.status) {
+          if (payload.status === "done") payload.completed_at = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(" ", "T") + "+05:30";
+          else if (payload.status !== "done") payload.completed_at = null;
+        }
       }
-      const { error } = await supabase.from("tasks").update(withTs).eq("id", taskId);
-      if (error) return toast.error(error.message);
+      await apiUpdate("tasks", `id=${taskId}`, payload);
+      reload();
+    } catch (e: any) {
+      toast.error(e.message);
     }
-    reload();
   };
 
   const quickAdd = async (status: string, title: string) => {
     if (!user) return;
-    const { error } = await supabase.from("tasks").insert({
-      title,
-      status,
-      priority: "medium",
-      task_type: "engineering",
-      assigned_to: null,
-      project_id: null,
-      created_by: user.id,
-    });
-    if (error) return toast.error(error.message);
-    reload();
+    try {
+      await apiCreate("tasks", {
+        title,
+        status,
+        priority: "medium",
+        task_type: "engineering",
+        assigned_to: isEmployee ? user.id : null,
+        project_id: null,
+        created_by: user.id,
+      });
+      reload();
+    } catch (e: any) {
+      toast.error(e.message);
+    }
   };
 
   const bulkUpdate = async (ids: string[], patch: Partial<Task>) => {
     if (!ids.length) return;
-    const { error } = await supabase
-      .from("tasks")
-      .update({ ...patch, updated_at: new Date().toISOString() })
-      .in("id", ids);
-    if (error) return toast.error(error.message);
-    toast.success(`Updated ${ids.length} tasks`);
-    reload();
+    try {
+      const payload: any = { ...patch, updated_at: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(" ", "T") + "+05:30" };
+      if (isEmployee) delete payload.assigned_to;
+      await apiUpdate("tasks", `id=${ids.join(",")}`, payload);
+      toast.success(`Updated ${ids.length} tasks`);
+      reload();
+    } catch (e: any) {
+      toast.error(e.message);
+    }
   };
 
   const taskHandlers: TaskCallbacks = {
@@ -159,52 +198,43 @@ export default function Tasks() {
   };
 
   async function deleteActive(taskId: string) {
-    const { error } = await supabase.from("tasks").delete().eq("id", taskId);
-    if (error) return toast.error(error.message);
-    if (activeId === taskId) setActiveId(null);
-    toast.success("Task deleted");
-    reload();
+    try {
+      await apiDelete("tasks", `id=${taskId}`);
+      if (activeId === taskId) setActiveId(null);
+      toast.success("Task deleted");
+      reload();
+    } catch (e: any) {
+      toast.error(e.message);
+    }
   }
 
   const detailCallbacks: TaskDetailCallbacks = {
     onClose: () => setActiveId(null),
     onUpdate: updateTask,
     onToggleChecklist: async (item, done) => {
-      await supabase.from("task_checklist").update({ done }).eq("id", item.id);
-      reload();
+      try { await apiUpdate("task_checklist", `id=${item.id}`, { done }); reload(); } catch (e: any) { toast.error(e.message); }
     },
     onAddChecklist: async (taskId, title) => {
-      const { error } = await supabase.from("task_checklist").insert({ task_id: taskId, title });
-      if (error) return toast.error(error.message);
-      reload();
+      try { await apiCreate("task_checklist", { task_id: taskId, title }); reload(); } catch (e: any) { toast.error(e.message); }
     },
     onDeleteChecklist: async (itemId) => {
-      await supabase.from("task_checklist").delete().eq("id", itemId);
-      reload();
+      try { await apiDelete("task_checklist", `id=${itemId}`); reload(); } catch (e: any) { toast.error(e.message); }
     },
     onAddComment: async (taskId, note) => {
       if (!user) return;
-      const { error } = await supabase.from("task_comments").insert({ task_id: taskId, user_id: user.id, note });
-      if (error) return toast.error(error.message);
-      reload();
+      try { await apiCreate("task_comments", { task_id: taskId, user_id: user.id, note }); reload(); } catch (e: any) { toast.error(e.message); }
     },
     onAddUpdate: async (taskId, content) => {
       if (!user) return;
-      const { error } = await supabase.from("task_updates").insert({ task_id: taskId, user_id: user.id, content });
-      if (error) return toast.error(error.message);
-      reload();
+      try { await apiCreate("task_updates", { task_id: taskId, user_id: user.id, content }); reload(); } catch (e: any) { toast.error(e.message); }
     },
     onAddCodeSnippet: async (taskId, title, code, language) => {
       if (!user) return;
-      const { error } = await supabase.from("task_code_snippets").insert({ task_id: taskId, user_id: user.id, title, code, language });
-      if (error) return toast.error(error.message);
-      reload();
+      try { await apiCreate("task_code_snippets", { task_id: taskId, user_id: user.id, title, code, language }); reload(); } catch (e: any) { toast.error(e.message); }
     },
     onReportIssue: async (taskId, summary) => {
       if (!user) return;
-      const { error } = await supabase.from("issues").insert({ task_id: taskId, reporter_id: user.id, summary, status: "open" });
-      if (error) return toast.error(error.message);
-      reload();
+      try { await apiCreate("issues", { task_id: taskId, reporter_id: user.id, summary, status: "open" }); reload(); } catch (e: any) { toast.error(e.message); }
     },
     onDeleteTask: deleteActive,
   };
@@ -241,25 +271,6 @@ export default function Tasks() {
                       <SelectContent>
                         <SelectItem value="none">No project</SelectItem>
                         {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label className="text-[11px]">Assignee</Label>
-                    <Select value={form.assigned_to} onValueChange={(v) => setForm({ ...form, assigned_to: v })}>
-                      <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">Unassigned</SelectItem>
-                        {people.map((p) => <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label className="text-[11px]">Type</Label>
-                    <Select value={form.task_type} onValueChange={(v) => setForm({ ...form, task_type: v })}>
-                      <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {TASK_TYPES.map((p) => <SelectItem key={p} value={p}>{TASK_TYPE_LABELS[p]}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
@@ -303,13 +314,7 @@ export default function Tasks() {
             {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={filterType} onValueChange={setFilterType}>
-          <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Type" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All types</SelectItem>
-            {TASK_TYPES.map((t) => <SelectItem key={t} value={t}>{TASK_TYPE_LABELS[t]}</SelectItem>)}
-          </SelectContent>
-        </Select>
+
         {effectiveScope === "all" && (
           <Select value={filterAssignee} onValueChange={setFilterAssignee}>
             <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Employee" /></SelectTrigger>
@@ -335,6 +340,17 @@ export default function Tasks() {
 
       {loading ? (
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+      ) : effectiveScope === "mine" && filterProject === "all" && view === "list" ? (
+        <div className="space-y-6">
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">My Tasks — Personal</h3>
+            {myPersonalTasks.length === 0 ? <div className="text-[12px] text-muted-foreground border border-dashed rounded p-4 text-center">No personal tasks</div> : <ListView bundle={personalBundle} callbacks={taskHandlers} activeTaskId={activeId} />}
+          </div>
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">Project Tasks</h3>
+            {myProjectTasks.length === 0 ? <div className="text-[12px] text-muted-foreground border border-dashed rounded p-4 text-center">No project tasks</div> : <ListView bundle={projectBundle} callbacks={taskHandlers} activeTaskId={activeId} />}
+          </div>
+        </div>
       ) : view === "board" ? (
         <BoardView bundle={visibleBundle} callbacks={taskHandlers} activeTaskId={activeId} />
       ) : view === "grid" ? (

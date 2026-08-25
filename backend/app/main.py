@@ -1,16 +1,19 @@
 import logging
+import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 
 from app.core.config import settings
 from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings, audit
 from app.db.base import Base
 from app.db.session import engine
+from app.core.exceptions import CustomException
 import app.models  # noqa: ensure all models registered on Base.metadata
 
 logging.basicConfig(
@@ -23,18 +26,27 @@ logger = logging.getLogger("markom")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Create all tables on startup — no seed data, DB stays empty for real use
-    logger.info("startup: creating database tables if not exist...")
+    # Create all tables on startup — no seed data, DB stays empty for real use (IST)
+    logger.info("startup: creating database tables if not exist (IST)...")
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        logger.info("startup: database tables ready (29 tables)")
+        logger.info("startup: database tables ready (30 tables incl. audit_logs)")
     except Exception as e:
-        logger.exception(f"startup: failed to create tables — {e}")
+        ce = CustomException(e, sys)
+        logger.error(f"startup: failed to create tables — {ce}")
         raise
-    yield
-    logger.info("shutdown: closing db engine")
-    await engine.dispose()
+    try:
+        yield
+    except Exception as e:
+        logger.error(CustomException(e, sys))
+        raise
+    finally:
+        try:
+            logger.info("shutdown: closing db engine")
+            await engine.dispose()
+        except Exception as e:
+            logger.warning(CustomException(e, sys))
 
 
 app = FastAPI(title="Markom Workplace API", version="0.1.0", lifespan=lifespan)
@@ -43,15 +55,18 @@ app = FastAPI(title="Markom Workplace API", version="0.1.0", lifespan=lifespan)
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     start = time.perf_counter()
-    response = await call_next(request)
-    dur_ms = (time.perf_counter() - start) * 1000
-    # skip noisy health probes from load balancers, keep concise
-    if request.url.path not in ("/health", "/api/health"):
-        logger.info(f"{request.method} {request.url.path} -> {response.status_code} [{dur_ms:.0f}ms]")
-    # dedicated log for daily_logs / log_entries
-    if "daily_logs" in request.url.path or "log_entries" in request.url.path:
-        logger.info(f"[LOGS] {request.method} {request.url.path}?{request.url.query} -> {response.status_code}")
-    return response
+    try:
+        response = await call_next(request)
+        dur_ms = (time.perf_counter() - start) * 1000
+        if request.url.path not in ("/health", "/api/health"):
+            logger.info(f"{request.method} {request.url.path} -> {response.status_code} [{dur_ms:.0f}ms]")
+        if "daily_logs" in request.url.path or "log_entries" in request.url.path or "attendance" in request.url.path or "audit-logs" in request.url.path:
+            logger.info(f"[AUDIT-HTTP] {request.method} {request.url.path}?{request.url.query} -> {response.status_code}")
+        return response
+    except Exception as e:
+        ce = CustomException(e, sys)
+        logger.error(f"[HTTP-ERROR] {request.method} {request.url.path} -> {ce}")
+        raise
 
 
 # Dict-driven CORS — no if/else
@@ -74,10 +89,28 @@ ROUTERS: dict[str, object] = {
     "rpc": rpc.router,
     "meetings": meetings.router,
     "generic": generic.router,
+    "audit": audit.router,
 }
 
 for r in ROUTERS.values():
     app.include_router(r)
+
+# Global single handler — CustomException handles all at once (no multiple exception classes)
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    # HTTPException should pass through with its own status
+    from fastapi import HTTPException as FastHTTPException
+    if isinstance(exc, FastHTTPException):
+        logger.warning(f"{request.method} {request.url.path} -> {exc.status_code} {exc.detail} | {CustomException(exc, sys)}")
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    ce = CustomException(exc, sys)
+    logger.error(f"Unhandled {request.method} {request.url.path} -> {ce}")
+    return JSONResponse(status_code=500, content={"detail": str(ce)})
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    logger.warning(f"Validation {request.method} {request.url.path} -> {exc} | {CustomException(exc, sys)}")
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 @app.get("/health")
 async def health():
