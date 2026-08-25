@@ -5,11 +5,26 @@ export function authHeaders(): Record<string, string> {
   return t ? { Authorization: `Bearer ${t}` } : {};
 }
 
-export async function apiList<T = any>(table: string, query = ""): Promise<T[]> {
+export function getToken(): string | null {
+  return localStorage.getItem("mk_token");
+}
+
+export function buildQuery(params: Record<string, string | number | boolean | null | undefined>): string {
+  const p = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  });
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export async function apiList<T = any>(table: string, query = "", single = false): Promise<T[] | T | null> {
   const res = await fetch(`${API}/api/g/${table}${query}`, { headers: authHeaders() });
-  if (!res.ok) return [];
+  if (!res.ok) return single ? null : [];
   const data = await res.json();
-  return Array.isArray(data) ? data : data ? [data] : [];
+  const arr = Array.isArray(data) ? data : data ? [data] : [];
+  if (single) return (arr[0] ?? null) as T;
+  return arr as T[];
 }
 
 export async function apiCreate(table: string, payload: any) {
@@ -87,4 +102,50 @@ export async function openSignedFile(file: { file_path: string; file_name?: stri
   a.download = file.file_name || "download";
   a.target = "_blank";
   a.click();
+}
+
+export async function apiRpc<T = any>(name: string, payload: any = {}): Promise<{ data: T | null; error: any }> {
+  const res = await fetch(`${API}/api/rpc/${name}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload || {}),
+  });
+  if (!res.ok) {
+    let detail = "RPC failed";
+    try {
+      detail = (await res.json()).detail || detail;
+    } catch {}
+    return { data: null, error: detail };
+  }
+  const j = await res.json().catch(() => ({ data: null, error: null }));
+  return { data: j.data ?? null, error: j.error ?? null };
+}
+
+// Storage object delete is best-effort: the DB row is removed by the caller;
+// the physical file is left on disk (backend has no hard-delete endpoint yet).
+export async function apiStorageRemove(_bucket: string, _paths: string[]): Promise<{ error: any }> {
+  return { error: null };
+}
+
+export async function apiUpdatePassword(newPassword: string): Promise<void> {
+  const raw = localStorage.getItem("mk_user");
+  const email = raw ? JSON.parse(raw)?.user?.email : undefined;
+  if (!email) throw new Error("Not signed in");
+  const res = await fetch(`${API}/api/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ email, new_password: newPassword }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Password update failed");
+}
+
+export async function apiSignUp(email: string, password: string, fullName?: string): Promise<{ user_id: string }> {
+  const res = await fetch(`${API}/api/auth/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password, full_name: fullName }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Signup failed");
+  const j = await res.json();
+  return { user_id: j.user?.id };
 }

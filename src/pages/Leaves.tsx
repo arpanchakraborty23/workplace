@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiCreate, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, LEAVE_STATUS_LABELS, daysBetween, todayISO } from "@/hooks/use-workplace";
 import { PageShell, StatCard, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -35,18 +35,18 @@ export default function Leaves() {
   const load = async () => {
     if (!user) return;
     const [t, b, m, all] = await Promise.all([
-      supabase.from("leave_types").select("*").order("name"),
-      supabase.from("leave_balances").select("*").eq("user_id", user.id).eq("year", new Date().getFullYear()),
-      supabase.from("leave_requests").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
-      supabase.from("leave_requests").select("*").neq("user_id", user.id).order("created_at", { ascending: false }),
+      apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })),
+      apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: user.id, eq__year: new Date().getFullYear() })),
+      apiList<Req>("leave_requests", buildQuery({ eq__user_id: user.id, order: "created_at.desc" })),
+      apiList<Req>("leave_requests", buildQuery({ neq__user_id: user.id, order: "created_at.desc" })),
     ]);
-    setTypes(t.data || []);
-    setBalances(b.data || []);
-    setMine(m.data || []);
+    setTypes((t as Tables<"leave_types">[]) || []);
+    setBalances((b as Tables<"leave_balances">[]) || []);
+    setMine((m as Req[]) || []);
     // Approvals = requests from my direct reports, plus (admin only) requests
     // from people who have no manager (top-of-org fallback to sysadmin).
     const myReports = people.filter((p) => p.manager_id === user.id).map((p) => p.user_id);
-    const scoped = (all.data || []).filter((r) => {
+    const scoped = ((all as Req[]) || []).filter((r) => {
       if (myReports.includes(r.user_id)) return true;
       const boss = r.user_id in byId ? byId[r.user_id].manager_id : null;
       return !boss && isAdmin; // no manager → sysadmin fallback (admin only)
@@ -77,15 +77,18 @@ export default function Leaves() {
       if (bal && needed > Number(bal.total) - Number(bal.used))
         return toast.error(`Only ${Number(bal.total) - Number(bal.used)} day(s) available for ${typeName(form.leave_type_id)}`);
     }
-    const { error } = await supabase.from("leave_requests").insert({
-      user_id: user.id,
-      leave_type_id: form.is_wfh ? null : form.leave_type_id,
-      from_date: form.from_date,
-      to_date: form.to_date,
-      reason: form.reason,
-      is_wfh: form.is_wfh,
-    });
-    if (error) return toast.error(error.message);
+    try {
+      await apiCreate("leave_requests", {
+        user_id: user.id,
+        leave_type_id: form.is_wfh ? null : form.leave_type_id,
+        from_date: form.from_date,
+        to_date: form.to_date,
+        reason: form.reason,
+        is_wfh: form.is_wfh,
+      });
+    } catch (err: any) {
+      return toast.error(err?.message || "Submit failed");
+    }
     toast.success("Request submitted");
     setOpen(false);
     setForm({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
@@ -94,21 +97,15 @@ export default function Leaves() {
 
   const decide = async (r: Req, status: "approved" | "rejected") => {
     if (!user) return;
-    const { error } = await supabase
-      .from("leave_requests")
-      .update({ status, approver_id: user.id, decided_at: new Date().toISOString() })
-      .eq("id", r.id);
-    if (error) return toast.error(error.message);
-    if (status === "approved" && r.leave_type_id && !r.is_wfh) {
-      const days = daysBetween(r.from_date, r.to_date);
-      const { data: bal } = await supabase
-        .from("leave_balances")
-        .select("*")
-        .eq("user_id", r.user_id)
-        .eq("leave_type_id", r.leave_type_id)
-        .eq("year", new Date().getFullYear())
-        .maybeSingle();
-      if (bal) await supabase.from("leave_balances").update({ used: Number(bal.used) + days }).eq("id", bal.id);
+    try {
+      await apiUpdate("leave_requests", `eq__id=${r.id}`, { status, approver_id: user.id, decided_at: new Date().toISOString() });
+      if (status === "approved" && r.leave_type_id && !r.is_wfh) {
+        const days = daysBetween(r.from_date, r.to_date);
+        const bal = await apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: r.user_id, eq__leave_type_id: r.leave_type_id, eq__year: new Date().getFullYear() }), true) as Tables<"leave_balances"> | null;
+        if (bal) await apiUpdate("leave_balances", `eq__id=${bal.id}`, { used: Number(bal.used) + days });
+      }
+    } catch (err: any) {
+      return toast.error(err?.message || "Update failed");
     }
     toast.success(`Request ${status}`);
     load();

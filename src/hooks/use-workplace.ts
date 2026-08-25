@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, buildQuery } from "@/lib/api";
 import type { Tables } from "@/integrations/supabase/types";
 
 export type Profile = Tables<"profiles">;
@@ -10,10 +10,7 @@ export function useDirectory() {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    const { data } = await supabase
-      .from("profiles")
-      .select("*")
-      .order("full_name", { ascending: true });
+    const data = await apiList<Profile>("profiles", buildQuery({ order: "full_name.asc" }));
     setPeople(data || []);
     setLoading(false);
   }, []);

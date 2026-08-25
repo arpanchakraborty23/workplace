@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { todayISO } from "@/hooks/use-workplace";
 import { PageShell, StatCard, KpiStrip, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -64,14 +64,14 @@ export default function Worksheet() {
   const load = async () => {
     if (!user) return;
     const [p, l, e] = await Promise.all([
-      supabase.from("projects").select("*").order("name"),
-      supabase.from("daily_logs").select("*").eq("user_id", user.id).order("log_date", { ascending: false }).limit(60),
-      supabase.from("log_entries").select("*"),
+      apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })),
+      apiList<Log>("daily_logs", buildQuery({ eq__user_id: user.id, order: "log_date.desc", limit: 60 })),
+      apiList<Entry>("log_entries"),
     ]);
-    setProjects(p.data || []);
-    setLogs(l.data || []);
+    setProjects(p || []);
+    setLogs(l || []);
     const map: Record<string, Entry[]> = {};
-    (e.data || []).forEach((ent) => {
+    (e || []).forEach((ent) => {
       (map[ent.log_id] = map[ent.log_id] || []).push(ent);
     });
     Object.values(map).forEach((arr) => arr.sort((a, b) => a.time.localeCompare(b.time)));
@@ -142,53 +142,45 @@ export default function Worksheet() {
     };
 
     let logId = editingId ?? "";
-    if (editingId) {
-      const { error } = await supabase.from("daily_logs").update(parent).eq("id", editingId);
-      if (error) return toast.error(error.message);
-      logId = editingId;
-    } else {
-      logId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `log-${Date.now()}`;
-      const { error } = await supabase.from("daily_logs").insert({ ...parent, id: logId } as Partial<Log>);
-      if (error) return toast.error(error.message);
-    }
-
-    if (editingId) {
-      const { error: delErr } = await supabase.from("log_entries").delete().eq("log_id", editingId);
-      if (delErr) return toast.error(delErr.message);
-    }
-    for (const e of valid) {
-      const { data: inserted, error: insErr } = await supabase.from("log_entries").insert({
-        log_id: logId,
-        time: e.time,
-        description: e.description.trim(),
-        duration: (e as any).duration?.trim() || null,
-      } as any).select().single();
-      if (insErr) return toast.error(insErr.message);
-      // optional files per entry
-      const files: File[] = (e as any).files || [];
-      for (const f of files) {
-        try {
-          const fd = new FormData();
-          fd.append("file", f);
-          const token = localStorage.getItem("mk_token");
-          const upRes = await fetch(`${(import.meta.env.VITE_API_URL as string) || "http://localhost:8000"}/api/storage/workplace-files/upload`, {
-            method: "POST",
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            body: fd,
-          });
-          const upJson: any = await upRes.json().catch(() => ({}));
-          const path = upJson.path || upJson.fullPath || f.name;
-          await supabase.from("workplace_files").insert({
-            file_name: f.name,
-            file_path: path,
-            file_size: f.size,
-            mime_type: f.type || "application/octet-stream",
-            uploaded_by: user!.id,
-            log_entry_id: (inserted as any)?.id || null,
-            project_id: form.project_id === "none" ? null : form.project_id,
-          } as any);
-        } catch {}
+    try {
+      if (editingId) {
+        await apiUpdate("daily_logs", `eq__id=${editingId}`, parent);
+        logId = editingId;
+      } else {
+        logId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `log-${Date.now()}`;
+        await apiCreate("daily_logs", { ...parent, id: logId });
       }
+
+      if (editingId) {
+        await apiDelete("log_entries", `eq__log_id=${editingId}`);
+      }
+      for (const e of valid) {
+        const inserted = await apiCreate("log_entries", {
+          log_id: logId,
+          time: e.time,
+          description: e.description.trim(),
+          duration: (e as any).duration?.trim() || null,
+        } as any);
+        // optional files per entry
+        const files: File[] = (e as any).files || [];
+        for (const f of files) {
+          try {
+            const up = await apiUpload("workplace-files", f, `${user!.id}/${logId}/${Date.now()}-${f.name}`);
+            const path = (up as any)?.path || (up as any)?.fullPath || f.name;
+            await apiCreate("workplace_files", {
+              file_name: f.name,
+              file_path: path,
+              file_size: f.size,
+              mime_type: f.type || "application/octet-stream",
+              uploaded_by: user!.id,
+              log_entry_id: (inserted as any)?.id || null,
+              project_id: form.project_id === "none" ? null : form.project_id,
+            } as any);
+          } catch {}
+        }
+      }
+    } catch (err: any) {
+      return toast.error(err?.message || "Failed to save worksheet");
     }
 
     toast.success(editingId ? "Worksheet updated" : "Worksheet saved");
@@ -198,8 +190,8 @@ export default function Worksheet() {
 
   const removeLog = async (l: Log) => {
     if (!confirm(`Delete worksheet entry for ${l.log_date}?`)) return;
-    await supabase.from("log_entries").delete().eq("log_id", l.id);
-    await supabase.from("daily_logs").delete().eq("id", l.id);
+    await apiDelete("log_entries", buildQuery({ eq__log_id: l.id }));
+    await apiDelete("daily_logs", `eq__id=${l.id}`);
     toast.success("Entry deleted");
     load();
   };

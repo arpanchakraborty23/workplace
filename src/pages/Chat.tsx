@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiCreate, buildQuery } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, initials } from "@/hooks/use-workplace";
@@ -31,16 +31,12 @@ export default function Chat() {
   const peers = useMemo(() => people.filter((p) => p.user_id !== selfId), [people, selfId]);
 
   const loadChannels = async () => {
-    const { data } = await supabase.from("channels").select("*").order("name", { ascending: true });
+    const data = await apiList<Channel>("channels", buildQuery({ order: "name.asc" }));
     setChannels(data || []);
   };
 
   const loadMessages = async (channelId: string) => {
-    const { data } = await supabase
-      .from("messages")
-      .select("*")
-      .eq("channel_id", channelId)
-      .order("created_at", { ascending: true });
+    const data = await apiList<Message>("messages", buildQuery({ eq__channel_id: channelId, order: "created_at.asc" }));
     setMessages(data || []);
   };
 
@@ -69,12 +65,12 @@ export default function Chat() {
 
   const getOrCreateDm = async (peerId: string, peerName: string): Promise<Channel> => {
     const dmId = `dm:${[selfId, peerId].sort().join(":")}`;
-    const { data: existing } = await supabase.from("channels").select("*").eq("id", dmId).maybeSingle();
+    const existing = await apiList<Channel>("channels", buildQuery({ eq__id: dmId }), true);
     if (existing) return existing;
     const channel: Channel = { id: dmId, project_id: null, name: peerName, type: "dm", created_at: new Date().toISOString() };
-    await supabase.from("channels").insert(channel);
-    await supabase.from("channel_members").insert({ channel_id: dmId, user_id: selfId });
-    await supabase.from("channel_members").insert({ channel_id: dmId, user_id: peerId });
+    await apiCreate("channels", channel);
+    await apiCreate("channel_members", { channel_id: dmId, user_id: selfId });
+    await apiCreate("channel_members", { channel_id: dmId, user_id: peerId });
     return channel;
   };
 
@@ -94,7 +90,7 @@ export default function Chat() {
     if (!activeId || !draft.trim() || !selfId) return;
     setSending(true);
     const text = draft.trim();
-    await supabase.from("messages").insert({ channel_id: activeId, sender_id: selfId, content: text, file_id: null });
+    await apiCreate("messages", { channel_id: activeId, sender_id: selfId, content: text, file_id: null });
     setDraft("");
     await loadMessages(activeId);
     setSending(false);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiCreate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { PageShell, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
@@ -27,9 +27,9 @@ export default function Clients() {
   const [form, setForm] = useState({ name: "", contact_person: "", contact_email: "", phone: "", industry: "", address: "", status: "active", notes: "", logo_url: "" });
 
   const load = async () => {
-    const [{ data: c }, { data: p }] = await Promise.all([
-      supabase.from("clients").select("*").order("name", { ascending: true }),
-      supabase.from("projects").select("id, name, status, client_id"),
+    const [c, p] = await Promise.all([
+      apiList<Client>("clients", buildQuery({ order: "name.asc" })),
+      apiList<Tables<"projects">>("projects"),
     ]);
     setClients(c || []);
     const m: Record<string, { total: number; active: number }> = {};
@@ -56,7 +56,7 @@ export default function Clients() {
 
   const create = async () => {
     if (!form.name.trim()) return;
-    await supabase.from("clients").insert({
+    await apiCreate("clients", {
       name: form.name.trim(),
       contact_person: form.contact_person.trim() || null,
       contact_email: form.contact_email.trim() || null,

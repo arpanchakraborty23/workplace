@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -26,11 +26,11 @@ export default function Files() {
 
   const load = async () => {
     const [f, p] = await Promise.all([
-      supabase.from("workplace_files").select("*").order("created_at", { ascending: false }),
-      supabase.from("projects").select("*").order("name"),
+      apiList<FileRow>("workplace_files", buildQuery({ order: "created_at.desc" })),
+      apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })),
     ]);
-    setFiles(f.data || []);
-    setProjects(p.data || []);
+    setFiles((f as FileRow[]) || []);
+    setProjects((p as Tables<"projects">[]) || []);
   };
 
   useEffect(() => { load(); }, []);
@@ -39,10 +39,14 @@ export default function Files() {
     if (!user) return;
     setUploading(true);
     const path = `${user.id}/${Date.now()}-${file.name}`;
-    const { error } = await supabase.storage.from("workplace-files").upload(path, file);
-    if (error) { setUploading(false); return toast.error(error.message); }
+    try {
+      await apiUpload("workplace-files", file, path);
+    } catch (err: any) {
+      setUploading(false);
+      return toast.error(err?.message || "Upload failed");
+    }
     const version = files.filter((f) => f.file_name === file.name).length + 1;
-    await supabase.from("workplace_files").insert({
+    await apiCreate("workplace_files", {
       uploaded_by: user.id,
       project_id: uploadTo === "none" ? null : uploadTo,
       file_name: file.name,
@@ -63,9 +67,12 @@ export default function Files() {
   };
 
   const remove = async (f: FileRow) => {
-    await supabase.storage.from("workplace-files").remove([f.file_path]);
-    const { error } = await supabase.from("workplace_files").delete().eq("id", f.id);
-    if (error) return toast.error(error.message);
+    await apiStorageRemove("workplace-files", [f.file_path]);
+    try {
+      await apiDelete("workplace_files", `eq__id=${f.id}`);
+    } catch (err: any) {
+      return toast.error(err?.message || "Delete failed");
+    }
     toast.success("File deleted");
     load();
   };

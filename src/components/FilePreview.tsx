@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Download, FileText, Loader2 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { apiSignedUrl } from "@/lib/api";
 import { toast } from "sonner";
 
 type FileRow = Tables<"workplace_files">;
@@ -41,13 +41,12 @@ export function FilePreview({ file, open, onOpenChange }: { file: FileRow | null
   const load = async (f: FileRow) => {
     setLoading(true);
     setTextContent(null);
-    const { data, error } = await supabase.storage.from("workplace-files").createSignedUrl(f.file_path, 3600);
-    if (error || !data) {
+    const { signedUrl } = await apiSignedUrl("workplace-files", f.file_path, 3600);
+    if (!signedUrl) {
       toast.error("Could not open file");
       setLoading(false);
       return;
     }
-    const signedUrl = data.signedUrl;
     setUrl(signedUrl);
     // For text files, fetch content for inline preview
     if (kindOf(f.mime_type) === "text") {

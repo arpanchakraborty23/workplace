@@ -77,21 +77,49 @@ TABLE_MAP: dict[str, Any] = {
 # Operator map — dict dispatch
 OP_MAP: dict[str, Any] = {}
 
+def _coerce(colattr, v):
+    """Best-effort coercion of a query-string value to the column's Python type
+    so numeric/boolean comparisons work (URL params arrive as strings)."""
+    pytype = getattr(getattr(colattr, "type", None), "python_type", None)
+    if pytype is bool:
+        return v in (True, "true", "True", "1", 1)
+    if pytype in (int, float):
+        try:
+            return pytype(v)
+        except (TypeError, ValueError):
+            return v
+    return v
+
+
 def _apply_filters(stmt, model, params: dict):
-    # eq.<col>=val, neq, gte, lt, in etc encoded as query params like eq[user_id]=xxx
-    # Simplified: support ?user_id=xxx&status=yyy and ?order=full_name.asc&limit=60
-    # Frontend adapter will send canonical forms.
+    # Canonical forms: `col=val` (eq) or `op__col=val` where op in
+    # eq/neq/gt/gte/lt/lte/in. `in` values are comma-separated.
     for k, v in params.items():
         if k in ("order", "limit", "offset", "single", "select"):
             continue
-        if hasattr(model, k) and v is not None:
-            col = getattr(model, k)
-            # handle comma-separated IN
-            if isinstance(v, str) and "," in v:
-                vals = v.split(",")
-                stmt = stmt.where(col.in_(vals))
-            else:
-                stmt = stmt.where(col == v)
+        if "__" in k:
+            op, col = k.split("__", 1)
+        else:
+            op, col = "eq", k
+        if not hasattr(model, col):
+            continue
+        colattr = getattr(model, col)
+        if op == "in":
+            vals = v.split(",") if isinstance(v, str) else (v if isinstance(v, list) else [v])
+            vals = [_coerce(colattr, x) for x in vals]
+            stmt = stmt.where(colattr.in_(vals))
+        elif op == "eq":
+            stmt = stmt.where(colattr == _coerce(colattr, v))
+        elif op == "neq":
+            stmt = stmt.where(colattr != _coerce(colattr, v))
+        elif op == "gt":
+            stmt = stmt.where(colattr > _coerce(colattr, v))
+        elif op == "gte":
+            stmt = stmt.where(colattr >= _coerce(colattr, v))
+        elif op == "lt":
+            stmt = stmt.where(colattr < _coerce(colattr, v))
+        elif op == "lte":
+            stmt = stmt.where(colattr <= _coerce(colattr, v))
     return stmt
 
 from fastapi import Request

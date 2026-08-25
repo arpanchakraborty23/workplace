@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AppLayout } from "@/components/AppLayout";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, ChartLegend, ChartLegendContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList } from "@/lib/api";
 import { format, subDays, parseISO, startOfDay } from "date-fns";
 import type { Tables } from "@/integrations/supabase/types";
 import {
@@ -46,17 +46,17 @@ export default function Analytics() {
 
   useEffect(() => {
     Promise.all([
-      supabase.from("tasks").select("*"),
-      supabase.from("issues").select("*"),
-      supabase.from("projects").select("*"),
-      supabase.from("attendance").select("*"),
-      supabase.from("daily_logs").select("*"),
+      apiList<TaskRow>("tasks"),
+      apiList<IssueRow>("issues"),
+      apiList<ProjectRow>("projects"),
+      apiList<AttendanceRow>("attendance"),
+      apiList<DailyLogRow>("daily_logs"),
     ]).then(([t, i, p, a, dl]) => {
-      setTasks(t.data ?? []);
-      setIssues(i.data ?? []);
-      setProjects(p.data ?? []);
-      setAttendance(a.data ?? []);
-      setDailyLogs(dl.data ?? []);
+      setTasks(t || []);
+      setIssues(i || []);
+      setProjects(p || []);
+      setAttendance(a || []);
+      setDailyLogs(dl || []);
       setLoading(false);
     });
   }, []);

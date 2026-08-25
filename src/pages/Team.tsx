@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { getToken, apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, initials, type Profile } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -31,8 +31,7 @@ export default function Team() {
 
   // Dict-driven backend fetch — no direct DB from UI for security
   const getAuthHeader = async (): Promise<Record<string, string>> => {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
+    const token = getToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
   const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
@@ -50,9 +49,9 @@ export default function Team() {
         return;
       }
     } catch {}
-    supabase.from("user_roles").select("user_id, role").then(({ data }) => {
+    apiList<any>("user_roles").then((data) => {
       const m: Record<string, string> = {};
-      (data || []).forEach((r) => { m[r.user_id] = r.role as string; });
+      (data as any[] || []).forEach((r: any) => { m[r.user_id] = r.role as string; });
       setRoles(m);
     });
   };
@@ -72,8 +71,11 @@ export default function Team() {
       reload();
       return;
     } catch (e: any) {
-      const { error } = await supabase.from("user_roles").update({ role: next as any }).eq("user_id", uid);
-      if (error) return toast.error(error.message);
+      try {
+        await apiUpdate("user_roles", `eq__user_id=${uid}`, { role: next as any });
+      } catch (err: any) {
+        return toast.error(err?.message || "Role update failed");
+      }
       toast.success("Role updated");
       setRoles((r) => ({ ...r, [uid]: next }));
       reload();
@@ -124,17 +126,20 @@ export default function Team() {
       return;
     } catch (e: any) {
       // Fallback to mock direct DB (dev without backend)
-      const { error } = await supabase.from("profiles").update({
-        full_name: edit.full_name ?? "",
-        designation: edit.designation ?? "",
-        department: edit.department ?? "",
-        employment_type: edit.employment_type ?? "full-time",
-        join_date: edit.join_date || null,
-        phone: edit.phone ?? "",
-        email: edit.email ?? "",
-        manager_id: edit.manager_id || null,
-      }).eq("user_id", active.user_id);
-      if (error) return toast.error(error.message);
+      try {
+        await apiUpdate("profiles", `eq__user_id=${active.user_id}`, {
+          full_name: edit.full_name ?? "",
+          designation: edit.designation ?? "",
+          department: edit.department ?? "",
+          employment_type: edit.employment_type ?? "full-time",
+          join_date: edit.join_date || null,
+          phone: edit.phone ?? "",
+          email: edit.email ?? "",
+          manager_id: edit.manager_id || null,
+        });
+      } catch (err: any) {
+        return toast.error(err?.message || "Profile update failed");
+      }
       const prev = roles[active.user_id] || "employee";
       if (edit.__role && edit.__role !== prev) await changeRole(active.user_id, edit.__role);
       toast.success("Profile updated");

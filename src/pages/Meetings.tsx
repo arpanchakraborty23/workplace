@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogT
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Calendar } from "@/components/ui/calendar";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiCreate, apiUpdate, buildQuery } from "@/lib/api";
 import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye, PhoneOff, PhoneIncoming } from "lucide-react";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
@@ -71,11 +71,11 @@ export default function Meetings() {
           const r = await fetch(`${API_URL}/api/meetings?scope=upcoming`, { headers: h });
           if (r.ok) setMeetings(await r.json());
           else {
-            const { data } = await supabase.from("meetings").select("*").order("scheduled_at", { ascending: true });
+            const data = await apiList("meetings", buildQuery({ order: "scheduled_at.asc" }));
             setMeetings((data as any) || []);
           }
         } catch {
-          const { data } = await supabase.from("meetings").select("*").order("scheduled_at", { ascending: true });
+          const data = await apiList("meetings", buildQuery({ order: "scheduled_at.asc" }));
           setMeetings((data as any) || []);
         }
       },
@@ -91,15 +91,15 @@ export default function Meetings() {
           }
         } catch {}
         // Fallback: derive from meetings + leaves + attendance
-        const [{ data: m }, { data: l }, { data: a }] = await Promise.all([
-          supabase.from("meetings").select("*"),
-          supabase.from("leave_requests").select("*").eq("status", "approved"),
-          supabase.from("attendance").select("*"),
+        const [m, l, a] = await Promise.all([
+          apiList("meetings"),
+          apiList("leave_requests", buildQuery({ eq__status: "approved" })),
+          apiList("attendance"),
         ]);
         const ev: any[] = [];
-        (m || []).forEach((mt: any) => ev.push({ date: mt.scheduled_at?.slice(0, 10), kind: "meeting", title: mt.title, meeting_id: mt.id }));
-        (l || []).forEach((lv: any) => ev.push({ date: lv.from_date, kind: "holiday", title: `Leave: ${lv.reason || "Holiday"}` }));
-        (a || []).forEach((at: any) => ev.push({ date: at.work_date, kind: "attendance", title: `Attendance ${at.status}` }));
+        (m as any[] || []).forEach((mt: any) => ev.push({ date: mt.scheduled_at?.slice(0, 10), kind: "meeting", title: mt.title, meeting_id: mt.id }));
+        (l as any[] || []).forEach((lv: any) => ev.push({ date: lv.from_date, kind: "holiday", title: `Leave: ${lv.reason || "Holiday"}` }));
+        (a as any[] || []).forEach((at: any) => ev.push({ date: at.work_date, kind: "attendance", title: `Attendance ${at.status}` }));
         setCalendarEvents(ev);
       },
       history: async () => {
@@ -111,8 +111,8 @@ export default function Meetings() {
       },
     };
     await Promise.all(Object.values(fetches).map((fn) => fn()));
-    const { data: p } = await supabase.from("projects").select("*").order("name");
-    setProjects((p as any) || []);
+    const p = await apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" }));
+    setProjects((p as Tables<"projects">[]) || []);
   };
 
   useEffect(() => { loadMeetings(); const iv = setInterval(loadMeetings, 30000); return () => clearInterval(iv); }, []);

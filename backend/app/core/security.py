@@ -52,7 +52,9 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Profile not found")
     r = await db.execute(select(UserRole.role).where(UserRole.user_id == user_id))
     roles = [row[0] for row in r.all()]
-    return {"user_id": user_id, "profile": profile, "roles": roles, "payload": payload}
+    # Primary role by hierarchy: admin > manager > team_lead > employee
+    primary = next((rl for rl in ("admin", "manager", "team_lead", "employee") if rl in roles), "user")
+    return {"user_id": user_id, "profile": profile, "roles": roles, "role": primary, "payload": payload}
 
 def require_roles(*allowed: str):
     async def _checker(user=Depends(get_current_user)):

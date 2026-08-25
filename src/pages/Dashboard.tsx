@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/AppLayout";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
@@ -52,16 +52,11 @@ export default function Dashboard() {
 
   useEffect(() => {
     const fetchBugs = async () => {
-      const { data } = await supabase.from("bugs").select("*").order("created_at", { ascending: false });
+      const data = await apiList<BugRow>("bugs", buildQuery({ order: "created_at.desc" }));
       setBugs(data || []);
       setLoading(false);
     };
     fetchBugs();
-    const channel = supabase
-      .channel("bugs-realtime")
-      .on("postgres_changes", { event: "*", schema: "public", table: "bugs" }, () => fetchBugs())
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
   }, []);
 
   const filtered = bugs.filter(b =>

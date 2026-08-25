@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, todayISO, fmtTime, TASK_STATUS_LABELS } from "@/hooks/use-workplace";
@@ -43,22 +43,22 @@ export default function Home() {
   const load = async () => {
     if (!user) return;
     const [t, m, p, b, a, pr, ah] = await Promise.all([
-      supabase.from("tasks").select("*").eq("assigned_to", user.id).neq("status", "done").order("due_date"),
-      supabase.from("meetings").select("*").gte("scheduled_at", new Date().toISOString()).order("scheduled_at").limit(5),
-      supabase.from("leave_requests").select("*").eq("status", "pending"),
-      supabase.from("leave_balances").select("*").eq("user_id", user.id),
-      supabase.from("attendance").select("id").eq("work_date", todayISO()),
-      supabase.from("projects").select("*").eq("status", "active"),
-      supabase.from("attendance").select("*").eq("user_id", user.id).order("work_date", { ascending: false }).limit(14),
+      apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user.id, neq__status: "done", order: "due_date.asc" })),
+      apiList<Tables<"meetings">>("meetings", buildQuery({ gte__scheduled_at: new Date().toISOString(), order: "scheduled_at.asc", limit: 5 })),
+      apiList<Tables<"leave_requests">>("leave_requests", buildQuery({ eq__status: "pending" })),
+      apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: user.id })),
+      apiList<Tables<"attendance">>("attendance", buildQuery({ eq__work_date: todayISO() })),
+      apiList<Tables<"projects">>("projects", buildQuery({ eq__status: "active" })),
+      apiList<Tables<"attendance">>("attendance", buildQuery({ eq__user_id: user.id, order: "work_date.desc", limit: 14 })),
     ]);
-    setTasks(t.data || []);
-    setMeetings(m.data || []);
-    setBalances(b.data || []);
-    setPresentToday((a.data || []).length);
-    setProjects(pr.data || []);
-    setMyAttendance((ah.data || []).reverse());
+    setTasks((t as Tables<"tasks">[]) || []);
+    setMeetings((m as Tables<"meetings">[]) || []);
+    setBalances((b as Tables<"leave_balances">[]) || []);
+    setPresentToday((a as Tables<"attendance">[] | null)?.length || 0);
+    setProjects((pr as Tables<"projects">[]) || []);
+    setMyAttendance(((ah as Tables<"attendance">[]) || []).reverse());
     // Managers see only their direct reports' requests (+ admin fallback for no-manager reports).
-    const allPending = p.data || [];
+    const allPending = (p as Tables<"leave_requests">[]) || [];
     if (isManager) {
       const direct = new Set(people.filter((pe) => pe.manager_id === user.id).map((pe) => pe.user_id));
       setPending(allPending.filter((r) => direct.has(r.user_id) || !people.find((pe) => pe.user_id === r.user_id)?.manager_id));
@@ -75,15 +75,15 @@ export default function Home() {
 
   const decide = async (r: Tables<"leave_requests">, status: "approved" | "rejected") => {
     if (!user || !isManager) return;
-    const { error } = await supabase
-      .from("leave_requests")
-      .update({ status, approver_id: user.id, decided_at: new Date().toISOString() })
-      .eq("id", r.id);
-    if (error) return toast.error(error.message);
-    if (status === "approved" && r.leave_type_id && !r.is_wfh) {
-      const days = Math.max(1, Math.round((new Date(r.to_date).getTime() - new Date(r.from_date).getTime()) / 86400000) + 1);
-      const { data: bal } = await supabase.from("leave_balances").select("*").eq("user_id", r.user_id).eq("leave_type_id", r.leave_type_id).eq("year", new Date().getFullYear()).maybeSingle();
-      if (bal) await supabase.from("leave_balances").update({ used: Number(bal.used) + days }).eq("id", bal.id);
+    try {
+      await apiUpdate("leave_requests", `eq__id=${r.id}`, { status, approver_id: user.id, decided_at: new Date().toISOString() });
+      if (status === "approved" && r.leave_type_id && !r.is_wfh) {
+        const days = Math.max(1, Math.round((new Date(r.to_date).getTime() - new Date(r.from_date).getTime()) / 86400000) + 1);
+        const bal = await apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: r.user_id, eq__leave_type_id: r.leave_type_id, eq__year: new Date().getFullYear() }), true) as Tables<"leave_balances"> | null;
+        if (bal) await apiUpdate("leave_balances", `eq__id=${bal.id}`, { used: Number(bal.used) + days });
+      }
+    } catch (err: any) {
+      return toast.error(err?.message || "Failed to update request");
     }
     toast.success(`Request ${status}`);
     load();

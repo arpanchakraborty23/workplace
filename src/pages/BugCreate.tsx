@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { apiCreate } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/AppLayout";
 import { Button } from "@/components/ui/button";
@@ -41,9 +41,7 @@ export default function BugCreate() {
     }
     setSubmitting(true);
     try {
-      const { data, error } = await supabase
-        .from("bugs").insert({ ...trimmed, reporter_id: user.id }).select("tracking_id").single();
-      if (error) throw error;
+      const data = await apiCreate("bugs", { ...trimmed, reporter_id: user.id });
       toast({ title: "Bug reported!", description: `Tracking ID: ${data.tracking_id}` });
       navigate("/");
     } catch (error: any) {

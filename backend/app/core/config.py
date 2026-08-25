@@ -4,7 +4,7 @@ from pathlib import Path
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://user:pass@localhost:5432/markom"
     jwt_secret: str = "change-me-32-chars-min"
-    jwt_expiry: int = 3600
+    jwt_expiry: int = 864000  # 10 days, in seconds
     gcp_project_id: str = ""
     gcp_bucket_avatars: str = "markom-avatars"
     gcp_bucket_files: str = "markom-workplace-files"
