@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from app.db.session import get_db
 from app.core.security import get_current_user, require_roles
+from app.core.roles import ROLES
 from app.models.user import Profile, UserRole
 
 router = APIRouter(prefix="/api", tags=["profiles"])
@@ -60,7 +61,7 @@ async def list_roles(db: AsyncSession = Depends(get_db), user=Depends(get_curren
 class RoleUpdate(BaseModel):
     role: str
 
-ROLE_TONE: dict[str, str] = {"admin": "destructive", "manager": "warning", "user": "muted", "moderator": "info"}
+ROLE_TONE: dict[str, str] = {r: r for r in ROLES}  # admin/manager/team_lead/employee all valid
 
 @router.patch("/user_roles/{user_id}")
 async def update_role(user_id: str, payload: RoleUpdate, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):

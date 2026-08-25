@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.core.security import get_current_user, require_roles
+from app.core.roles import normalize_role, is_privileged, TEAM_LEAD_BLOCKED_TABLES, EMPLOYEE_BLOCKED_TABLES
 from app.db.base import Base
 from app.core.exceptions import CustomException
 
@@ -101,10 +102,33 @@ async def generic_list(table: str, request: Request, db: AsyncSession = Depends(
         model = TABLE_MAP.get(table)
         if not model:
             raise HTTPException(status_code=404, detail=f"Unknown table {table}")
-        # Backend enforcement: employees only see own / assigned tasks
+        # Backend enforcement: role-gated table access
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
-        stmt = select(model)
-        if table == "tasks" and not is_manager:
+        employee = normalize_role(user.get("role")) == "employee"
+        team_lead = normalize_role(user.get("role")) == "team_lead"
+
+        # Employees cannot read projects/clients at all
+        if table in EMPLOYEE_BLOCKED_TABLES and employee:
+            raise HTTPException(status_code=403, detail="Forbidden: employees cannot access projects or clients")
+
+        # Team leads cannot read clients
+        if table in TEAM_LEAD_BLOCKED_TABLES and team_lead:
+            raise HTTPException(status_code=403, detail="Forbidden: team leads cannot access clients")
+
+        # Team leads can only read their own projects (via lead_id or project_members)
+        if table == "projects" and team_lead and not is_manager:
+            uid = user.get("user_id")
+            # Projects where user is the lead, or where they are a member
+            proj_ids = (await db.execute(
+                select(Project.id).where(Project.lead_id == uid).union_all(
+                    select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
+                )
+            )).scalars().all()
+            if proj_ids:
+                stmt = stmt.where(model.id.in_(proj_ids))
+            else:
+                # No matching projects — return empty
+                stmt = stmt.where(model.id == None)  # noqa: E711 always false
             uid = user.get("user_id")
             # also check multi-assignee table
             try:
@@ -156,6 +180,19 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
             raise HTTPException(status_code=403, detail="Cannot write audit_logs directly")
         cols = {c.name for c in model.__table__.columns}
         clean = {k: v for k, v in payload.items() if k in cols}
+        # Backend enforcement: role-gated table access
+        is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
+        employee = normalize_role(user.get("role")) == "employee"
+        team_lead = normalize_role(user.get("role")) == "team_lead"
+
+        # Employees cannot create projects/clients
+        if table in EMPLOYEE_BLOCKED_TABLES and employee:
+            raise HTTPException(status_code=403, detail="Forbidden: employees cannot create projects or clients")
+
+        # Team leads cannot create clients
+        if table in TEAM_LEAD_BLOCKED_TABLES and team_lead:
+            raise HTTPException(status_code=403, detail="Forbidden: team leads cannot create clients")
+
         auto_fields: dict[str, dict[str, str]] = {
             "tasks": {"created_by": user["user_id"]},
             "daily_logs": {"user_id": user["user_id"]},
@@ -206,6 +243,12 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
             if not is_manager:
                 protected_fields = {"priority", "assigned_to", "description", "task_type"}
                 payload = {k: v for k, v in payload.items() if k not in protected_fields}
+        # Backend enforcement: role-gated table access
+        employee = normalize_role(user.get("role")) == "employee"
+        team_lead = normalize_role(user.get("role")) == "team_lead"
+        if (table in EMPLOYEE_BLOCKED_TABLES or table in TEAM_LEAD_BLOCKED_TABLES) and (employee or table in TEAM_LEAD_BLOCKED_TABLES and team_lead):
+            raise HTTPException(status_code=403, detail="Forbidden: cannot update projects or clients")
+
         q = dict(request.query_params)
         q.pop("single", None); q.pop("order", None); q.pop("limit", None)
         stmt = select(model)
@@ -243,6 +286,12 @@ async def generic_delete(table: str, request: Request, db: AsyncSession = Depend
             raise HTTPException(status_code=404, detail=f"Unknown table {table}")
         if table == "audit_logs":
             raise HTTPException(status_code=403, detail="Cannot delete audit_logs")
+        # Backend enforcement: role-gated table access
+        employee = normalize_role(user.get("role")) == "employee"
+        team_lead = normalize_role(user.get("role")) == "team_lead"
+        if (table in EMPLOYEE_BLOCKED_TABLES or table in TEAM_LEAD_BLOCKED_TABLES) and (employee or table in TEAM_LEAD_BLOCKED_TABLES and team_lead):
+            raise HTTPException(status_code=403, detail="Forbidden: cannot delete projects or clients")
+
         q = dict(request.query_params)
         stmt = select(model)
         stmt = _apply_filters(stmt, model, q)

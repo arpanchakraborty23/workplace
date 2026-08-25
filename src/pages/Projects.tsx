@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { PageShell, Chip, EmptyState, SectionCard } from "@/components/workplace/PageShell";
+import { PageShell, Chip, EmptyState, SectionCard, StatCard, KpiStrip } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +13,7 @@ import { Plus, FolderKanban } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useAnalytics } from "@/hooks/use-analytics";
 
 type Project = Tables<"projects">;
 type ClientRow = Tables<"clients">;
@@ -23,7 +24,7 @@ const statusTone = (s: string) => STATUS_TONE[s] ?? "muted";
 const PRIORITY_TONE: Record<string, "muted" | "warning" | "destructive"> = { low: "muted", medium: "warning", high: "destructive" };
 
 export default function Projects() {
-  const { user, isManager } = useAuth();
+  const { user, isManager, isTeamLead, isEmployee } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -32,6 +33,8 @@ export default function Projects() {
   const [filterClient, setFilterClient] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
+
+  const { data: analytics, isLoading } = useAnalytics();
 
   const load = async () => {
     const [{ data: p }, { data: t }, { data: c }] = await Promise.all([
@@ -57,6 +60,25 @@ export default function Projects() {
     const byStatus = filterStatus === "all" || p.status === filterStatus;
     return byClient && bySearch && byStatus;
   });
+
+  // ---- Analytics strip ----
+  const analyticsHeader = isEmployee ? null : (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4 mb-6">
+      {analytics && !isLoading && (
+        <div>
+          <StatCard title="Total Projects" value={analytics.kpis.total_projects} />
+          <StatCard title="Active" value={analytics.kpis.active_projects} />
+          <StatCard title="Completed" value={analytics.kpis.completed_projects} />
+          <StatCard title="Overdue Tasks" value={analytics.kpis.overdue_tasks} />
+        </div>
+      )}
+      {analytics && isLoading && (
+        <div className="col-span-1 rounded-md p-4 animate-pulse">
+          <StatCard title="Loading..." value="—" />
+        </div>
+      )}
+    </div>
+  );
 
   const create = async () => {
     if (!user || !form.name.trim()) return toast.error("Name required");
@@ -115,6 +137,100 @@ export default function Projects() {
         </div>
       }
     >
+      {/* New Project Dialog */}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-[12px] gap-1.5"
+            onClick={() => setOpen(true)}
+          >
+            <Plus className="h-3.5 w-3.5" /> New Project
+          </Button>
+        </DialogTrigger>
+        <DialogContent className="p-4">
+          <DialogHeader>
+            <DialogTitle>Create New Project</DialogTitle>
+          </DialogHeader>
+          <form
+            className="grid gap-4 mt-4"
+            onSubmit={async (e: React.Forms.SubmitEvent) => {
+              e.preventDefault();
+              // Enable submit only for privileged roles; employees blocked by ProtectedRoute
+              const createBtn = e.submitter as HTMLButtonElement;
+              if (createBtn) {
+                const disabled = createBtn.getAttribute("data-disabled");
+                if (disabled) return;
+              }
+              create();
+            }}
+          >
+            <Input
+              placeholder="Project name"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              required
+            />
+            <Select
+              value={form.client_id}
+              onValueChange={(v) => setForm({ ...form, client_id: v })}
+            >
+              <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Internal (no client)</SelectItem>
+                {clients.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Textarea
+              placeholder="Description (optional)"
+              value={form.description}
+              onChange={(e) =>
+                setForm({ ...form, description: e.target.value })
+              }
+            />
+            <Select
+              value={form.priority}
+              onValueChange={(v) => setForm({ ...form, priority: v })}
+            >
+              <SelectTrigger><SelectValue placeholder="Priority" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="low">Low</SelectItem>
+                <SelectItem value="medium">Medium</SelectItem>
+                <SelectItem value="high">High</SelectItem>
+              </SelectContent>
+            </Select>
+            <Input
+              placeholder="Budget (optional)"
+              type="number"
+              value={form.budget}
+              onChange={(e) =>
+                setForm({ ...form, budget: e.target.value || "" })
+              }
+            />
+            <Textarea
+              placeholder="Description (optional)"
+              value={form.description}
+              onChange={(e) =>
+                setForm({ ...form, description: e.target.value })
+              }
+            />
+            <DialogFooter className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={isEmployee}>
+                <Save className="h-3.5 w-3.5" /> Create
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <analyticsHeader />
+
       {/* Status filter tabs */}
       <div className="grid grid-cols-3 gap-2 mb-4">
         {statusSections.map((section) => (

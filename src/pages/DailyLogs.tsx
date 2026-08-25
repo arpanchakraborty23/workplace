@@ -22,9 +22,11 @@ interface DraftEntry {
   key: string;
   time: string;
   description: string;
+  duration: string;
+  files: File[];
 }
 
-const emptyEntry = (): DraftEntry => ({ key: Math.random().toString(36).slice(2), time: "", description: "" });
+const emptyEntry = (): DraftEntry => ({ key: Math.random().toString(36).slice(2), time: "", description: "", duration: "", files: [] });
 
 function minutesOf(time: string): number {
   const m = /^(\d{1,2}):(\d{2})$/.exec(time);
@@ -155,12 +157,38 @@ export default function Worksheet() {
       if (delErr) return toast.error(delErr.message);
     }
     for (const e of valid) {
-      const { error: insErr } = await supabase.from("log_entries").insert({
+      const { data: inserted, error: insErr } = await supabase.from("log_entries").insert({
         log_id: logId,
         time: e.time,
         description: e.description.trim(),
-      } as Partial<Entry>);
+        duration: (e as any).duration?.trim() || null,
+      } as any).select().single();
       if (insErr) return toast.error(insErr.message);
+      // optional files per entry
+      const files: File[] = (e as any).files || [];
+      for (const f of files) {
+        try {
+          const fd = new FormData();
+          fd.append("file", f);
+          const token = localStorage.getItem("mk_token");
+          const upRes = await fetch(`${(import.meta.env.VITE_API_URL as string) || "http://localhost:8000"}/api/storage/workplace-files/upload`, {
+            method: "POST",
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            body: fd,
+          });
+          const upJson: any = await upRes.json().catch(() => ({}));
+          const path = upJson.path || upJson.fullPath || f.name;
+          await supabase.from("workplace_files").insert({
+            file_name: f.name,
+            file_path: path,
+            file_size: f.size,
+            mime_type: f.type || "application/octet-stream",
+            uploaded_by: user!.id,
+            log_entry_id: (inserted as any)?.id || null,
+            project_id: form.project_id === "none" ? null : form.project_id,
+          } as any);
+        } catch {}
+      }
     }
 
     toast.success(editingId ? "Worksheet updated" : "Worksheet saved");
@@ -276,23 +304,22 @@ export default function Worksheet() {
               <Label className="text-[11px]">Entries</Label>
               <div className="mt-1 space-y-2">
                 {draftEntries.map((e, i) => (
-                  <div key={e.key} className="flex items-center gap-2">
-                    <Input
-                      type="time"
-                      className="h-8 w-[92px] shrink-0 text-[12px]"
-                      value={e.time}
-                      onChange={(ev) => updateEntry(e.key, { time: ev.target.value })}
-                      aria-label={`Entry ${i + 1} time`}
-                    />
-                    <Input
-                      className="h-8 text-[12px]"
-                      value={e.description}
-                      onChange={(ev) => updateEntry(e.key, { description: ev.target.value })}
-                      placeholder="What did you work on?"
-                    />
-                    <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={() => setDraftEntries((prev) => prev.filter((x) => x.key !== e.key))} aria-label="Remove entry">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                  <div key={e.key} className="flex flex-col gap-1.5 rounded border border-border/60 p-2">
+                    <div className="flex items-center gap-2">
+                      <Input type="time" className="h-8 w-[92px] shrink-0 text-[12px]" value={e.time} onChange={(ev) => updateEntry(e.key, { time: ev.target.value })} aria-label={`Entry ${i + 1} time`} />
+                      <Input className="h-8 text-[12px] flex-1" value={e.description} onChange={(ev) => updateEntry(e.key, { description: ev.target.value })} placeholder="What did you work on?" />
+                      <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={() => setDraftEntries((prev) => prev.filter((x) => x.key !== e.key))} aria-label="Remove entry">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input className="h-7 w-[110px] text-[11px]" placeholder="Duration e.g. 1h 30m" value={e.duration} onChange={(ev) => updateEntry(e.key, { duration: ev.target.value })} aria-label="Duration" />
+                      <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                        <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={(ev) => { const fs = Array.from(ev.target.files || []); if (fs.length) updateEntry(e.key, { files: [...(e.files || []), ...fs] }); ev.target.value = ""; }} />
+                        <span className="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-muted">📎 {e.files?.length ? `${e.files.length} file(s)` : "Attach (optional)"}</span>
+                      </label>
+                      {e.files?.length ? <span className="text-[10px] text-muted-foreground truncate">{e.files.map(f=>f.name).join(", ")}</span> : null}
+                    </div>
                   </div>
                 ))}
               </div>

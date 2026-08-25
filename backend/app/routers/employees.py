@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.core.security import get_current_user
+from app.core.roles import ROLES, normalize_role
 from app.models.user import Profile, UserRole
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
@@ -20,7 +21,7 @@ class EmployeeUpdate(BaseModel):
     phone: str | None = None
     email: str | None = None
     manager_id: str | None = None
-    role: str | None = None  # admin/manager/user
+    role: str | None = None  # admin/manager/team_lead/employee
     avatar_url: str | None = None
     job_title: str | None = None
 
@@ -31,7 +32,7 @@ FIELD_POLICY: dict[str, set[str]] = {
     "manager": {"full_name", "designation", "department", "phone", "avatar_url", "job_title"},  # managers cannot change role/manager_id except via admin
 }
 
-ALLOWED_ROLES = {"user", "manager", "admin", "moderator"}
+ALLOWED_ROLES = set(ROLES)
 
 def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
     # Dict dispatch: admin gets all, self gets self set, else minimal
@@ -60,7 +61,7 @@ async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_cu
             "join_date": p.join_date,
             "manager_id": p.manager_id,
             "phone": p.phone,
-            "role": roles.get(p.user_id, "user"),
+            "role": normalize_role(roles.get(p.user_id)),
             "created_at": p.created_at.isoformat() if p.created_at else None,
         }
         for p in profiles
@@ -84,7 +85,7 @@ async def get_employee(user_id: str, db: AsyncSession = Depends(get_db), cur=Dep
         "join_date": p.join_date,
         "manager_id": p.manager_id,
         "phone": p.phone,
-        "role": r.role if r else "user",
+        "role": normalize_role(r.role if r else None),
     }
 
 @router.patch("/{user_id}")
@@ -132,7 +133,7 @@ async def update_employee(user_id: str, payload: EmployeeUpdate, db: AsyncSessio
     return {
         "user_id": p.user_id,
         "full_name": p.full_name,
-        "role": r_final.role if r_final else "user",
+        "role": normalize_role(r_final.role if r_final else None),
         "manager_id": p.manager_id,
     }
 
@@ -145,4 +146,5 @@ async def org_hierarchy(db: AsyncSession = Depends(get_db), cur=Depends(get_curr
         by_manager.setdefault(p.manager_id, []).append(p)
     # Return flat with manager info — frontend builds tree
     roles = {r.user_id: r.role for r in (await db.execute(select(UserRole))).scalars().all()}
-    return [{"user_id": p.user_id, "full_name": p.full_name, "manager_id": p.manager_id, "role": roles.get(p.user_id, "user")} for p in profiles]
+    return [{"user_id": p.user_id, "full_name": p.full_name, "manager_id": p.manager_id, "role": normalize_role(roles.get(p.user_id))} for p in profiles]
+

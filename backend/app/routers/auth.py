@@ -9,6 +9,7 @@ from app.models.user import Profile, UserRole, UserAccount
 from app.schemas.auth import SignUpRequest, SignInRequest, AuthResponse, AuthUser
 from app.core.security import hash_password, verify_password, create_access_token, get_current_user
 from app.core.config import settings
+from app.core.roles import ROLES
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -45,7 +46,7 @@ class InviteRequest(BaseModel):
     email: EmailStr
     full_name: str
     password: str
-    role: str = "user"
+    role: str = "employee"
     department: str | None = None
     designation: str | None = None
     manager_id: str | None = None
@@ -55,7 +56,7 @@ class ResetRequest(BaseModel):
     new_password: str | None = None
 
 # Dict-driven role assignment instead of if/else
-DEFAULT_ROLE: dict[str, str] = {"new_user": "user"}
+DEFAULT_ROLE: dict[str, str] = {"new_user": "employee"}
 
 @router.post("/signup", response_model=AuthResponse)
 async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
@@ -104,7 +105,7 @@ async def invite(payload: InviteRequest, db: AsyncSession = Depends(get_db), cur
     allowed = {"admin": True, "manager": True}
     if not any(allowed.get(r) for r in cur["roles"]):
         raise HTTPException(status_code=403, detail="Only admin/manager can invite")
-    if payload.role not in {"user", "manager", "admin", "moderator"}:
+    if payload.role not in ROLES:
         raise HTTPException(status_code=400, detail="Invalid role")
     exists = await db.execute(select(UserAccount).where(UserAccount.email == payload.email))
     if exists.scalars().first():

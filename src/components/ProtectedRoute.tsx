@@ -1,9 +1,9 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
 
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, isAdmin, isManager, isTeamLead, isEmployee } = useAuth();
 
   if (loading) {
     return (
@@ -14,6 +14,20 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!user) return <Navigate to="/auth" replace />;
+
+  // Role-based redirection
+  if (isEmployee) {
+    // Employees cannot access Projects or Clients — redirect to home
+    const location = useLocation();
+    const path = location.pathname;
+    if (path.startsWith("/projects") || path.startsWith("/clients")) {
+      return <Navigate to="/home" replace />;
+    }
+  }
+
+  if (!isAdmin && !isManager && !isTeamLead) {
+    return <Navigate to="/auth" replace />;
+  }
 
   return <>{children}</>;
 }

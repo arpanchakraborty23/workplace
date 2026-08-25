@@ -23,6 +23,8 @@ interface AuthContextType {
   roles: string[];
   isAdmin: boolean;
   isManager: boolean;
+  isTeamLead: boolean;
+  isEmployee: boolean;
   loading: boolean;
   signUp: (email: string, password: string, fullName: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
@@ -180,7 +182,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, session, profile, roles, isAdmin: roles.includes("admin"), isManager: roles.includes("admin") || roles.includes("manager"), loading, signUp, signIn, signOut, refreshProfile }}>
+    <AuthContext.Provider value={{ user, session, profile, roles, isAdmin: roles.includes("admin"), isManager: roles.includes("admin") || roles.includes("manager"), isTeamLead: roles.includes("team_lead"), isEmployee: !roles.includes("admin") && !roles.includes("manager") && !roles.includes("team_lead"), loading, signUp, signIn, signOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );
