@@ -14,8 +14,10 @@ ROLE_RANK: dict[str, int] = {"employee": 1, "team_lead": 2, "manager": 3, "admin
 # Legacy aliases accepted on read (migrated to employee)
 LEGACY_ALIASES: dict[str, str] = {"user": "employee", "moderator": "team_lead"}
 
-# Tables blocked entirely for employees (they have their own workspace pages)
-EMPLOYEE_BLOCKED_TABLES = {"projects", "clients", "project_members", "leave_types"}
+# Tables blocked entirely for employees (they have their own workspace pages).
+# `projects` is intentionally NOT blocked: employees may read the projects they
+# are connected to (lead / member / assignee) — scoping is enforced in generic.py.
+EMPLOYEE_BLOCKED_TABLES = {"clients", "project_members", "leave_types"}
 
 # Tables blocked for team_lead (clients are manager/admin only)
 TEAM_LEAD_BLOCKED_TABLES = {"clients"}

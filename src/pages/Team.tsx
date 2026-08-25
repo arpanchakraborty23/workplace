@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Search, Network, Users, Save, Shield } from "lucide-react";
 import { toast } from "sonner";
 
-const ROLES = [{ value: "user", label: "User" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
+const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", label: "Team Lead" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
 
 type ProfileEdit = Partial<Profile> & { __role?: string };
 
@@ -89,7 +89,7 @@ export default function Team() {
 
   const openProfile = (p: Profile) => {
     setActive(p);
-    setEdit({ ...p, __role: roles[p.user_id] || "user" });
+    setEdit({ ...p, __role: roles[p.user_id] || "employee" });
   };
 
   const save = async () => {
@@ -135,7 +135,7 @@ export default function Team() {
         manager_id: edit.manager_id || null,
       }).eq("user_id", active.user_id);
       if (error) return toast.error(error.message);
-      const prev = roles[active.user_id] || "user";
+      const prev = roles[active.user_id] || "employee";
       if (edit.__role && edit.__role !== prev) await changeRole(active.user_id, edit.__role);
       toast.success("Profile updated");
       setActive(null);
@@ -200,7 +200,7 @@ export default function Team() {
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {p.department && <Chip>{p.department}</Chip>}
                   <Chip tone={roles[p.user_id] === "admin" ? "destructive" : roles[p.user_id] === "manager" ? "warning" : "muted"}>
-                    {roles[p.user_id] || "user"}
+{roles[p.user_id] || "employee"}
                   </Chip>
                   {p.employment_type && <Chip tone="info">{p.employment_type}</Chip>}
                 </div>
@@ -230,7 +230,7 @@ export default function Team() {
                         {active.avatar_url && <AvatarImage src={active.avatar_url} alt={active.full_name || "Employee"} />}
                         <AvatarFallback className="text-[12px]">{initials(active.full_name)}</AvatarFallback>
                       </Avatar>
-                      <span className="text-[12px] text-muted-foreground">Role: {roles[active.user_id] || "user"}</span>
+                      <span className="text-[12px] text-muted-foreground">Role: {roles[active.user_id] || "employee"}</span>
                     </div>
                     <div><Label className="text-[11px]">Full name</Label>
                       <Input className="h-8 text-[12px]" value={edit.full_name || ""} onChange={(e) => setEdit({ ...edit, full_name: e.target.value })} /></div>
@@ -256,7 +256,7 @@ export default function Team() {
                         </Select></div>
                       {isAdmin && (
                         <div><Label className="text-[11px]">Role</Label>
-                          <Select value={edit.__role ?? roles[active.user_id] ?? "user"} onValueChange={(v) => setEdit({ ...edit, __role: v })}>
+                          <Select value={edit.__role ?? roles[active.user_id] ?? "employee"} onValueChange={(v) => setEdit({ ...edit, __role: v })}>
                             <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
                             <SelectContent>
                               {ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
@@ -270,7 +270,7 @@ export default function Team() {
                         <SelectContent>
                           <SelectItem value="none">None (top of org)</SelectItem>
                           {people.filter((p) => p.user_id !== active.user_id).map((p) => (
-                            <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"} — {roles[p.user_id] || "user"}</SelectItem>
+                            <SelectItem key={p.user_id} value={p.user_id}>{p.full_name || "Unnamed"} — {roles[p.user_id] || "employee"}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select></div>

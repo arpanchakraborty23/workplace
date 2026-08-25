@@ -41,7 +41,7 @@ function Row({
   active?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const done = task.status === "done";
+  const done = task.status === "completed";
   const check = taskCheckState(bundle, task.id);
   const overdue = task.due_date && task.due_date < todayISO() && !done;
 

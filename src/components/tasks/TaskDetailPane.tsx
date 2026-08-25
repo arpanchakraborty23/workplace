@@ -5,9 +5,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { Plus, Paperclip, MessageSquare, Trash2, Code2 } from "lucide-react";
+import { Plus, Paperclip, MessageSquare, Trash2, Code2, Download } from "lucide-react";
 import { AvatarStack, PriorityBadge } from "./primitives";
 import { TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, PRIORITY_LABELS, todayISO, TASK_TYPES, TASK_TYPE_LABELS } from "@/hooks/use-workplace";
+import type { Tables } from "@/integrations/supabase/types";
 import type { Task, TaskBundle, ChecklistItem, TaskUpdate, TaskCodeSnippet } from "./types";
 
 export interface TaskDetailCallbacks {
@@ -20,6 +21,8 @@ export interface TaskDetailCallbacks {
   onDeleteTask: (taskId: string) => void;
   onAddUpdate: (taskId: string, update: Partial<TaskUpdate>) => void;
   onAddCodeSnippet: (taskId: string, snippet: Partial<TaskCodeSnippet>) => void;
+  onAddFile?: (taskId: string, file: File) => void;
+  onDownloadFile?: (file: Tables<"workplace_files">) => void;
 }
 
 export function TaskDetailPane({
@@ -105,7 +108,7 @@ export function TaskDetailPane({
                   setTitle(task.title);
                   setEditingTitle(true);
                 }}
-                className={`text-left ${task.status === "done" ? "text-muted-foreground line-through" : ""}`}
+                className={`text-left ${task.status === "completed" ? "text-muted-foreground line-through" : ""}`}
                 title={canEdit ? "Click to rename" : undefined}
               >
                 {task.title}
@@ -287,20 +290,43 @@ export function TaskDetailPane({
           </div>
 
           {/* Attachments */}
-          {files.length > 0 && (
-            <div>
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
               <Label>Attachments</Label>
-              <div className="mt-1 space-y-1">
+              {canEdit && (
+                <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-primary hover:underline">
+                  <Paperclip className="h-3 w-3" /> Attach file
+                  <input
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) callbacks.onAddFile?.(task.id, file);
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+            {files.length > 0 ? (
+              <div className="space-y-1">
                 {files.map((f) => (
                   <div key={f.id} className="flex items-center gap-2 rounded-[6px] border border-border px-2 py-1.5 text-[12px]">
                     <Paperclip className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{f.file_name}</span>
                     <span className="text-[10px] text-muted-foreground">{(f.file_size / 1024).toFixed(0)} KB</span>
+                    {callbacks.onDownloadFile && (
+                      <button type="button" className="text-muted-foreground hover:text-primary" onClick={() => callbacks.onDownloadFile?.(f)} title="Download">
+                        <Download className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            ) : (
+              <p className="text-[10px] text-muted-foreground">No attachments yet.</p>
+            )}
+          </div>
 
           {/* Comments */}
           <div>
@@ -463,7 +489,7 @@ export function TaskDetailPane({
               size="sm"
               variant="outline"
               className="h-7 text-[11px]"
-              onClick={() => callbacks.onUpdate(task.id, { status: task.status === "done" ? "todo" : "done" })}
+              onClick={() => callbacks.onUpdate(task.id, { status: task.status === "completed" ? "todo" : "completed" })}
             >
               {task.status === "done" ? "Reopen" : "Mark complete"}
             </Button>

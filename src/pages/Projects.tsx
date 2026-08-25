@@ -1,318 +1,234 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { PageShell, Chip, EmptyState, SectionCard, StatCard, KpiStrip } from "@/components/workplace/PageShell";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, FolderKanban } from "lucide-react";
+import { useDirectory } from "@/hooks/use-workplace";
+import { useTasksBundle } from "@/hooks/use-tasks-bundle";
+import { PageShell, Chip, EmptyState, StatCard, KpiStrip } from "@/components/workplace/PageShell";
+import { FolderKanban } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAnalytics } from "@/hooks/use-analytics";
+import { apiList, apiUpdate, apiDelete, apiCreate, apiUploadTaskFile, openSignedFile } from "@/lib/api";
+import { BoardView } from "@/components/tasks/BoardView";
+import { GridView } from "@/components/tasks/GridView";
+import { ListView } from "@/components/tasks/ListView";
+import { ChartsView } from "@/components/tasks/ChartsView";
+import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
+import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/TaskDetailPane";
+import type { Task, TaskCallbacks } from "@/components/tasks/types";
 
 type Project = Tables<"projects">;
 type ClientRow = Tables<"clients">;
 
-// Dict-driven config — no if/else chains, Pydantic-like
 const STATUS_TONE: Record<string, "success" | "warning" | "muted"> = { active: "success", "on-hold": "warning", completed: "muted" };
 const statusTone = (s: string) => STATUS_TONE[s] ?? "muted";
-const PRIORITY_TONE: Record<string, "muted" | "warning" | "destructive"> = { low: "muted", medium: "warning", high: "destructive" };
 
 export default function Projects() {
-  const { user, isManager, isTeamLead, isEmployee } = useAuth();
+  const { user, isManager, isAdmin, isEmployee, isTeamLead } = useAuth();
+  const { people } = useDirectory();
   const [projects, setProjects] = useState<Project[]>([]);
   const [clients, setClients] = useState<ClientRow[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", client_id: "none", description: "", status: "active", priority: "medium", budget: "" });
-  const [filterClient, setFilterClient] = useState<string>("all");
-  const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [taskView, setTaskView] = useState<TaskView>("board");
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
 
-  const { data: analytics, isLoading } = useAnalytics();
+  const canManageTasks = isManager || isAdmin || isTeamLead || isEmployee;
+
+  const { data: analytics } = useAnalytics();
 
   const load = async () => {
-    const [{ data: p }, { data: t }, { data: c }] = await Promise.all([
-      supabase.from("projects").select("*").order("created_at", { ascending: false }),
-      supabase.from("tasks").select("project_id"),
-      supabase.from("clients").select("*").order("name", { ascending: true }),
+    const [p, c] = await Promise.all([
+      apiList<Project>("projects", "?order=created_at.desc"),
+      apiList<ClientRow>("clients", "?order=name.asc"),
     ]);
     setProjects(p || []);
     setClients(c || []);
-    const cc: Record<string, number> = {};
-    (t || []).forEach((row) => {
-      if (row.project_id) cc[row.project_id] = (cc[row.project_id] || 0) + 1;
-    });
-    setCounts(cc);
   };
 
   useEffect(() => { load(); }, []);
 
+  useEffect(() => {
+    if (!selectedId && projects.length) setSelectedId(projects[0].id);
+  }, [projects, selectedId]);
+
   const clientMap: Record<string, ClientRow> = Object.fromEntries(clients.map((cl) => [cl.id, cl]));
-  const filtered = projects.filter((p) => {
-    const byClient = filterClient === "all" || p.client_id === filterClient || (!p.client_id && filterClient === "none");
-    const bySearch = !search || [p.name, p.description, p.client_name].join(" ").toLowerCase().includes(search.toLowerCase());
-    const byStatus = filterStatus === "all" || p.status === filterStatus;
-    return byClient && bySearch && byStatus;
-  });
+  const selected = projects.find((p) => p.id === selectedId) || null;
 
-  // ---- Analytics strip ----
-  const analyticsHeader = isEmployee ? null : (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4 mb-6">
-      {analytics && !isLoading && (
-        <div>
-          <StatCard title="Total Projects" value={analytics.kpis.total_projects} />
-          <StatCard title="Active" value={analytics.kpis.active_projects} />
-          <StatCard title="Completed" value={analytics.kpis.completed_projects} />
-          <StatCard title="Overdue Tasks" value={analytics.kpis.overdue_tasks} />
-        </div>
-      )}
-      {analytics && isLoading && (
-        <div className="col-span-1 rounded-md p-4 animate-pulse">
-          <StatCard title="Loading..." value="—" />
-        </div>
-      )}
-    </div>
-  );
+  const { bundle, loading: bundleLoading, reload } = useTasksBundle(selectedId);
 
-  const create = async () => {
-    if (!user || !form.name.trim()) return toast.error("Name required");
-    const selectedClient = clientMap[form.client_id];
-    const payload: Record<string, any> = {
-      name: form.name.trim(),
-      description: form.description.trim() || null,
-      status: form.status,
-      priority: form.priority,
-      client_id: form.client_id === "none" ? null : form.client_id,
-      client_name: selectedClient?.name || (form.client_id === "none" ? null : null),
-      budget: form.budget ? Number(form.budget) : null,
-      created_by: user.id,
-    };
-    const { error } = await supabase.from("projects").insert(payload);
-    if (error) return toast.error(error.message);
-    toast.success("Project created — client linked, ready for chat & tracking");
-    setOpen(false);
-    setForm({ name: "", client_id: "none", description: "", status: "active", priority: "medium", budget: "" });
-    load();
+  const updateTask = async (taskId: string, patch: Partial<Task>) => {
+    const withTs: Record<string, unknown> = { ...patch, updated_at: new Date().toISOString() };
+    if (withTs.status === "done") withTs.completed_at = new Date().toISOString();
+    else if (withTs.status) withTs.completed_at = null;
+    try { await apiUpdate("tasks", `id=${taskId}`, withTs); }
+    catch (e: any) { toast.error(e.message); }
+    reload();
   };
 
-  const statusSections = [
-    { key: "active", label: "Active", tone: "success" },
-    { key: "on-hold", label: "On Hold", tone: "warning" },
-    { key: "completed", label: "Completed", tone: "muted" },
-  ];
+  const quickAddTask = async (status: string, title: string) => {
+    if (!selectedId || !user) return;
+    try {
+      await apiCreateTask(selectedId, user.id, status, title);
+    } catch (e: any) { toast.error(e.message); }
+    reload();
+  };
 
-  const sectionProjects = (status: string) => projects.filter((p) => p.status === status);
+  const deleteTask = async (taskId: string) => {
+    try { await apiDelete("tasks", `id=${taskId}`); }
+    catch (e: any) { toast.error(e.message); }
+    if (activeTaskId === taskId) setActiveTaskId(null);
+    reload();
+  };
 
-  const sectionCounts = (status: string) =>
-    sectionProjects(status).length;
+  const taskHandlers: TaskCallbacks = {
+    onOpen: (t) => setActiveTaskId(t.id),
+    onUpdate: updateTask,
+    onQuickAdd: quickAddTask,
+    onDelete: deleteTask,
+  };
+
+  const detailCallbacks: TaskDetailCallbacks = {
+    onClose: () => setActiveTaskId(null),
+    onUpdate: updateTask,
+    onToggleChecklist: async (item, done) => {
+      try { await apiUpdate("task_checklist", `id=${item.id}`, { done }); }
+      catch (e: any) { toast.error(e.message); }
+      reload();
+    },
+    onAddChecklist: async (taskId, title) => {
+      try { await apiCreateNoReturn("task_checklist", { task_id: taskId, title }); }
+      catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onDeleteChecklist: async (itemId) => {
+      try { await apiDelete("task_checklist", `id=${itemId}`); }
+      catch (e: any) { toast.error(e.message); }
+      reload();
+    },
+    onAddComment: async (taskId, note) => {
+      if (!user) return;
+      try { await apiCreateNoReturn("task_comments", { task_id: taskId, user_id: user.id, note }); }
+      catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onAddUpdate: async (taskId, update) => {
+      if (!user) return;
+      try {
+        await apiCreateNoReturn("task_updates", { task_id: taskId, user_id: user.id, note: update.note, code_snippet: update.code_snippet, code_language: update.code_language });
+      } catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onAddCodeSnippet: async (taskId, snippet) => {
+      if (!user) return;
+      try {
+        await apiCreateNoReturn("task_code_snippets", { task_id: taskId, user_id: user.id, title: snippet.title, code: snippet.code, language: snippet.language });
+      } catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onAddFile: async (taskId, file) => {
+      if (!user) return;
+      try { await apiUploadTaskFile(taskId, file, user.id); }
+      catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onDownloadFile: async (file) => {
+      try { await openSignedFile(file); }
+      catch (e: any) { toast.error(e.message); }
+    },
+    onDeleteTask: deleteTask,
+  };
+
+  const activeTask = bundle.tasks.find((t) => t.id === activeTaskId) ?? null;
+
+  const analyticsHeader = isEmployee ? null : (
+    <KpiStrip
+      cells={[
+        <StatCard key="total" label="Total Projects" value={analytics ? analytics.kpis.total_projects : "—"} />,
+        <StatCard key="active" label="Active" value={analytics ? analytics.kpis.active_projects : "—"} tone="success" />,
+        <StatCard key="completed" label="Completed" value={analytics ? analytics.kpis.completed_projects : "—"} tone="info" />,
+        <StatCard key="overdue" label="Overdue Tasks" value={analytics ? analytics.kpis.overdue_tasks : "—"} tone="destructive" />,
+      ]}
+    />
+  );
 
   return (
-    <PageShell
-      title="Projects"
-      actions={
-        <div className="flex items-center gap-2">
-          <Input placeholder="Search projects..." value={search} onChange={(e) => setSearch(e.target.value)} className="h-7 w-40 text-[12px]" />
-          <Select value={filterClient} onValueChange={setFilterClient}>
-            <SelectTrigger className="h-7 w-36 text-[12px]"><SelectValue placeholder="All clients" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All clients</SelectItem>
-              <SelectItem value="none">Internal</SelectItem>
-              {clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 text-[12px] gap-1.5"
-            onClick={() => setOpen(true)}
-          >
-            <Plus className="h-3.5 w-3.5" /> New Project
-          </Button>
+    <PageShell title="Projects">
+      {analyticsHeader}
+
+      <div className="mb-4">
+        <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-2">Select a project to track</div>
+        <div className="flex gap-2 overflow-x-auto pb-2">
+          {projects.length === 0 && <EmptyState text="No projects yet. Create one from a client's page to start tracking tasks." />}
+          {projects.map((p) => {
+            const cl = clientMap[p.client_id || ""];
+            return (
+              <button
+                key={p.id}
+                onClick={() => setSelectedId(p.id)}
+                className={cn(
+                  "shrink-0 rounded-md border px-3 py-2 text-left transition-colors",
+                  selectedId === p.id ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/50"
+                )}
+              >
+                <div className="flex items-center gap-2">
+                  <FolderKanban className="h-4 w-4 text-primary" />
+                  <span className="text-[12px] font-medium truncate max-w-[160px]">{p.name}</span>
+                </div>
+                <div className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <Chip tone={statusTone(p.status)}>{p.status}</Chip>
+                  <span className="truncate max-w-[120px]">{cl?.name || p.client_name || "Internal"}</span>
+                </div>
+              </button>
+            );
+          })}
         </div>
-      }
-    >
-      {/* New Project Dialog */}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 text-[12px] gap-1.5"
-            onClick={() => setOpen(true)}
-          >
-            <Plus className="h-3.5 w-3.5" /> New Project
-          </Button>
-        </DialogTrigger>
-        <DialogContent className="p-4">
-          <DialogHeader>
-            <DialogTitle>Create New Project</DialogTitle>
-          </DialogHeader>
-          <form
-            className="grid gap-4 mt-4"
-            onSubmit={async (e: React.Forms.SubmitEvent) => {
-              e.preventDefault();
-              // Enable submit only for privileged roles; employees blocked by ProtectedRoute
-              const createBtn = e.submitter as HTMLButtonElement;
-              if (createBtn) {
-                const disabled = createBtn.getAttribute("data-disabled");
-                if (disabled) return;
-              }
-              create();
-            }}
-          >
-            <Input
-              placeholder="Project name"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              required
-            />
-            <Select
-              value={form.client_id}
-              onValueChange={(v) => setForm({ ...form, client_id: v })}
-            >
-              <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Internal (no client)</SelectItem>
-                {clients.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Textarea
-              placeholder="Description (optional)"
-              value={form.description}
-              onChange={(e) =>
-                setForm({ ...form, description: e.target.value })
-              }
-            />
-            <Select
-              value={form.priority}
-              onValueChange={(v) => setForm({ ...form, priority: v })}
-            >
-              <SelectTrigger><SelectValue placeholder="Priority" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="low">Low</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-              </SelectContent>
-            </Select>
-            <Input
-              placeholder="Budget (optional)"
-              type="number"
-              value={form.budget}
-              onChange={(e) =>
-                setForm({ ...form, budget: e.target.value || "" })
-              }
-            />
-            <Textarea
-              placeholder="Description (optional)"
-              value={form.description}
-              onChange={(e) =>
-                setForm({ ...form, description: e.target.value })
-              }
-            />
-            <DialogFooter className="flex justify-end gap-2">
-              <Button type="button" onClick={() => setOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={isEmployee}>
-                <Save className="h-3.5 w-3.5" /> Create
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <analyticsHeader />
-
-      {/* Status filter tabs */}
-      <div className="grid grid-cols-3 gap-2 mb-4">
-        {statusSections.map((section) => (
-          <button
-            key={section.key}
-            className={cn(
-              "flex-1 rounded-md border border-border bg-transparent text-[11px] font-medium transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-              filterStatus === section.key
-                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                : ""
-            )}
-            onClick={() => setFilterStatus(section.key)}
-          >
-            {section.label} {sectionProjects(section.key).length}
-          </button>
-        ))}
       </div>
 
-      {statusSections.map((section) => {
-        const sectionProjs = sectionProjects(section.key);
-        return (
-          <SectionCard
-            key={section.key}
-            title={`${section.label} · ${sectionCounts(section.key)} projects`}
-            action={filterStatus === section.key ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-6 text-[10px] gap-0.5"
-                onClick={() => setFilterStatus("all")}
-              >
-                Show All
-              </Button>
-            ) : null}
-          >
-            {sectionProjs.length === 0 ? (
-              <EmptyState text={`No ${section.label.toLowerCase()} projects yet.`} />
-            ) : (
-              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                {sectionProjs.map((p) => {
-                  const cl = clientMap[p.client_id || ""] as ClientRow | undefined;
-                  const tCount = counts[p.id] || 0;
-                  return (
-                    <Link
-                      key={p.id}
-                      to={`/projects/${p.id}`}
-                      className="group rounded-md border border-border bg-card p-3 hover:border-primary transition-colors flex flex-col"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <FolderKanban className="h-4 w-4 text-primary shrink-0" />
-                          <span className="text-[13px] font-medium truncate group-hover:text-primary">{p.name}</span>
-                        </div>
-                        <Chip tone={statusTone(p.status)}>{p.status}</Chip>
-                      </div>
-                      <p className="mt-1.5 text-[11px] text-muted-foreground line-clamp-2 min-h-[28px]">
-                        {p.description || "No description."}
-                      </p>
-                      <div className="mt-2 flex items-center gap-1.5 text-[10px]">
-                        {cl?.logo_url && <img src={cl.logo_url} alt={cl.name} className="h-4 w-4 rounded object-cover" />}
-                        <span className="truncate text-muted-foreground">
-                          {cl?.name || p.client_name || "Internal"}
-                        </span>
-                        {cl?.contact_person && (
-                          <span className="text-[10px] text-muted-foreground">· {cl.contact_person}</span>
-                        )}
-                      </div>
-                      <div className="mt-3 flex items-center justify-between text-[10px] text-muted-foreground border-t border-border pt-2">
-                        <span>{tCount} tasks · {p.priority ? `Priority: ${p.priority}` : "—"}</span>
-                        <span className="text-primary">Track →</span>
-                      </div>
-                      <div className="mt-1 flex gap-1 text-[10px] text-muted-foreground">
-                        <span className="hover:text-primary">Chat</span> · <span className="hover:text-primary">Files</span> · <span className="hover:text-primary">Bugs/Issues</span>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </SectionCard>
-        );
-      })}
+      {selected ? (
+        <div>
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[14px] font-semibold">{selected.name}</h2>
+              <Chip tone={statusTone(selected.status)}>{selected.status}</Chip>
+              {selected.priority && <span className="text-[10px] text-muted-foreground">Priority: {selected.priority}</span>}
+              <Link to={`/projects/${selected.id}`} className="text-[11px] text-primary hover:underline">Open detail →</Link>
+            </div>
+            <ViewSwitcher view={taskView} onChange={setTaskView} />
+          </div>
+          {bundleLoading ? (
+            <div className="text-[12px] text-muted-foreground">Loading tasks…</div>
+          ) : (
+            <>
+              {taskView === "board" && <BoardView bundle={bundle} callbacks={taskHandlers} activeTaskId={activeTaskId} />}
+              {taskView === "grid" && <GridView bundle={bundle} callbacks={taskHandlers} />}
+              {taskView === "list" && <ListView bundle={bundle} callbacks={taskHandlers} />}
+              {taskView === "charts" && <ChartsView bundle={bundle} />}
+            </>
+          )}
+        </div>
+      ) : (
+        <EmptyState text="Select a project above to see its Planner board, or create one from a client's page." />
+      )}
+
+      <TaskDetailPane task={activeTask} bundle={bundle} people={people} canEdit={canManageTasks} callbacks={detailCallbacks} />
     </PageShell>
   );
+}
+
+// small wrappers so task mutations (which ignore the created row) don't need the return value
+async function apiCreateTask(projectId: string, userId: string, status: string, title: string) {
+  await apiCreate("tasks", {
+    project_id: projectId,
+    created_by: userId,
+    title,
+    status,
+    priority: "medium",
+    task_type: "engineering",
+    assigned_to: null,
+    description: "",
+  });
+}
+async function apiCreateNoReturn(table: string, payload: any) {
+  await apiCreate(table, payload);
 }

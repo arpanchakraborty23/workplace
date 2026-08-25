@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, apiSignedUrl, apiUploadTaskFile, openSignedFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPE_LABELS, TASK_TYPES, PRIORITIES } from "@/hooks/use-workplace";
 import { useTasksBundle } from "@/hooks/use-tasks-bundle";
@@ -138,17 +138,17 @@ export default function ProjectDetail() {
     if (!id) { setLoading(false); return; }
     (async () => {
       const [pr, mem, fl, meet, iss] = await Promise.all([
-        supabase.from("projects").select("*").eq("id", id).maybeSingle(),
-        supabase.from("project_members").select("*").eq("project_id", id),
-        supabase.from("workplace_files").select("*").eq("project_id", id).order("created_at", { ascending: false }),
-        supabase.from("meetings").select("*").eq("project_id", id).order("scheduled_at", { ascending: false }),
-        supabase.from("issues").select("*").eq("project_id", id).order("created_at", { ascending: false }),
+        apiList("projects", `?id=${id}&single=true`),
+        apiList("project_members", `?project_id=${id}`),
+        apiList("workplace_files", `?project_id=${id}&order=created_at.desc`),
+        apiList("meetings", `?project_id=${id}&order=scheduled_at.desc`),
+        apiList("issues", `?project_id=${id}&order=created_at.desc`),
       ]);
-      setProject(pr.data);
-      setMembers(mem.data || []);
-      setFiles(fl.data || []);
-      setMeetings(meet.data || []);
-      setIssues(iss.data || []);
+      setProject(pr?.[0] ?? null);
+      setMembers(mem || []);
+      setFiles(fl || []);
+      setMeetings(meet || []);
+      setIssues(iss || []);
       setLoading(false);
     })();
   }, [id]);
@@ -231,8 +231,8 @@ export default function ProjectDetail() {
   // --- handlers -------------------------------------------------------------
   const addMember = async () => {
     if (!id || !addUser) return;
-    const { error } = await supabase.from("project_members").insert({ project_id: id, user_id: addUser });
-    if (error) return toast.error(error.message);
+    try { await apiCreate("project_members", { project_id: id, user_id: addUser }); }
+    catch (e: any) { return toast.error(e.message); }
     setAddUser("");
     loadShell();
   };
@@ -240,17 +240,17 @@ export default function ProjectDetail() {
   async function loadShell() {
     if (!id) return;
     const [fl, meet, iss] = await Promise.all([
-      supabase.from("workplace_files").select("*").eq("project_id", id).order("created_at", { ascending: false }),
-      supabase.from("meetings").select("*").eq("project_id", id).order("scheduled_at", { ascending: false }),
-      supabase.from("issues").select("*").eq("project_id", id).order("created_at", { ascending: false }),
+      apiList("workplace_files", `?project_id=${id}&order=created_at.desc`),
+      apiList("meetings", `?project_id=${id}&order=scheduled_at.desc`),
+      apiList("issues", `?project_id=${id}&order=created_at.desc`),
     ]);
-    setFiles(fl.data || []);
-    setMeetings(meet.data || []);
-    setIssues(iss.data || []);
+    setFiles(fl || []);
+    setMeetings(meet || []);
+    setIssues(iss || []);
   }
 
   const removeMember = async (mid: string) => {
-    await supabase.from("project_members").delete().eq("id", mid);
+    try { await apiDelete("project_members", `id=${mid}`); } catch { /* ignore */ }
     loadShell();
   };
 
@@ -258,21 +258,25 @@ export default function ProjectDetail() {
     if (!user || !id) return;
     setUploading(true);
     const path = `${user.id}/${id}/${Date.now()}-${file.name}`;
-    const { error } = await supabase.storage.from("workplace-files").upload(path, file);
-    if (error) { setUploading(false); return toast.error(error.message); }
-    await supabase.from("workplace_files").insert({
-      project_id: id,
-      uploaded_by: user.id,
-      file_name: file.name,
-      file_path: path,
-      file_size: file.size,
-      mime_type: file.type,
-      version: files.filter((f) => f.file_name === file.name).length + 1,
-      visibility: "private",
-    });
-    setUploading(false);
-    toast.success("File uploaded (private — only you can see it until shared)");
-    loadShell();
+    try {
+      await apiUpload("workplace-files", file, path);
+      await apiCreate("workplace_files", {
+        project_id: id,
+        uploaded_by: user.id,
+        file_name: file.name,
+        file_path: path,
+        file_size: file.size,
+        mime_type: file.type,
+        version: files.filter((f) => f.file_name === file.name).length + 1,
+        visibility: "private",
+      });
+      toast.success("File uploaded (private — only you can see it until shared)");
+      loadShell();
+    } catch (e: any) {
+      toast.error(e.message);
+    } finally {
+      setUploading(false);
+    }
   };
 
   const visibleFiles = useMemo(() => {
@@ -282,8 +286,8 @@ export default function ProjectDetail() {
 
   const shareDoc = async (f: Tables<"workplace_files">) => {
     if (!user || f.visibility === "project") return;
-    const { error } = await supabase.from("workplace_files").update({ visibility: "project" }).eq("id", f.id);
-    if (error) return toast.error(error.message);
+    try { await apiUpdate("workplace_files", `id=${f.id}`, { visibility: "project" }); }
+    catch (e: any) { return toast.error(e.message); }
     loadShell();
   };
 
@@ -294,13 +298,16 @@ export default function ProjectDetail() {
 
   // kept for download button inside preview
   const download = async (path: string, name: string) => {
-    const { data, error } = await supabase.storage.from("workplace-files").createSignedUrl(path, 60);
-    if (error || !data) return toast.error("Could not open file");
-    const a = document.createElement("a");
-    a.href = data.signedUrl;
-    a.download = name;
-    a.target = "_blank";
-    a.click();
+    try {
+      const { signedUrl } = await apiSignedUrl("workplace-files", path, 60);
+      const a = document.createElement("a");
+      a.href = signedUrl;
+      a.download = name;
+      a.target = "_blank";
+      a.click();
+    } catch {
+      toast.error("Could not open file");
+    }
   };
 
   function docIcon(mime: string) {
@@ -314,15 +321,17 @@ export default function ProjectDetail() {
 
   const reportIssue = async () => {
     if (!id || !user || !issueTitle.trim()) return toast.error("Title is required");
-    await supabase.from("issues").insert({
-      project_id: id,
-      raised_by: user.id,
-      title: issueTitle.trim(),
-      description: issueDesc.trim(),
-      severity: issueSeverity as Tables<"issues">["severity"],
-      status: "open",
-      assignee_id: issueAssignee || null,
-    });
+    try {
+      await apiCreate("issues", {
+        project_id: id,
+        raised_by: user.id,
+        title: issueTitle.trim(),
+        description: issueDesc.trim(),
+        severity: issueSeverity,
+        status: "open",
+        assignee_id: issueAssignee || null,
+      });
+    } catch (e: any) { return toast.error(e.message); }
     setIssueOpen(false);
     setIssueTitle("");
     setIssueDesc("");
@@ -333,13 +342,15 @@ export default function ProjectDetail() {
   };
 
   const resolveIssue = async (issueId: string) => {
-    await supabase.from("issues").update({ status: "resolved", resolved_at: new Date().toISOString() }).eq("id", issueId);
+    try { await apiUpdate("issues", `id=${issueId}`, { status: "resolved", resolved_at: new Date().toISOString() }); }
+    catch (e: any) { return toast.error(e.message); }
     toast.success("Issue resolved");
     loadShell();
   };
 
   const reopenIssue = async (issueId: string) => {
-    await supabase.from("issues").update({ status: "open", resolved_at: null }).eq("id", issueId);
+    try { await apiUpdate("issues", `id=${issueId}`, { status: "open", resolved_at: null }); }
+    catch (e: any) { return toast.error(e.message); }
     toast.success("Issue reopened");
     loadShell();
   };
@@ -350,31 +361,32 @@ export default function ProjectDetail() {
       if (withTs.status === "done") withTs.completed_at = new Date().toISOString();
       else if (withTs.status !== "done") withTs.completed_at = null;
     }
-    const { error } = await supabase.from("tasks").update(withTs).eq("id", taskId);
-    if (error) return toast.error(error.message);
+    try { await apiUpdate("tasks", `id=${taskId}`, withTs); }
+    catch (e: any) { return toast.error(e.message); }
     reload();
   };
 
   const createTask = async () => {
     if (!id || !user || !taskForm.title.trim()) return toast.error("Title is required");
     const assignedTo = taskForm.assigned_to === "none" ? null : taskForm.assigned_to;
-    const { error } = await supabase.from("tasks").insert({
-      project_id: id,
-      created_by: user.id,
-      title: taskForm.title.trim(),
-      priority: taskForm.priority,
-      status: taskForm.status,
-      task_type: taskForm.task_type,
-      assigned_to: assignedTo,
-      description: "",
-    });
-    if (error) return toast.error(error.message);
+    try {
+      await apiCreate("tasks", {
+        project_id: id,
+        created_by: user.id,
+        title: taskForm.title.trim(),
+        priority: taskForm.priority,
+        status: taskForm.status,
+        task_type: taskForm.task_type,
+        assigned_to: assignedTo,
+        description: "",
+      });
+    } catch (e: any) { return toast.error(e.message); }
     // Dict-driven notification — no if/else chain, uses map for payload
     const notifyPayload: Record<string, any> = {
       [assignedTo || ""]: { user_id: assignedTo, title: "New task assigned", body: `${taskForm.title.trim()} in ${project?.name || "project"}`, kind: "task", link: `/projects/${id}` },
     };
     if (assignedTo && assignedTo !== user.id && notifyPayload[assignedTo]) {
-      await supabase.from("notifications").insert(notifyPayload[assignedTo]);
+      try { await apiCreate("notifications", notifyPayload[assignedTo]); } catch { /* ignore */ }
     }
     setTaskOpen(false);
     setTaskForm({ title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none" });
@@ -384,34 +396,33 @@ export default function ProjectDetail() {
 
   const quickAddTask = async (status: string, title: string) => {
     if (!id || !user) return;
-    const { error } = await supabase.from("tasks").insert({
-      project_id: id,
-      created_by: user.id,
-      title,
-      status,
-      priority: "medium",
-      task_type: "engineering",
-      assigned_to: null,
-      description: "",
-    });
-    if (error) return toast.error(error.message);
+    try {
+      await apiCreate("tasks", {
+        project_id: id,
+        created_by: user.id,
+        title,
+        status,
+        priority: "medium",
+        task_type: "engineering",
+        assigned_to: null,
+        description: "",
+      });
+    } catch (e: any) { return toast.error(e.message); }
     reload();
   };
 
   const bulkUpdate = async (ids: string[], patch: Partial<Task>) => {
     if (!ids.length) return;
-    const { error } = await supabase
-      .from("tasks")
-      .update({ ...patch, updated_at: new Date().toISOString() })
-      .in("id", ids);
-    if (error) return toast.error(error.message);
+    try {
+      await Promise.all(ids.map((tid) => apiUpdate("tasks", `id=${tid}`, { ...patch, updated_at: new Date().toISOString() })));
+    } catch (e: any) { return toast.error(e.message); }
     toast.success(`Updated ${ids.length} tasks`);
     reload();
   };
 
   async function deleteTask(taskId: string) {
-    const { error } = await supabase.from("tasks").delete().eq("id", taskId);
-    if (error) return toast.error(error.message);
+    try { await apiDelete("tasks", `id=${taskId}`); }
+    catch (e: any) { return toast.error(e.message); }
     if (activeTaskId === taskId) setActiveTaskId(null);
     toast.success("Task deleted");
     reload();
@@ -428,23 +439,47 @@ export default function ProjectDetail() {
     onClose: () => setActiveTaskId(null),
     onUpdate: updateTask,
     onToggleChecklist: async (item, done) => {
-      await supabase.from("task_checklist").update({ done }).eq("id", item.id);
+      try { await apiUpdate("task_checklist", `id=${item.id}`, { done }); }
+      catch (e: any) { toast.error(e.message); }
       reload();
     },
     onAddChecklist: async (taskId, title) => {
-      const { error } = await supabase.from("task_checklist").insert({ task_id: taskId, title });
-      if (error) return toast.error(error.message);
+      try { await apiCreate("task_checklist", { task_id: taskId, title }); }
+      catch (e: any) { return toast.error(e.message); }
       reload();
     },
     onDeleteChecklist: async (itemId) => {
-      await supabase.from("task_checklist").delete().eq("id", itemId);
+      try { await apiDelete("task_checklist", `id=${itemId}`); }
+      catch (e: any) { toast.error(e.message); }
       reload();
     },
     onAddComment: async (taskId, noteText) => {
       if (!user) return;
-      const { error } = await supabase.from("task_comments").insert({ task_id: taskId, user_id: user.id, note: noteText });
-      if (error) return toast.error(error.message);
+      try { await apiCreate("task_comments", { task_id: taskId, user_id: user.id, note: noteText }); }
+      catch (e: any) { return toast.error(e.message); }
       reload();
+    },
+    onAddUpdate: async (taskId, update) => {
+      if (!user) return;
+      try { await apiCreate("task_updates", { task_id: taskId, user_id: user.id, note: update.note, code_snippet: update.code_snippet, code_language: update.code_language }); }
+      catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onAddCodeSnippet: async (taskId, snippet) => {
+      if (!user) return;
+      try { await apiCreate("task_code_snippets", { task_id: taskId, user_id: user.id, title: snippet.title, code: snippet.code, language: snippet.language }); }
+      catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onAddFile: async (taskId, file) => {
+      if (!user) return;
+      try { await apiUploadTaskFile(taskId, file, user.id); }
+      catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onDownloadFile: async (file) => {
+      try { await openSignedFile(file); }
+      catch (e: any) { toast.error(e.message); }
     },
     onDeleteTask: deleteTask,
   };

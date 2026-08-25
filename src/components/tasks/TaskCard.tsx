@@ -15,7 +15,7 @@ export function TaskCard({
   const check = taskCheckState(bundle, task.id);
   const commentCount = (bundle.commentsByTask[task.id] || []).length;
   const fileCount = (bundle.filesByTask[task.id] || []).length;
-  const done = task.status === "done";
+  const done = task.status === "completed";
 
   return (
     <button

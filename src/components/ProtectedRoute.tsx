@@ -17,10 +17,11 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   // Role-based redirection
   if (isEmployee) {
-    // Employees cannot access Projects or Clients — redirect to home
+    // Employees cannot access Clients — redirect to home (Projects is allowed:
+    // they see only the projects they are assigned to, per backend scoping).
     const location = useLocation();
     const path = location.pathname;
-    if (path.startsWith("/projects") || path.startsWith("/clients")) {
+    if (path.startsWith("/clients")) {
       return <Navigate to="/home" replace />;
     }
   }

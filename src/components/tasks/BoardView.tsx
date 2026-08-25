@@ -72,7 +72,7 @@ function Column({
       </div>
 
       <div className="flex flex-col gap-2 p-2">
-        {tasks.sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).map((t) => (
+        {tasks.sort((a, b) => Number(a.status === "completed") - Number(b.status === "completed")).map((t) => (
           <TaskCard
             key={t.id}
             task={t}

@@ -28,7 +28,7 @@ export function useAnalytics() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const fetch = async () => {
+    const loadAnalytics = async () => {
       try {
         const res = await fetch(`${API}/api/projects/analytics`, {
           headers: {
@@ -64,7 +64,7 @@ export function useAnalytics() {
     };
 
     const token = localStorage.getItem("mk_token");
-    if (token) fetch();
+    if (token) loadAnalytics();
   }, []);
 
   return { data, isLoading };

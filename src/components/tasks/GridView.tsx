@@ -247,7 +247,7 @@ function Row({
   selected: Set<string>;
   onSelect: (id: string, on: boolean) => void;
 }) {
-  const overdue = task.due_date && task.due_date < todayISO() && task.status !== "done";
+  const overdue = task.due_date && task.due_date < todayISO() && task.status !== "completed";
   return (
     <tr
       className={`group border-b border-border/50 last:border-0 hover:bg-muted/40 ${selected.has(task.id) ? "bg-muted/60" : ""}`}
@@ -257,7 +257,7 @@ function Row({
       </td>
       <td className="px-3 py-2">
         <button type="button" onClick={() => callbacks.onOpen(task)} className="text-left text-[12px] font-medium hover:underline">
-          <span className={task.status === "done" ? "text-muted-foreground line-through" : ""}>{task.title}</span>
+          <span className={task.status === "completed" ? "text-muted-foreground line-through" : ""}>{task.title}</span>
         </button>
       </td>
       <td className="hidden px-3 py-2 lg:table-cell">

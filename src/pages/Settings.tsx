@@ -212,7 +212,7 @@ function CompanyTab() {
 
 // ─── Team Tab ── admin creates accounts (username + password), assigns a role & reporting manager.
 
-const ROLES = [{ value: "user", label: "User" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
+const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", label: "Team Lead" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
 
 function TeamTab() {
   const { user } = useAuth();
@@ -220,14 +220,14 @@ function TeamTab() {
   const [members, setMembers] = useState<any[]>([]);
   const [invitations, setInvitations] = useState<any[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<string>("user");
+  const [inviteRole, setInviteRole] = useState<string>("employee");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   // Account-creation form fields.
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<string>("user");
+  const [role, setRole] = useState<string>("employee");
   const [managerId, setManagerId] = useState<string>("");
   const [department, setDepartment] = useState("");
   const [designation, setDesignation] = useState("");

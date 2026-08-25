@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiList, apiCreate, apiUpload, apiSignedUrl } from "@/lib/api";
 import { PageShell, SectionCard, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,8 @@ const formattedBudget = (b?: number | null) =>
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
-  const { user, isManager } = useAuth();
+  const { user, isManager, isAdmin } = useAuth();
+  const canCreate = isManager || isAdmin;
   const { people, nameOf } = useDirectory();
   const [client, setClient] = useState<Client | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -45,13 +46,13 @@ const [uploading, setUploading] = useState(false);
   const load = async () => {
     if (!id) return;
     const [c, p, f] = await Promise.all([
-      supabase.from("clients").select("*").eq("id", id).maybeSingle(),
-      supabase.from("projects").select("*").eq("client_id", id).order("created_at", { ascending: false }),
-      supabase.from("workplace_files").select("*").order("created_at", { ascending: false }),
+      apiList("clients", `?id=${id}&single=true`),
+      apiList("projects", `?client_id=${id}`),
+      apiList("workplace_files", `?client_id=${id}`),
     ]);
-    setClient(c.data);
-    setProjects(p.data || []);
-    const files = f.data || [];
+    setClient(c[0] ?? null);
+    setProjects(p || []);
+    const files = f || [];
     const grouped: Record<string, FileRow[]> = {};
     files.forEach((row) => {
       if (row.project_id) (grouped[row.project_id] = grouped[row.project_id] || []).push(row);
@@ -66,67 +67,76 @@ const [uploading, setUploading] = useState(false);
   const createProject = async () => {
     if (!id || !form.name.trim()) return toast.error("Project name is required");
     if (!user) return;
-    const { error } = await supabase.from("projects").insert({
-      name: form.name.trim(),
-      client_id: id,
-      client_name: client?.name ?? null,
-      description: form.description.trim() || null,
-      status: form.status,
-      priority: form.priority,
-      lead_id: form.lead_id === "none" ? null : form.lead_id,
-      budget: form.budget ? Number(form.budget) : null,
-      notes: form.notes.trim() || null,
-      start_date: form.start_date || null,
-      end_date: form.end_date || null,
-      created_by: user.id,
-    });
-    if (error) return toast.error(error.message);
-    toast.success("Project created");
-    setOpen(false);
-    setForm({ name: "", description: "", status: "active", priority: "medium", lead_id: "none", budget: "", notes: "", start_date: "", end_date: "" });
-    // Upload any doc files picked during creation to the new project.
-    if (docFiles.length && user) {
-      const find = await supabase.from("projects").select("id").eq("client_id", id).eq("name", form.name.trim()).order("created_at", { ascending: false }).maybeSingle();
-      const newProjectId = find.data?.id ?? null;
-      for (const file of docFiles) {
-        await upload(file, newProjectId);
+    if (!canCreate) return toast.error("Only managers and admins can create projects");
+    try {
+      const created = await apiCreate("projects", {
+        name: form.name.trim(),
+        client_id: id,
+        client_name: client?.name ?? null,
+        description: form.description.trim() || null,
+        status: form.status,
+        priority: form.priority,
+        lead_id: form.lead_id === "none" ? null : form.lead_id,
+        budget: form.budget ? Number(form.budget) : null,
+        notes: form.notes.trim() || null,
+        start_date: form.start_date || null,
+        end_date: form.end_date || null,
+        created_by: user.id,
+      });
+      const newProjectId = Array.isArray(created) ? created[0]?.id : (created as any)?.id;
+      toast.success("Project created");
+      setOpen(false);
+      setForm({ name: "", description: "", status: "active", priority: "medium", lead_id: "none", budget: "", notes: "", start_date: "", end_date: "" });
+      if (docFiles.length && newProjectId) {
+        for (const file of docFiles) {
+          await upload(file, newProjectId);
+        }
+        setDocFiles([]);
       }
-      setDocFiles([]);
+      load();
+    } catch (e: any) {
+      toast.error(e.message || "Failed to create project");
     }
-    load();
   };
 
-const upload = async (file: File, projectId: string | null) => {
+  const upload = async (file: File, projectId: string | null) => {
     if (!user || !id) return;
     setUploading(true);
-    const path = `${user.id}/${id}/${Date.now()}-${file.name}`;
-    const { error } = await supabase.storage.from("workplace-files").upload(path, file);
-    if (error) { setUploading(false); return toast.error(error.message); }
-    await supabase.from("workplace_files").insert({
-      client_id: id,
-      project_id: projectId,
-      task_id: null,
-      uploaded_by: user.id,
-      file_name: file.name,
-      file_path: path,
-      file_size: file.size,
-      mime_type: file.type,
-      version: 1,
-      visibility: "private",
-    });
-    setUploading(false);
-    toast.success("File uploaded (private — only you can see it until shared)");
-    load();
+    try {
+      const path = `${user.id}/${id}/${Date.now()}-${file.name}`;
+      await apiUpload("workplace-files", file, path);
+      await apiCreate("workplace_files", {
+        client_id: id,
+        project_id: projectId,
+        task_id: null,
+        uploaded_by: user.id,
+        file_name: file.name,
+        file_path: path,
+        file_size: file.size,
+        mime_type: file.type,
+        version: 1,
+        visibility: "private",
+      });
+      toast.success("File uploaded (private — only you can see it until shared)");
+      load();
+    } catch (e: any) {
+      toast.error(e.message || "Upload failed");
+    } finally {
+      setUploading(false);
+    }
   };
 
   const download = async (path: string, name: string) => {
-    const { data, error } = await supabase.storage.from("workplace-files").createSignedUrl(path, 60);
-    if (error || !data) return toast.error("Could not open file");
-    const a = document.createElement("a");
-    a.href = data.signedUrl;
-    a.download = name;
-    a.target = "_blank";
-    a.click();
+    try {
+      const data = await apiSignedUrl("workplace-files", path);
+      const a = document.createElement("a");
+      a.href = data.signedUrl;
+      a.download = name;
+      a.target = "_blank";
+      a.click();
+    } catch (e: any) {
+      toast.error(e.message || "Could not open file");
+    }
   };
 
   if (loading) return <PageShell title="Client"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></PageShell>;
@@ -140,7 +150,7 @@ const upload = async (file: File, projectId: string | null) => {
     <PageShell
       title={client.name}
       actions={
-        isManager && (
+        canCreate && (
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button size="sm" className="h-7 text-[12px] gap-1.5"><Plus className="h-3.5 w-3.5" /> New Project</Button>

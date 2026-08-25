@@ -42,21 +42,23 @@ export function initials(name?: string | null) {
     .slice(0, 2);
 }
 
-export const TASK_STATUSES = ["todo", "in_progress", "blocked", "done"] as const;
+export const TASK_STATUSES = ["todo", "in_progress", "in_review", "issue_found", "completed"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
   todo: "To Do",
   in_progress: "In Progress",
-  blocked: "Blocked",
-  done: "Done",
+  in_review: "In Review",
+  issue_found: "Issue Found",
+  completed: "Completed",
 };
 
 export const TASK_STATUS_COLORS: Record<string, string> = {
   todo: "hsl(var(--muted-foreground))",
   in_progress: "hsl(var(--info))",
-  blocked: "hsl(var(--destructive))",
-  done: "hsl(var(--success))",
+  in_review: "hsl(38, 92%, 50%)",
+  issue_found: "hsl(var(--destructive))",
+  completed: "hsl(var(--success))",
 };
 
 export const TASK_TYPES = ["engineering", "design", "marketing", "sales", "hr", "operations"] as const;
@@ -104,8 +106,9 @@ export const PRIORITY_HEX: Record<string, string> = {
 export const STATUS_TONE: Record<string, ChipTone> = {
   todo: "muted",
   in_progress: "info",
-  blocked: "destructive",
-  done: "success",
+  in_review: "warning",
+  issue_found: "destructive",
+  completed: "success",
 };
 
 export function isOverdue(due?: string | null) {

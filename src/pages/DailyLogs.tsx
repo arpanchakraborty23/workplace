@@ -118,7 +118,7 @@ export default function Worksheet() {
       plan_tomorrow: l.plan_tomorrow,
     });
     const existing = entriesFor(l.id);
-    setDraftEntries(existing.length ? existing.map((e) => ({ key: e.id, time: e.time, description: e.description })) : [emptyEntry()]);
+    setDraftEntries(existing.length ? existing.map((e) => ({ key: e.id, time: e.time, description: e.description, duration: "", files: [] })) : [emptyEntry()]);
     setOpen(true);
   };
 

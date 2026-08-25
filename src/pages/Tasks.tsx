@@ -20,6 +20,7 @@ import { Plus, Loader2 } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
 import { toast } from "sonner";
+import { apiUploadTaskFile, openSignedFile } from "@/lib/api";
 
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 function authHeaders(): Record<string, string> {
@@ -58,7 +59,7 @@ export default function Tasks() {
   const [filterAssignee, setFilterAssignee] = useState("all");
   const canSeeAll = !!isManager;
   const effectiveScope: "mine" | "all" = canSeeAll ? scope : "mine";
-  const isEmployee = !roles.includes("manager") && !roles.includes("admin");
+  const isEmployee = !roles.includes("admin") && !roles.includes("manager") && !roles.includes("team_lead");
 
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -224,17 +225,21 @@ export default function Tasks() {
       if (!user) return;
       try { await apiCreate("task_comments", { task_id: taskId, user_id: user.id, note }); reload(); } catch (e: any) { toast.error(e.message); }
     },
-    onAddUpdate: async (taskId, content) => {
+    onAddUpdate: async (taskId, update) => {
       if (!user) return;
-      try { await apiCreate("task_updates", { task_id: taskId, user_id: user.id, content }); reload(); } catch (e: any) { toast.error(e.message); }
+      try { await apiCreate("task_updates", { task_id: taskId, user_id: user.id, note: update.note, code_snippet: update.code_snippet, code_language: update.code_language }); reload(); } catch (e: any) { toast.error(e.message); }
     },
-    onAddCodeSnippet: async (taskId, title, code, language) => {
+    onAddCodeSnippet: async (taskId, snippet) => {
       if (!user) return;
-      try { await apiCreate("task_code_snippets", { task_id: taskId, user_id: user.id, title, code, language }); reload(); } catch (e: any) { toast.error(e.message); }
+      try { await apiCreate("task_code_snippets", { task_id: taskId, user_id: user.id, title: snippet.title, code: snippet.code, language: snippet.language }); reload(); } catch (e: any) { toast.error(e.message); }
     },
-    onReportIssue: async (taskId, summary) => {
+    onAddFile: async (taskId, file) => {
       if (!user) return;
-      try { await apiCreate("issues", { task_id: taskId, reporter_id: user.id, summary, status: "open" }); reload(); } catch (e: any) { toast.error(e.message); }
+      try { await apiUploadTaskFile(taskId, file, user.id); } catch (e: any) { return toast.error(e.message); }
+      reload();
+    },
+    onDownloadFile: async (file) => {
+      try { await openSignedFile(file); } catch (e: any) { toast.error(e.message); }
     },
     onDeleteTask: deleteActive,
   };
