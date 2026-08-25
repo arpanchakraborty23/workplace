@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, DateTime, Text, Boolean, Integer
+from sqlalchemy import String, DateTime, Text, Boolean, Integer, ForeignKey
 from app.db.base import Base
 
 class Task(Base):
@@ -41,7 +41,7 @@ class Task(Base):
 class TaskAssignee(Base):
     __tablename__ = "task_assignees"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id: Mapped[str] = mapped_column(String, index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[str] = mapped_column(String, index=True)
     assigned_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -50,7 +50,7 @@ class TaskAssignee(Base):
 class TaskChecklist(Base):
     __tablename__ = "task_checklist"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id: Mapped[str] = mapped_column(String, index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String)
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -60,7 +60,7 @@ class TaskChecklist(Base):
 class TaskComment(Base):
     __tablename__ = "task_comments"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id: Mapped[str] = mapped_column(String, index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[str] = mapped_column(String)
     note: Mapped[str] = mapped_column(Text)
     file_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
@@ -72,7 +72,7 @@ class TaskUpdate(Base):
     """Rich employee update: text + code + files + supporting data."""
     __tablename__ = "task_updates"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id: Mapped[str] = mapped_column(String, index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[str] = mapped_column(String)
     note: Mapped[str] = mapped_column(Text, default="")
     code_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -88,7 +88,7 @@ class TaskCodeSnippet(Base):
     """Standalone code snippet attached to a task."""
     __tablename__ = "task_code_snippets"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id: Mapped[str] = mapped_column(String, index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[str] = mapped_column(String)
     title: Mapped[str | None] = mapped_column(String, nullable=True)
     language: Mapped[str] = mapped_column(String, default="text")
@@ -101,7 +101,7 @@ class TaskFile(Base):
     """File attachment scoped to a task."""
     __tablename__ = "task_files"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id: Mapped[str] = mapped_column(String, index=True)
+    task_id: Mapped[str] = mapped_column(String, ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     uploaded_by: Mapped[str] = mapped_column(String, index=True)
     file_name: Mapped[str] = mapped_column(String)
     file_path: Mapped[str] = mapped_column(String)

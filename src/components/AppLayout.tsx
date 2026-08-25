@@ -29,7 +29,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             </SheetContent>
           </Sheet>
           <div className="flex items-center gap-1.5">
-            <MarkomLogo size={16} />
+            <MarkomLogo size={20} />
             <span className="font-bold uppercase tracking-[0.08em] text-[14px] text-foreground">Markom Workplace</span>
           </div>
           <div className="w-7" />

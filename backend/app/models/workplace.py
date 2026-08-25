@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, DateTime, Text, Integer, Float
+from sqlalchemy import String, DateTime, Text, Integer, Float, ForeignKey
 from app.db.base import Base
 
 class WorkplaceFile(Base):
@@ -67,7 +67,7 @@ class Issue(Base):
     __tablename__ = "issues"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     project_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    task_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    task_id: Mapped[str | None] = mapped_column(String, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
     raised_by: Mapped[str] = mapped_column(String)
     assignee_id: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str] = mapped_column(String)
@@ -77,7 +77,6 @@ class Issue(Base):
     resolved_at: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    task: Mapped["Task"] = relationship("Task", back_populates="issues")
 class Meeting(Base):
     __tablename__ = "meetings"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))

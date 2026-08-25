@@ -25,7 +25,7 @@ const Landing = () => {
       <nav className="fixed top-0 z-50 w-full bg-background/80 backdrop-blur border-b border-border px-6">
         <div className="mx-auto flex h-[56px] max-w-[1200px] items-center justify-between">
           <Link to="/" className="flex items-center gap-2.5">
-            <MarkomLogo size={22} />
+            <MarkomLogo size={26} />
             <span className="text-[14px] font-bold tracking-[0.08em] uppercase">MarKom Workplace</span>
           </Link>
           <div className="flex items-center gap-2">
@@ -49,7 +49,7 @@ const Landing = () => {
       {/* Hero — brief, centered */}
       <main className="flex-1 flex flex-col items-center justify-center px-6 pt-28 pb-16">
         <div className="flex flex-col items-center text-center max-w-[560px] w-full">
-          <MarkomLogo size={64} />
+          <MarkomLogo size={76} />
           <h1 className="mt-6 text-[clamp(2rem,5vw,2.75rem)] font-semibold tracking-[-0.03em] leading-[1.05]">
             MarKom Workplace
           </h1>
@@ -75,7 +75,7 @@ const Landing = () => {
       <footer className="border-t border-border">
         <div className="mx-auto max-w-[1200px] px-6 py-5 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <MarkomLogo size={16} />
+            <MarkomLogo size={20} />
             <span className="text-[11px] font-bold uppercase tracking-[0.08em]">MarKom Workplace</span>
           </div>
           <span className="text-[11px] text-muted-foreground">© {new Date().getFullYear()} MarKom</span>

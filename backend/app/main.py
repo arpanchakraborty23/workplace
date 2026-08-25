@@ -87,17 +87,17 @@ async def health():
 async def api_health():
     return {"status": "ok", "db": settings.database_url.split("@")[-1] if "@" in settings.database_url else "configured"}
 
-# Mount frontend dist if exists — single UI served by FastAPI
-dist = Path(__file__).resolve().parents[2] / "dist"
-if dist.exists():
-    app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+# # Mount frontend dist if exists — single UI served by FastAPI
+# dist = Path(__file__).resolve().parents[2] / "dist"
+# if dist.exists():
+#     app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
-    @app.get("/{full_path:path}")
-    async def serve_spa(full_path: str):
-        # API and docs bypass SPA
-        if full_path.startswith("api/") or full_path.startswith("docs") or full_path.startswith("openapi"):
-            return {"error": "not found"}
-        candidate = dist / full_path
-        if candidate.is_file():
-            return FileResponse(candidate)
-        return FileResponse(dist / "index.html")
+#     @app.get("/{full_path:path}")
+#     async def serve_spa(full_path: str):
+#         # API and docs bypass SPA
+#         if full_path.startswith("api/") or full_path.startswith("docs") or full_path.startswith("openapi"):
+#             return {"error": "not found"}
+#         candidate = dist / full_path
+#         if candidate.is_file():
+#             return FileResponse(candidate)
+#         return FileResponse(dist / "index.html")

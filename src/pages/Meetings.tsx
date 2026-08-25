@@ -58,8 +58,7 @@ export default function Meetings() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const getAuthHeader = async (): Promise<Record<string, string>> => {
-    const { data } = await supabase.auth.getSession();
-    const t = data.session?.access_token;
+    const t = localStorage.getItem("mk_token");
     return t ? { Authorization: `Bearer ${t}` } : {};
   };
 
