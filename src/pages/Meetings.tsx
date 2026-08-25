@@ -4,7 +4,7 @@ import { LiveKitRoom, PreJoin, VideoConference } from "@livekit/components-react
 import "@livekit/components-styles";
 import type { LocalUserChoices } from "@livekit/components-core";
 import { useAuth } from "@/contexts/AuthContext";
-import { useDirectory } from "@/hooks/use-workplace";
+import { useDirectory, todayISO } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -80,7 +80,7 @@ export default function Meetings() {
         }
       },
       calendar: async () => {
-        const month = new Date().toISOString().slice(0, 7);
+        const month = todayISO().slice(0, 7);
         try {
           const h = await getAuthHeader();
           const r = await fetch(`${API_URL}/api/meetings/calendar?month=${month}`, { headers: h });
@@ -267,7 +267,10 @@ export default function Meetings() {
   };
 
   const eventsForDate = (d: Date) => {
-    const iso = d.toISOString().slice(0, 10);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    const iso = `${y}-${m}-${day}`;
     return calendarEvents.filter((e) => e.date === iso);
   };
 

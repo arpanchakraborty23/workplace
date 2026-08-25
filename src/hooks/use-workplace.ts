@@ -135,11 +135,13 @@ export const LEAVE_STATUS_LABELS: Record<string, string> = {
   rejected: "Rejected",
 };
 
-export const todayISO = () => new Date().toISOString().slice(0, 10);
+export const todayISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+export const nowIST = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(" ", "T") + "+05:30";
 
 export function fmtTime(ts?: string | null) {
   if (!ts) return "--:--";
-  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 }
 
 export function daysBetween(from: string, to: string) {

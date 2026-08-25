@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import String, DateTime
 from app.db.base import Base
+from app.core.ist import now_ist
 
 class Profile(Base):
     __tablename__ = "profiles"
@@ -18,8 +19,8 @@ class Profile(Base):
     join_date: Mapped[str | None] = mapped_column(String, nullable=True)
     manager_id: Mapped[str | None] = mapped_column(String, nullable=True)
     phone: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 class UserRole(Base):
     __tablename__ = "user_roles"
@@ -34,4 +35,4 @@ class UserAccount(Base):
     email: Mapped[str] = mapped_column(String, unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String)
     user_id: Mapped[str] = mapped_column(String, unique=True)  # links to profiles.user_id
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)

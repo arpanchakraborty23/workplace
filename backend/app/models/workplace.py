@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import String, DateTime, Text, Integer, Float, ForeignKey
 from app.db.base import Base
+from app.core.ist import now_ist
 
 class WorkplaceFile(Base):
     __tablename__ = "workplace_files"
@@ -17,7 +18,7 @@ class WorkplaceFile(Base):
     client_id: Mapped[str | None] = mapped_column(String, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     visibility: Mapped[str] = mapped_column(String, default="private")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class Channel(Base):
     __tablename__ = "channels"
@@ -25,14 +26,14 @@ class Channel(Base):
     name: Mapped[str] = mapped_column(String)
     project_id: Mapped[str | None] = mapped_column(String, nullable=True)
     type: Mapped[str] = mapped_column(String, default="company")  # dm, project, company
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class ChannelMember(Base):
     __tablename__ = "channel_members"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     channel_id: Mapped[str] = mapped_column(String, index=True)
     user_id: Mapped[str] = mapped_column(String, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class Message(Base):
     __tablename__ = "messages"
@@ -41,7 +42,7 @@ class Message(Base):
     sender_id: Mapped[str] = mapped_column(String, index=True)
     content: Mapped[str] = mapped_column(Text)
     file_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class DailyLog(Base):
     __tablename__ = "daily_logs"
@@ -52,8 +53,8 @@ class DailyLog(Base):
     worked_on: Mapped[str] = mapped_column(Text, default="")
     blockers: Mapped[str] = mapped_column(Text, default="")
     plan_tomorrow: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 class LogEntry(Base):
     __tablename__ = "log_entries"
@@ -61,7 +62,7 @@ class LogEntry(Base):
     log_id: Mapped[str] = mapped_column(String, index=True)
     time: Mapped[str] = mapped_column(String)
     description: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class Issue(Base):
     __tablename__ = "issues"
@@ -75,8 +76,8 @@ class Issue(Base):
     severity: Mapped[str] = mapped_column(String, default="medium")
     status: Mapped[str] = mapped_column(String, default="open")
     resolved_at: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 class Meeting(Base):
     __tablename__ = "meetings"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -91,8 +92,8 @@ class Meeting(Base):
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30)
     meeting_link: Mapped[str] = mapped_column(String, default="")
     recording_url: Mapped[str] = mapped_column(String, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 class MeetingAttendee(Base):
     __tablename__ = "meeting_attendees"
@@ -104,4 +105,4 @@ class MeetingAttendee(Base):
     left_at: Mapped[str | None] = mapped_column(String, nullable=True)
     duration_secs: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_host: Mapped[bool] = mapped_column(Integer, default=0)  # 1 for creator
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)

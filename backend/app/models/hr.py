@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import String, DateTime, Boolean, Integer, Float, Text
 from app.db.base import Base
+from app.core.ist import now_ist
 
 class Attendance(Base):
     __tablename__ = "attendance"
@@ -14,8 +15,8 @@ class Attendance(Base):
     status: Mapped[str] = mapped_column(String, default="present")
     work_mode: Mapped[str] = mapped_column(String, default="office")
     notes: Mapped[str] = mapped_column(String, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 class LeaveType(Base):
     __tablename__ = "leave_types"
@@ -23,7 +24,7 @@ class LeaveType(Base):
     name: Mapped[str] = mapped_column(String)
     default_annual_quota: Mapped[int] = mapped_column(Integer, default=11)
     is_paid: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class LeaveBalance(Base):
     __tablename__ = "leave_balances"
@@ -33,8 +34,8 @@ class LeaveBalance(Base):
     total: Mapped[int] = mapped_column(Integer, default=11)
     used: Mapped[int] = mapped_column(Integer, default=0)
     year: Mapped[int] = mapped_column(Integer)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 class LeaveRequest(Base):
     __tablename__ = "leave_requests"
@@ -49,8 +50,8 @@ class LeaveRequest(Base):
     approver_id: Mapped[str | None] = mapped_column(String, nullable=True)
     approver_comment: Mapped[str] = mapped_column(String, default="")
     decided_at: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 class CompanySettings(Base):
     __tablename__ = "company_settings"
@@ -63,8 +64,8 @@ class CompanySettings(Base):
     industry: Mapped[str | None] = mapped_column(String, nullable=True)
     address: Mapped[str | None] = mapped_column(String, nullable=True)
     phone: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 class Notification(Base):
     __tablename__ = "notifications"
@@ -75,7 +76,7 @@ class Notification(Base):
     kind: Mapped[str] = mapped_column(String, default="info")
     link: Mapped[str] = mapped_column(String, default="")
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 class NotificationPreference(Base):
     __tablename__ = "notification_preferences"
@@ -87,5 +88,5 @@ class NotificationPreference(Base):
     email_on_sla_breach: Mapped[bool] = mapped_column(Boolean, default=True)
     email_on_status_change: Mapped[bool] = mapped_column(Boolean, default=True)
     daily_digest: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)

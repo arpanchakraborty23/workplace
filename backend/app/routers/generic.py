@@ -18,6 +18,24 @@ from app.models.task import Task, TaskChecklist, TaskComment, TaskUpdate, TaskCo
 from app.models.workplace import WorkplaceFile, Channel, ChannelMember, Message, DailyLog, LogEntry, Issue, Meeting
 from app.models.hr import Attendance, LeaveType, LeaveBalance, LeaveRequest, CompanySettings, Notification, NotificationPreference
 from app.models.user import Profile, UserRole
+from app.models.audit import AuditLog
+
+def _audit(request: Request, user: dict, action: str, entity_type: str, entity_id: str | None, details: dict | None = None):
+    import json
+    try:
+        ip = request.client.host if request.client else None
+    except:
+        ip = None
+    return AuditLog(
+        user_id=user.get("user_id", "unknown"),
+        user_email=getattr(user.get("profile"), "email", None) if user.get("profile") else None,
+        user_name=getattr(user.get("profile"), "full_name", None) if user.get("profile") else None,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        details=json.dumps(details, default=str) if details else None,
+        ip_address=ip,
+    )
 
 TABLE_MAP: dict[str, Any] = {
     "clients": Client,
@@ -47,6 +65,7 @@ TABLE_MAP: dict[str, Any] = {
     "notification_preferences": NotificationPreference,
     "profiles": Profile,
     "user_roles": UserRole,
+    "audit_logs": AuditLog,
 }
 
 # Operator map — dict dispatch
@@ -108,6 +127,9 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
     model = TABLE_MAP.get(table)
     if not model:
         raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+    # prevent manual audit injection
+    if table == "audit_logs":
+        raise HTTPException(status_code=403, detail="Cannot write audit_logs directly")
     # Dict-driven creation: filter payload to model columns
     cols = {c.name for c in model.__table__.columns}
     clean = {k: v for k, v in payload.items() if k in cols}
@@ -122,6 +144,13 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
             clean[k] = v
     obj = model(**clean)
     db.add(obj)
+    await db.flush()
+    # audit every create
+    try:
+        audit_action = "check_in" if table == "attendance" and clean.get("check_in") and not clean.get("check_out") else "check_out" if table == "attendance" and clean.get("check_out") else "create"
+        db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean}))
+    except:
+        pass
     await db.commit()
     await db.refresh(obj)
     return obj
@@ -131,6 +160,8 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
     model = TABLE_MAP.get(table)
     if not model:
         raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+    if table == "audit_logs":
+        raise HTTPException(status_code=403, detail="Cannot modify audit_logs")
     
     # Permission Enforcement
     if table == "tasks":
@@ -157,6 +188,13 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
     for obj in rows:
         for k, v in clean.items():
             setattr(obj, k, v)
+    # audit
+    try:
+        audit_action = "check_out" if table == "attendance" and "check_out" in clean else "update"
+        for obj in rows:
+            db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean, "filter": q}))
+    except:
+        pass
     await db.commit()
     return rows[0] if len(rows)==1 else rows
 
@@ -165,12 +203,18 @@ async def generic_delete(table: str, request: Request, db: AsyncSession = Depend
     model = TABLE_MAP.get(table)
     if not model:
         raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+    if table == "audit_logs":
+        raise HTTPException(status_code=403, detail="Cannot delete audit_logs")
     q = dict(request.query_params)
     stmt = select(model)
     stmt = _apply_filters(stmt, model, q)
     res = await db.execute(stmt)
     rows = res.scalars().all()
     for obj in rows:
+        try:
+            db.add(_audit(request, user, "delete", table, getattr(obj, "id", None), {"filter": q}))
+        except:
+            pass
         await db.delete(obj)
     await db.commit()
     return {"deleted": len(rows)}

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { AvatarStack, PriorityBadge, DueDateBadge, CardMeta, ChecklistBar } from "./primitives";
 import { taskCheckState, type Task, type TaskBundle, type TaskCallbacks } from "./types";
-import { TASK_STATUS_LABELS } from "@/hooks/use-workplace";
+import { TASK_STATUS_LABELS, todayISO } from "@/hooks/use-workplace";
 
 export function ListView({
   bundle,
@@ -43,7 +43,7 @@ function Row({
   const [open, setOpen] = useState(false);
   const done = task.status === "done";
   const check = taskCheckState(bundle, task.id);
-  const overdue = task.due_date && task.due_date < new Date().toISOString().slice(0, 10) && !done;
+  const overdue = task.due_date && task.due_date < todayISO() && !done;
 
   return (
     <div className={`group hover:bg-muted/40 ${active ? "bg-muted/60" : ""}`}>

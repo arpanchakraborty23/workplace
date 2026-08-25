@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 from app.core.config import settings
-from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings
+from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings, audit
 from app.db.base import Base
 from app.db.session import engine
 import app.models  # noqa: ensure all models registered on Base.metadata

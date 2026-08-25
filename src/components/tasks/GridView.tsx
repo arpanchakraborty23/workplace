@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AvatarStack, PriorityBadge } from "./primitives";
-import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITY_LABELS, PRIORITIES } from "@/hooks/use-workplace";
+import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITY_LABELS, PRIORITIES, todayISO } from "@/hooks/use-workplace";
 import type { Task, TaskBundle, TaskCallbacks } from "./types";
 
 type SortKey = "title" | "status" | "priority" | "assignee" | "due" | "project";
@@ -247,7 +247,7 @@ function Row({
   selected: Set<string>;
   onSelect: (id: string, on: boolean) => void;
 }) {
-  const overdue = task.due_date && task.due_date < new Date().toISOString().slice(0, 10) && task.status !== "done";
+  const overdue = task.due_date && task.due_date < todayISO() && task.status !== "done";
   return (
     <tr
       className={`group border-b border-border/50 last:border-0 hover:bg-muted/40 ${selected.has(task.id) ? "bg-muted/60" : ""}`}

@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timedelta
 from pydantic import BaseModel
+from app.core.ist import now_ist, IST
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,7 +92,7 @@ async def direct_call(payload: DirectCallRequest, db: AsyncSession = Depends(get
     short = uuid.uuid4().hex[:6]
     room = f"call:{':'.join(all_ids)}:{short}"
     title = payload.title or f"Call with {', '.join(payload.callee_ids[:2])}"
-    now_iso = datetime.utcnow().isoformat()
+    now_iso = now_ist().isoformat()
     meeting = Meeting(created_by=host_id, title=title, project_id=None, kind="call", status="ringing", scheduled_at=now_iso, duration_minutes=30, meeting_link=room)
     db.add(meeting)
     await db.flush()
@@ -114,8 +115,8 @@ async def list_meetings(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    # Scope filter dict
-    now = datetime.utcnow().isoformat()
+    # Scope filter dict — IST
+    now = now_ist().isoformat()
     scope_filter: dict[str, Any] = {
         "upcoming": lambda m: m.scheduled_at >= now and m.status in ("scheduled", "ringing", "ongoing"),
         "history": lambda m: m.status == "ended" or m.scheduled_at < now,
@@ -189,12 +190,12 @@ async def end_meeting(meeting_id: str, db: AsyncSession = Depends(get_db), user=
     mt.status = "ended"
     # Compute durations for attendees who joined
     attendees = (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id))).scalars().all()
-    now = datetime.utcnow().isoformat()
+    now = now_ist().isoformat()
     for at in attendees:
         if at.joined_at and not at.left_at:
             at.left_at = now
             try:
-                j = datetime.fromisoformat(at.joined_at.replace("Z", ""))
+                j = datetime.fromisoformat(at.joined_at.replace("Z", "").replace("+05:30", "+05:30"))
                 l = datetime.fromisoformat(now.replace("Z", ""))
                 at.duration_secs = int((l - j).total_seconds())
             except:

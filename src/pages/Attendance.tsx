@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, fmtTime, todayISO } from "@/hooks/use-workplace";
@@ -10,6 +9,12 @@ import { LogIn, LogOut, CalendarCheck, Clock, Home as HomeIcon, Download } from 
 import type { Tables } from "@/integrations/supabase/types";
 
 type Row = Tables<"attendance">;
+
+const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+function authHeaders(): Record<string, string> {
+  const t = localStorage.getItem("mk_token");
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
 
 const statusTone = (s: string): "success" | "warning" | "destructive" | "info" | "muted" =>
   s === "present" ? "success" : s === "late" ? "warning" : s === "absent" ? "destructive" : s === "half-day" ? "info" : "muted";
@@ -30,17 +35,28 @@ export default function Attendance() {
 
   const range = useMemo(() => {
     const start = `${month}-01`;
-    const d = new Date(`${month}-01T00:00:00`);
-    d.setMonth(d.getMonth() + 1);
-    return { start, end: d.toISOString().slice(0, 10) };
+    const [y, m] = month.split("-").map(Number);
+    const ny = m === 12 ? y + 1 : y;
+    const nm = m === 12 ? 1 : m + 1;
+    return { start, end: `${ny}-${String(nm).padStart(2, "0")}-01` };
   }, [month]);
 
   useEffect(() => {
     if (!user) return;
-    let q = supabase.from("attendance").select("*").gte("work_date", range.start).lt("work_date", range.end).order("work_date", { ascending: false });
-    if (who === "me") q = q.eq("user_id", user.id);
-    else if (who !== "all") q = q.eq("user_id", who);
-    q.then(({ data }) => setRows(data || []));
+    (async () => {
+      try {
+        let url = `${API}/api/g/attendance?order=work_date.desc`;
+        if (who === "me") url += `&user_id=${user.id}`;
+        else if (who !== "all") url += `&user_id=${who}`;
+        const res = await fetch(url, { headers: authHeaders() });
+        const data = res.ok ? ((await res.json()) as Row[]) : [];
+        // client-side date filter (backend generic only supports eq/in)
+        const filtered = (data || []).filter((r) => r.work_date >= range.start && r.work_date < range.end);
+        setRows(filtered);
+      } catch {
+        setRows([]);
+      }
+    })();
   }, [user, range, who, today]);
 
   const stats = useMemo(() => {
