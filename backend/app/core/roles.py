@@ -17,7 +17,13 @@ LEGACY_ALIASES: dict[str, str] = {"user": "employee", "moderator": "team_lead"}
 # Tables blocked entirely for employees (they have their own workspace pages).
 # `projects` is intentionally NOT blocked: employees may read the projects they
 # are connected to (lead / member / assignee) — scoping is enforced in generic.py.
-EMPLOYEE_BLOCKED_TABLES = {"clients", "project_members", "leave_types"}
+# NOTE: leave_types + company_holidays are READABLE by everyone (needed to apply
+# for leave and show holidays on the calendar) but writes are admin-only via
+# ADMIN_ONLY_WRITE_TABLES below.
+EMPLOYEE_BLOCKED_TABLES = {"clients", "project_members"}
+
+# Tables readable by all authenticated users, but only admin may create/update/delete.
+ADMIN_ONLY_WRITE_TABLES = {"leave_types", "company_holidays"}
 
 # Tables blocked for team_lead (clients are manager/admin only)
 TEAM_LEAD_BLOCKED_TABLES = {"clients"}

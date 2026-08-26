@@ -638,8 +638,7 @@ export type Database = {
           to_date: string
           updated_at: string
           user_id: string
-        }
-        Insert: {
+        }        Insert: {
           approver_comment?: string
           approver_id?: string | null
           created_at?: string
@@ -703,12 +702,37 @@ export type Database = {
         }
         Relationships: []
       }
+      company_holidays: {
+        Row: {
+          created_at: string
+          created_by: string
+          date: string
+          id: string
+          name: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string
+          date: string
+          id?: string
+          name: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          date?: string
+          id?: string
+          name?: string
+        }
+        Relationships: []
+      }
       meetings: {
         Row: {
           agenda: string
           created_at: string
           created_by: string
           duration_minutes: number
+          guest_emails: string
           id: string
           meeting_link: string
           project_id: string | null

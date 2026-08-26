@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { apiList, apiCreate, apiUpdate, buildQuery } from "@/lib/api";
+import { useSearchParams } from "react-router-dom";
+import { apiList, apiUpdate, buildQuery, getToken } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, LEAVE_STATUS_LABELS, daysBetween, todayISO } from "@/hooks/use-workplace";
 import { PageShell, StatCard, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -7,12 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { Plus, Check, X, CalendarDays } from "lucide-react";
+import { Plus, Check, X, CalendarDays, Laptop } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 
@@ -21,16 +21,35 @@ type Req = Tables<"leave_requests">;
 const tone = (s: string): "success" | "warning" | "destructive" =>
   s === "approved" ? "success" : s === "rejected" ? "destructive" : "warning";
 
+const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+
 export default function Leaves() {
   const { user, isManager, isAdmin } = useAuth();
   const { nameOf, byId, people } = useDirectory();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState<"mine" | "approvals">("mine");
   const [types, setTypes] = useState<Tables<"leave_types">[]>([]);
   const [balances, setBalances] = useState<Tables<"leave_balances">[]>([]);
   const [mine, setMine] = useState<Req[]>([]);
   const [team, setTeam] = useState<Req[]>([]);
   const [open, setOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
+
+  const openApply = (wfh: boolean) => {
+    setForm({ leave_type_id: wfh ? "" : types[0]?.id || "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: wfh });
+    setOpen(true);
+  };
+
+  // Deep link: /leaves?apply=leave | ?apply=wfh
+  useEffect(() => {
+    const a = searchParams.get("apply");
+    if (a === "wfh" || a === "leave") {
+      openApply(a === "wfh");
+      setSearchParams({}, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const load = async () => {
     if (!user) return;
@@ -71,26 +90,28 @@ export default function Leaves() {
     if (!user) return;
     if (!form.is_wfh && !form.leave_type_id) return toast.error("Pick a leave type");
     if (form.to_date < form.from_date) return toast.error("To date can't be before from date");
-    if (!form.is_wfh) {
-      const bal = balanceFor(form.leave_type_id);
-      const needed = daysBetween(form.from_date, form.to_date);
-      if (bal && needed > Number(bal.total) - Number(bal.used))
-        return toast.error(`Only ${Number(bal.total) - Number(bal.used)} day(s) available for ${typeName(form.leave_type_id)}`);
-    }
+    setSubmitting(true);
     try {
-      await apiCreate("leave_requests", {
-        user_id: user.id,
-        leave_type_id: form.is_wfh ? null : form.leave_type_id,
-        from_date: form.from_date,
-        to_date: form.to_date,
-        reason: form.reason,
-        is_wfh: form.is_wfh,
+      const t = getToken();
+      const res = await fetch(`${API}/api/leaves/apply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        body: JSON.stringify({
+          leave_type_id: form.is_wfh ? null : form.leave_type_id,
+          is_wfh: form.is_wfh,
+          from_date: form.from_date,
+          to_date: form.to_date,
+          reason: form.reason,
+        }),
       });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Submit failed");
     } catch (err: any) {
+      setSubmitting(false);
       return toast.error(err?.message || "Submit failed");
     }
-    toast.success("Request submitted");
+    toast.success(form.is_wfh ? "WFH request submitted — awaiting approval" : "Request submitted — awaiting approval");
     setOpen(false);
+    setSubmitting(false);
     setForm({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
     load();
   };
@@ -119,24 +140,27 @@ export default function Leaves() {
     <PageShell
       title="Leave & WFH"
       actions={
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button size="sm" className="h-7 text-[12px] gap-1.5"><Plus className="h-3.5 w-3.5" /> Request</Button>
-          </DialogTrigger>
+        <div className="flex items-center gap-2">
+          <Dialog open={open} onOpenChange={setOpen}>
+            <Button size="sm" variant="outline" className="h-7 text-[12px] gap-1.5" onClick={() => openApply(true)}>
+              <Laptop className="h-3.5 w-3.5" /> Work From Home
+            </Button>
+            <Button size="sm" className="h-7 text-[12px] gap-1.5" onClick={() => openApply(false)}>
+              <Plus className="h-3.5 w-3.5" /> Apply Leave
+            </Button>
           <DialogContent>
-            <DialogHeader><DialogTitle className="text-[14px]">New request</DialogTitle></DialogHeader>
+            <DialogHeader>
+              <DialogTitle className="text-[14px]">{form.is_wfh ? "Work from home request" : "Casual / Sick leave request"}</DialogTitle>
+            </DialogHeader>
             <div className="space-y-3">
-              <div className="flex items-center justify-between rounded border border-border p-2">
-                <Label className="text-[12px]">Work from home request</Label>
-                <Switch checked={form.is_wfh} onCheckedChange={(v) => setForm({ ...form, is_wfh: v })} />
-              </div>
+              <Chip tone={form.is_wfh ? "info" : "warning"}>{form.is_wfh ? "WFH — needs reporting-person approval" : "Leave — needs reporting-person approval"}</Chip>
               {!form.is_wfh && (
                 <div>
                   <Label className="text-[11px]">Leave type</Label>
                   <Select value={form.leave_type_id} onValueChange={(v) => setForm({ ...form, leave_type_id: v })}>
                     <SelectTrigger className="h-8 text-[12px]"><SelectValue placeholder="Select" /></SelectTrigger>
                     <SelectContent>
-                      {types.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
+                      {types.map((t) => <SelectItem key={t.id} value={t.id}>{t.name} · {t.default_annual_quota}/yr</SelectItem>)}
                     </SelectContent>
                   </Select>
                   {form.leave_type_id && (() => {
@@ -145,7 +169,7 @@ export default function Leaves() {
                     return (
                       <div className="mt-2 space-y-1">
                         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                          <span>{bal ? `Available: ${avail} day(s)` : "No balance configured"}</span>
+                          <span>{bal ? `Available: ${avail} day(s)` : "Balance is created on submit (from yearly quota)"}</span>
                           {bal ? <span>{Math.round((avail / Number(bal.total)) * 100)}%</span> : null}
                         </div>
                         {bal && <Progress value={Number(bal.total) ? (avail / Number(bal.total)) * 100 : 0} className="h-1.5" />}
@@ -164,9 +188,10 @@ export default function Leaves() {
                 <Textarea rows={3} className="text-[12px]" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></div>
               <p className="text-[11px] text-muted-foreground">{daysBetween(form.from_date, form.to_date)} day(s)</p>
             </div>
-            <DialogFooter><Button size="sm" className="h-8 text-[12px]" onClick={submit}>Submit</Button></DialogFooter>
+            <DialogFooter><Button size="sm" className="h-8 text-[12px]" disabled={submitting} onClick={submit}>{submitting ? "Submitting…" : "Submit for approval"}</Button></DialogFooter>
           </DialogContent>
         </Dialog>
+        </div>
       }
     >
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">

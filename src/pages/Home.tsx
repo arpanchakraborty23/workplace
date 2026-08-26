@@ -24,6 +24,7 @@ import {
   Plus,
   Check,
   X,
+  Laptop,
 } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 
@@ -151,7 +152,10 @@ export default function Home() {
           <Link to="/tasks"><Plus className="h-3.5 w-3.5" /> Log Task</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="h-9 text-[12px] gap-1.5">
-          <Link to="/leave"><CalendarDays className="h-3.5 w-3.5" /> Apply Leave</Link>
+          <Link to="/leaves?apply=leave"><CalendarDays className="h-3.5 w-3.5" /> Apply Leave</Link>
+        </Button>
+        <Button asChild size="sm" variant="outline" className="h-9 text-[12px] gap-1.5">
+          <Link to="/leaves?apply=wfh"><Laptop className="h-3.5 w-3.5" /> Work From Home</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="h-9 text-[12px] gap-1.5">
           <Link to="/daily-log"><FileText className="h-3.5 w-3.5" /> Daily Log</Link>

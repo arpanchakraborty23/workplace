@@ -10,9 +10,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 
 from app.core.config import settings
-from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings, audit
+from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings, audit, leaves
 from app.db.base import Base
-from app.db.session import engine
+from app.db.session import engine, async_session
 from app.core.exceptions import CustomException
 import app.models  # noqa: ensure all models registered on Base.metadata
 
@@ -35,6 +35,19 @@ async def lifespan(app: FastAPI):
             from sqlalchemy import text as _text
             await conn.execute(_text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"))
         logger.info("startup: database tables ready (30 tables incl. audit_logs)")
+        # Idempotent default leave types — Casual 12 / Sick 12 per year (admin-editable in Settings)
+        try:
+            from sqlalchemy import select as _select, func as _func
+            from app.models.hr import LeaveType
+            async with async_session() as s:
+                n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
+                if n == 0:
+                    s.add(LeaveType(name="Casual Leave", default_annual_quota=12))
+                    s.add(LeaveType(name="Sick Leave", default_annual_quota=12))
+                    await s.commit()
+                    logger.info("startup: seeded default leave types (Casual 12, Sick 12)")
+        except Exception as se:
+            logger.warning(f"leave type seed skipped: {se}")
     except Exception as e:
         ce = CustomException(e, sys)
         logger.error(f"startup: failed to create tables — {ce}")
@@ -91,6 +104,7 @@ ROUTERS: dict[str, object] = {
     "storage": storage.router,
     "rpc": rpc.router,
     "meetings": meetings.router,
+    "leaves": leaves.router,
     "generic": generic.router,
     "audit": audit.router,
 }

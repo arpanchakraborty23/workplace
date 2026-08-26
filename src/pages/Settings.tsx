@@ -14,8 +14,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
   User, Building2, Users, Bell, Settings as SettingsIcon,
-  Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera
+  Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
+  CalendarDays as CalendarDaysIcon, Plus
 } from "lucide-react";
+import { apiList, apiUpdate, apiDelete, buildQuery, getToken } from "@/lib/api";
+import type { Tables } from "@/integrations/supabase/types";
 
 // ─── Profile Tab ────────────────────────────────────────────────────────────────
 

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.core.security import get_current_user, require_roles
-from app.core.roles import normalize_role, is_privileged, TEAM_LEAD_BLOCKED_TABLES, EMPLOYEE_BLOCKED_TABLES
+from app.core.roles import normalize_role, is_privileged, TEAM_LEAD_BLOCKED_TABLES, EMPLOYEE_BLOCKED_TABLES, ADMIN_ONLY_WRITE_TABLES
 from app.db.base import Base
 from app.core.exceptions import CustomException
 
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api", tags=["generic"])
 from app.models.project import Client, Project, ProjectMember
 from app.models.task import Task, TaskChecklist, TaskComment, TaskUpdate, TaskCodeSnippet, TaskAssignee, TaskFile
 from app.models.workplace import WorkplaceFile, Channel, ChannelMember, Message, DailyLog, LogEntry, Issue, Meeting
-from app.models.hr import Attendance, LeaveType, LeaveBalance, LeaveRequest, CompanySettings, Notification, NotificationPreference
+from app.models.hr import Attendance, LeaveType, LeaveBalance, LeaveRequest, CompanySettings, Notification, NotificationPreference, CompanyHoliday
 from app.models.user import Profile, UserRole
 from app.models.audit import AuditLog
 
@@ -69,6 +69,7 @@ TABLE_MAP: dict[str, Any] = {
     "company_settings": CompanySettings,
     "notifications": Notification,
     "notification_preferences": NotificationPreference,
+    "company_holidays": CompanyHoliday,
     "profiles": Profile,
     "user_roles": UserRole,
     "audit_logs": AuditLog,
@@ -215,6 +216,10 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
         employee = normalize_role(user.get("role")) == "employee"
         team_lead = normalize_role(user.get("role")) == "team_lead"
 
+        # Admin-only write tables (leave_types, company_holidays): everyone reads, admin writes
+        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
+            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
+
         # Employees cannot create projects/clients
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
             raise HTTPException(status_code=403, detail="Forbidden: employees cannot create projects or clients")
@@ -281,6 +286,8 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
         employee = normalize_role(user.get("role")) == "employee"
         team_lead = normalize_role(user.get("role")) == "team_lead"
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
+        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
+            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
         if table in ("projects", "clients") and not is_manager:
             raise HTTPException(status_code=403, detail="Forbidden: only managers and admins can modify projects or clients")
 
@@ -325,6 +332,8 @@ async def generic_delete(table: str, request: Request, db: AsyncSession = Depend
         employee = normalize_role(user.get("role")) == "employee"
         team_lead = normalize_role(user.get("role")) == "team_lead"
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
+        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
+            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
         if table in ("projects", "clients") and not is_manager:
             raise HTTPException(status_code=403, detail="Forbidden: only managers and admins can delete projects or clients")
 

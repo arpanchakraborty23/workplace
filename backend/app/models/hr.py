@@ -90,3 +90,13 @@ class NotificationPreference(Base):
     daily_digest: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
+
+
+class CompanyHoliday(Base):
+    """Admin-defined company holiday — shown on everyone's calendar."""
+    __tablename__ = "company_holidays"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    name: Mapped[str] = mapped_column(String)
+    date: Mapped[str] = mapped_column(String, index=True)  # YYYY-MM-DD
+    created_by: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
