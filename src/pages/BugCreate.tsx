@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiCreate } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -10,8 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Loader2 } from "lucide-react";
-import { Constants } from "@/integrations/supabase/types";
-import type { Enums } from "@/integrations/supabase/types";
+import { Constants } from "@/lib/db-types";
+import type { Enums } from "@/lib/db-types";
 
 export default function BugCreate() {
   const { user } = useAuth();

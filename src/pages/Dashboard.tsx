@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiList, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input";
 import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Bug, Plus, Search, LayoutGrid, List, Loader2 } from "lucide-react";
-import type { Tables, Enums } from "@/integrations/supabase/types";
-import { Constants } from "@/integrations/supabase/types";
+import type { Tables, Enums } from "@/lib/db-types";
+import { Constants } from "@/lib/db-types";
 import { formatDistanceToNow } from "date-fns";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, PieChart, Pie, Cell } from "recharts";
 import { NeonPatternDefs } from "@/components/NeonPatternDefs";

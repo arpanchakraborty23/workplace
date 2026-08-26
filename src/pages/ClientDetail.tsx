@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiList, apiCreate, apiUpload, apiSignedUrl } from "@/lib/api";
@@ -12,7 +12,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useDirectory, initials, PRIORITIES } from "@/hooks/use-workplace";
 import { Loader2, FolderKanban, Mail, Building2, MapPin, Phone, Plus, FileText, CalendarDays, Flag, UserRound, Upload, Download } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 
 type Client = Tables<"clients">;
@@ -117,7 +117,7 @@ const [uploading, setUploading] = useState(false);
         version: 1,
         visibility: "private",
       });
-      toast.success("File uploaded (private — only you can see it until shared)");
+      toast.success("File uploaded (private â€” only you can see it until shared)");
       load();
     } catch (e: any) {
       toast.error(e.message || "Upload failed");
@@ -261,7 +261,7 @@ const [uploading, setUploading] = useState(false);
           </div>
         </div>
         <div className="mt-3 grid gap-1 rounded bg-muted/40 p-2 text-[11px] text-muted-foreground sm:grid-cols-2">
-          {client.contact_person && <div className="truncate">Contact · <span className="text-foreground">{client.contact_person}</span></div>}
+          {client.contact_person && <div className="truncate">Contact Â· <span className="text-foreground">{client.contact_person}</span></div>}
           {client.phone && <div className="truncate"><Phone className="mr-1 inline h-3 w-3" />{client.phone}</div>}
           {client.address && <div className="truncate sm:col-span-2"><MapPin className="mr-1 inline h-3 w-3" />{client.address}</div>}
         </div>
@@ -271,10 +271,10 @@ const [uploading, setUploading] = useState(false);
       {/* KPI strip */}
       <KpiStrip
         cells={[
-          <StatCard key="projects" label="Projects" value={projects.length} icon={FolderKanban} hint={`${activeProjects} active · ${projects.length - activeProjects} not active`} />,
+          <StatCard key="projects" label="Projects" value={projects.length} icon={FolderKanban} hint={`${activeProjects} active Â· ${projects.length - activeProjects} not active`} />,
           <StatCard key="active" label="Active projects" value={activeProjects} icon={Flag} tone="success" hint="currently in flight" />,
-          <StatCard key="budget" label="Budget" value={formattedBudget(totalBudget) || "—"} icon={Building2} hint="across all projects" />,
-          <StatCard key="files" label="Files" value={clientFiles.length + totalProjectFiles} icon={FileText} hint={`${clientFiles.length} client · ${totalProjectFiles} project`} />,
+          <StatCard key="budget" label="Budget" value={formattedBudget(totalBudget) || "â€”"} icon={Building2} hint="across all projects" />,
+          <StatCard key="files" label="Files" value={clientFiles.length + totalProjectFiles} icon={FileText} hint={`${clientFiles.length} client Â· ${totalProjectFiles} project`} />,
         ]}
       />
 
@@ -295,7 +295,7 @@ const [uploading, setUploading] = useState(false);
               <div key={f.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-muted">
                 <div className="min-w-0">
                   <div className="truncate text-[12px]">{f.file_name}</div>
-                  <div className="text-[10px] text-muted-foreground">v{f.version} · {(f.file_size / 1024).toFixed(0)} KB · {new Date(f.created_at).toLocaleDateString()}</div>
+                  <div className="text-[10px] text-muted-foreground">v{f.version} Â· {(f.file_size / 1024).toFixed(0)} KB Â· {new Date(f.created_at).toLocaleDateString()}</div>
                 </div>
                 <button onClick={() => download(f.file_path, f.file_name)} className="shrink-0 text-muted-foreground hover:text-primary"><Download className="h-3.5 w-3.5" /></button>
               </div>
@@ -335,7 +335,7 @@ const [uploading, setUploading] = useState(false);
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
                     {p.lead_id && <span className="inline-flex items-center gap-1"><UserRound className="h-2.5 w-2.5" /> {nameOf(p.lead_id)}</span>}
                     {(p.start_date || p.end_date) && (
-                      <span className="inline-flex items-center gap-1"><CalendarDays className="h-2.5 w-2.5" /> {p.start_date || "—"} → {p.end_date || "Open"}</span>
+                      <span className="inline-flex items-center gap-1"><CalendarDays className="h-2.5 w-2.5" /> {p.start_date || "â€”"} â†’ {p.end_date || "Open"}</span>
                     )}
                     {formattedBudget(p.budget) && <span className="inline-flex items-center gap-1"><Building2 className="h-2.5 w-2.5" /> {formattedBudget(p.budget)}</span>}
                     <span className="inline-flex items-center gap-1"><FileText className="h-2.5 w-2.5" /> {files.length} {files.length === 1 ? "file" : "files"}</span>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { apiList, apiUpdate, buildQuery, getToken } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Plus, Check, X, CalendarDays, Laptop } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 
 type Req = Tables<"leave_requests">;
@@ -68,7 +68,7 @@ export default function Leaves() {
     const scoped = ((all as Req[]) || []).filter((r) => {
       if (myReports.includes(r.user_id)) return true;
       const boss = r.user_id in byId ? byId[r.user_id].manager_id : null;
-      return !boss && isAdmin; // no manager → sysadmin fallback (admin only)
+      return !boss && isAdmin; // no manager â†’ sysadmin fallback (admin only)
     });
     setTeam(scoped);
   };
@@ -109,7 +109,7 @@ export default function Leaves() {
       setSubmitting(false);
       return toast.error(err?.message || "Submit failed");
     }
-    toast.success(form.is_wfh ? "WFH request submitted — awaiting approval" : "Request submitted — awaiting approval");
+    toast.success(form.is_wfh ? "WFH request submitted â€” awaiting approval" : "Request submitted â€” awaiting approval");
     setOpen(false);
     setSubmitting(false);
     setForm({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
@@ -153,14 +153,14 @@ export default function Leaves() {
               <DialogTitle className="text-[14px]">{form.is_wfh ? "Work from home request" : "Casual / Sick leave request"}</DialogTitle>
             </DialogHeader>
             <div className="space-y-3">
-              <Chip tone={form.is_wfh ? "info" : "warning"}>{form.is_wfh ? "WFH — needs reporting-person approval" : "Leave — needs reporting-person approval"}</Chip>
+              <Chip tone={form.is_wfh ? "info" : "warning"}>{form.is_wfh ? "WFH â€” needs reporting-person approval" : "Leave â€” needs reporting-person approval"}</Chip>
               {!form.is_wfh && (
                 <div>
                   <Label className="text-[11px]">Leave type</Label>
                   <Select value={form.leave_type_id} onValueChange={(v) => setForm({ ...form, leave_type_id: v })}>
                     <SelectTrigger className="h-8 text-[12px]"><SelectValue placeholder="Select" /></SelectTrigger>
                     <SelectContent>
-                      {types.map((t) => <SelectItem key={t.id} value={t.id}>{t.name} · {t.default_annual_quota}/yr</SelectItem>)}
+                      {types.map((t) => <SelectItem key={t.id} value={t.id}>{t.name} Â· {t.default_annual_quota}/yr</SelectItem>)}
                     </SelectContent>
                   </Select>
                   {form.leave_type_id && (() => {
@@ -188,7 +188,7 @@ export default function Leaves() {
                 <Textarea rows={3} className="text-[12px]" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></div>
               <p className="text-[11px] text-muted-foreground">{daysBetween(form.from_date, form.to_date)} day(s)</p>
             </div>
-            <DialogFooter><Button size="sm" className="h-8 text-[12px]" disabled={submitting} onClick={submit}>{submitting ? "Submitting…" : "Submit for approval"}</Button></DialogFooter>
+            <DialogFooter><Button size="sm" className="h-8 text-[12px]" disabled={submitting} onClick={submit}>{submitting ? "Submittingâ€¦" : "Submit for approval"}</Button></DialogFooter>
           </DialogContent>
         </Dialog>
         </div>
@@ -196,7 +196,7 @@ export default function Leaves() {
     >
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         {balances.length === 0 ? (
-          <StatCard label="Leave balance" value="—" hint="No balance configured" icon={CalendarDays} />
+          <StatCard label="Leave balance" value="â€”" hint="No balance configured" icon={CalendarDays} />
         ) : (
           balances.map((b) => (
             <StatCard
@@ -234,8 +234,8 @@ export default function Leaves() {
                     <Chip tone={tone(r.status)}>{LEAVE_STATUS_LABELS[r.status]}</Chip>
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    {tab === "approvals" && `${nameOf(r.user_id)} · `}
-                    {r.from_date} → {r.to_date} · {daysBetween(r.from_date, r.to_date)}d
+                    {tab === "approvals" && `${nameOf(r.user_id)} Â· `}
+                    {r.from_date} â†’ {r.to_date} Â· {daysBetween(r.from_date, r.to_date)}d
                   </div>
                   {r.reason && <div className="text-[11px] text-muted-foreground mt-0.5">{r.reason}</div>}
                 </div>

@@ -4,7 +4,7 @@ import { Phone, PhoneOff, PhoneIncoming } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "./AuthContext";
 import { useLiveCall } from "./LiveCallContext";
-import { supabase } from "@/integrations/supabase/client";
+import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 
 interface CallState {
   incomingCall: any | null;
@@ -55,15 +55,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
     const poll = async () => {
       try {
-        const { data } = await supabase
-          .from("notifications")
-          .select("*")
-          .eq("user_id", user.id)
-          .eq("kind", "call")
-          .eq("is_read", false)
-          .order("created_at", { ascending: false })
-          .limit(1);
-
+        const data = await apiList<any>("notifications", buildQuery({
+          eq__user_id: user.id,
+          eq__kind: "call",
+          eq__is_read: false,
+          order: "created_at.desc",
+          limit: 1,
+        }));
         const callNotif = data && data[0];
         if (callNotif && !incomingCall) {
           const room = new URLSearchParams(new URL(callNotif.link, window.location.origin).search).get("room") || callNotif.link;
@@ -74,7 +72,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           setTimeout(() => {
             setIncomingCall((cur: any) => {
               if (cur && cur.id === callNotif.id) {
-                void supabase.from("notifications").update({ is_read: true }).eq("id", callNotif.id);
+                void apiUpdate("notifications", `eq__id=${callNotif.id}`, { is_read: true }).catch(() => {});
                 return null;
               }
               return cur;
@@ -97,7 +95,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const answerCall = async (call: any) => {
     stopRingtone();
     try {
-      await supabase.from("notifications").update({ is_read: true }).eq("id", call.id);
+      await apiUpdate("notifications", `eq__id=${call.id}`, { is_read: true });
       setIncomingCall(null);
       // Join the room instantly from wherever the user currently is
       await startCall(call.room);
@@ -109,7 +107,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const declineCall = async (call: any) => {
     stopRingtone();
     try {
-      await supabase.from("notifications").update({ is_read: true }).eq("id", call.id);
+      await apiUpdate("notifications", `eq__id=${call.id}`, { is_read: true });
       setIncomingCall(null);
       toast("Call declined");
     } catch (e) {

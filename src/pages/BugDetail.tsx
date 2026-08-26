@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { apiList, apiCreate, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -9,7 +9,7 @@ import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Loader2, Send } from "lucide-react";
-import type { Tables, Enums } from "@/integrations/supabase/types";
+import type { Tables, Enums } from "@/lib/db-types";
 import { formatDistanceToNow } from "date-fns";
 
 type BugRow = Tables<"bugs">;
@@ -161,7 +161,7 @@ export default function BugDetail() {
 
               {/* Comments */}
               <div className="px-4 md:px-6 py-4">
-                <p className="text-[12px] text-muted-foreground mb-3 font-medium">Activity · {comments.length}</p>
+                <p className="text-[12px] text-muted-foreground mb-3 font-medium">Activity Â· {comments.length}</p>
                 <div className="space-y-3">
                   {comments.map((c) => (
                     <div key={c.id} className="flex gap-3">
@@ -229,7 +229,7 @@ export default function BugDetail() {
               <div className="px-4 py-3 space-y-3 text-[13px]">
                 <div>
                   <p className="text-[12px] text-muted-foreground mb-0.5">Environment</p>
-                  <p>{bug.environment || "—"}</p>
+                  <p>{bug.environment || "â€”"}</p>
                 </div>
                 <div>
                   <p className="text-[12px] text-muted-foreground mb-0.5">Created</p>

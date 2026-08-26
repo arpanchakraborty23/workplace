@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiList, buildQuery } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
@@ -8,8 +8,8 @@ import { SeverityBadge } from "@/components/SeverityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Search, Loader2 } from "lucide-react";
-import type { Tables, Enums } from "@/integrations/supabase/types";
-import { Constants } from "@/integrations/supabase/types";
+import type { Tables, Enums } from "@/lib/db-types";
+import { Constants } from "@/lib/db-types";
 import { formatDistanceToNow } from "date-fns";
 
 type BugRow = Tables<"bugs">;

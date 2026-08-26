@@ -1,6 +1,6 @@
-import { useEffect, useState, useCallback } from "react";
+﻿import { useEffect, useState, useCallback } from "react";
 import { apiList, buildQuery } from "@/lib/api";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 
 export type Profile = Tables<"profiles">;
 

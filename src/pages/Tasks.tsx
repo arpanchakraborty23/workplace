@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, PRIORITIES } from "@/hooks/use-workplace";
@@ -17,7 +17,7 @@ import { ChartsView } from "@/components/tasks/ChartsView";
 import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/TaskDetailPane";
 import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { Plus, Loader2 } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
 import { toast } from "sonner";
 import { apiUploadTaskFile, openSignedFile } from "@/lib/api";
@@ -348,7 +348,7 @@ export default function Tasks() {
       ) : effectiveScope === "mine" && filterProject === "all" && view === "list" ? (
         <div className="space-y-6">
           <div>
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">My Tasks — Personal</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">My Tasks â€” Personal</h3>
             {myPersonalTasks.length === 0 ? <div className="text-[12px] text-muted-foreground border border-dashed rounded p-4 text-center">No personal tasks</div> : <ListView bundle={personalBundle} callbacks={taskHandlers} activeTaskId={activeId} />}
           </div>
           <div>

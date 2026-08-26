@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
-import type { Tables } from "@/integrations/supabase/types";
+﻿import React, { createContext, useContext, useEffect, useState } from "react";
+import type { Tables } from "@/lib/db-types";
 
 type Profile = Tables<"profiles">;
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { todayISO } from "@/hooks/use-workplace";
@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Plus, Pencil, Trash2, Clock, AlertTriangle, NotebookPen, CalendarCheck2 } from "lucide-react";
 import { format, subDays, parseISO, isValid } from "date-fns";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 
 type Log = Tables<"daily_logs">;
@@ -209,7 +209,7 @@ export default function Worksheet() {
         cells={[
           <StatCard key="today" label="Entries today" value={todayEntries.length} hint={todayEntries.length ? `${todayEntries.length} on ${shortDate(todayISO())}` : "No entries today yet"} icon={NotebookPen} />,
           <StatCard key="time" label="Time logged today" value={fmtMinutes(timeToday)} hint={timeToday ? "Across today's entries" : "Add an entry to log time"} icon={Clock} />,
-          <StatCard key="week" label="Logs · last 7 days" value={logsLast7} hint="Worksheet entries this week" icon={CalendarCheck2} />,
+          <StatCard key="week" label="Logs Â· last 7 days" value={logsLast7} hint="Worksheet entries this week" icon={CalendarCheck2} />,
           <StatCard key="blockers" label="Blockers flagged" value={blockersCount} hint="Across all worksheet entries" tone={blockersCount ? "destructive" : "success"} icon={AlertTriangle} />,
         ]}
       />
@@ -236,7 +236,7 @@ export default function Worksheet() {
                     <TableCell className="text-[11px] whitespace-nowrap">{shortDate(l.log_date)}</TableCell>
                     <TableCell className="whitespace-nowrap">
                       <div className="flex flex-wrap gap-1">
-                        {entriesFor(l.id).length === 0 && <span className="text-[10px] text-muted-foreground">—</span>}
+                        {entriesFor(l.id).length === 0 && <span className="text-[10px] text-muted-foreground">â€”</span>}
                         {entriesFor(l.id).map((e) => (
                           <Chip key={e.id}>{e.time}</Chip>
                         ))}
@@ -251,7 +251,7 @@ export default function Worksheet() {
                       </div>
                     </TableCell>
                     <TableCell className="text-[11px] max-w-[140px] truncate">
-                      {l.blockers ? <span className="text-destructive">{l.blockers}</span> : <span className="text-muted-foreground">—</span>}
+                      {l.blockers ? <span className="text-destructive">{l.blockers}</span> : <span className="text-muted-foreground">â€”</span>}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
@@ -308,7 +308,7 @@ export default function Worksheet() {
                       <Input className="h-7 w-[110px] text-[11px]" placeholder="Duration e.g. 1h 30m" value={e.duration} onChange={(ev) => updateEntry(e.key, { duration: ev.target.value })} aria-label="Duration" />
                       <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
                         <input type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" className="hidden" onChange={(ev) => { const fs = Array.from(ev.target.files || []); if (fs.length) updateEntry(e.key, { files: [...(e.files || []), ...fs] }); ev.target.value = ""; }} />
-                        <span className="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-muted">📎 {e.files?.length ? `${e.files.length} file(s)` : "Attach (optional)"}</span>
+                        <span className="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-muted">ðŸ“Ž {e.files?.length ? `${e.files.length} file(s)` : "Attach (optional)"}</span>
                       </label>
                       {e.files?.length ? <span className="text-[10px] text-muted-foreground truncate">{e.files.map(f=>f.name).join(", ")}</span> : null}
                     </div>

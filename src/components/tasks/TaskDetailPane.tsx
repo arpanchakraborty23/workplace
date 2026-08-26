@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Plus, Paperclip, MessageSquare, Trash2, Code2, Download } from "lucide-react";
 import { AvatarStack, PriorityBadge } from "./primitives";
 import { TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, PRIORITY_LABELS, todayISO, TASK_TYPES, TASK_TYPE_LABELS } from "@/hooks/use-workplace";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import type { Task, TaskBundle, ChecklistItem, TaskUpdate, TaskCodeSnippet } from "./types";
 
 export interface TaskDetailCallbacks {
@@ -118,7 +118,7 @@ export function TaskDetailPane({
           <div className="flex items-center gap-2">
             <PriorityBadge priority={task.priority} />
             <span className="text-[10px] text-muted-foreground">
-              {task.task_type ? TASK_TYPE_LABELS[task.task_type] ?? task.task_type : "Task"} · {bundle.projectName(task.project_id)}
+              {task.task_type ? TASK_TYPE_LABELS[task.task_type] ?? task.task_type : "Task"} Â· {bundle.projectName(task.project_id)}
             </span>
           </div>
         </SheetHeader>
@@ -129,7 +129,7 @@ export function TaskDetailPane({
             <Label>Description</Label>
             <Textarea
               className="mt-1 min-h-[90px] text-[12px]"
-              placeholder="Add a description…"
+              placeholder="Add a descriptionâ€¦"
               value={desc}
               disabled={!canEdit}
               onChange={(e) => setDesc(e.target.value)}
@@ -230,7 +230,7 @@ export function TaskDetailPane({
             <div className="mb-1.5 flex items-center justify-between">
               <Label>Checklist</Label>
               <span className="text-[10px] text-muted-foreground">
-                {pct}% · {doneCount}/{items.length}
+                {pct}% Â· {doneCount}/{items.length}
               </span>
             </div>
             <div className="mb-2 h-1 overflow-hidden rounded-full bg-muted">
@@ -263,7 +263,7 @@ export function TaskDetailPane({
               <div className="mt-1.5 flex gap-2">
                 <Input
                   value={checkTitle}
-                  placeholder="Add an item…"
+                  placeholder="Add an itemâ€¦"
                   className="h-8 text-[12px]"
                   onChange={(e) => setCheckTitle(e.target.value)}
                   onKeyDown={(e) => {
@@ -351,7 +351,7 @@ export function TaskDetailPane({
             <div className="mt-1.5 flex gap-2">
               <Input
                 value={comment}
-                placeholder="Write a comment…"
+                placeholder="Write a commentâ€¦"
                 className="h-8 text-[12px]"
                 onChange={(e) => setComment(e.target.value)}
                 onKeyDown={(e) => {

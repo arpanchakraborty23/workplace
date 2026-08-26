@@ -1,14 +1,14 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Download, FileText, Loader2 } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { apiSignedUrl } from "@/lib/api";
 import { toast } from "sonner";
 
 type FileRow = Tables<"workplace_files">;
 
-// Dict-driven preview config — no if/else chains
+// Dict-driven preview config â€” no if/else chains
 const PREVIEW_KIND: Record<string, string> = {
   image: "image",
   pdf: "pdf",
@@ -101,7 +101,7 @@ export function FilePreview({ file, open, onOpenChange }: { file: FileRow | null
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle className="text-[13px] truncate pr-6">{file.file_name}</DialogTitle>
-          <p className="text-[11px] text-muted-foreground">{(file.file_size / 1024).toFixed(1)} KB · {file.mime_type}</p>
+          <p className="text-[11px] text-muted-foreground">{(file.file_size / 1024).toFixed(1)} KB Â· {file.mime_type}</p>
         </DialogHeader>
         {loading ? (
           <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>

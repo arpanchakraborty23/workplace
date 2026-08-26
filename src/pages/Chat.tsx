@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiList, apiCreate, buildQuery } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
@@ -9,7 +9,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Hash, Phone, Send, Video, Loader2 } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 
 type Channel = Tables<"channels">;
 type Message = Tables<"messages">;
@@ -100,7 +100,7 @@ export default function Chat() {
 
   const startCall = async () => {
     if (!activeId || !selfId) return;
-    // DM channel id format: dm:<sortedIds> — resolve peer for ringing
+    // DM channel id format: dm:<sortedIds> â€” resolve peer for ringing
     const peerId = activeKind === "dm"
       ? activeId.replace(/^dm:/, "").split(":").find((id: string) => id !== selfId)
       : null;
@@ -108,7 +108,7 @@ export default function Chat() {
       if (!peerId) throw new Error("no-peer");
       const h = await (await import("@/integrations/supabase/client")).supabase.auth.getSession();
       const authHeader = h.data.session ? { Authorization: `Bearer ${h.data.session.access_token}` } : {};
-      // Trigger backend ringing — returns the shared room both sides join.
+      // Trigger backend ringing â€” returns the shared room both sides join.
       // The call opens as a full-screen layer / mini-widget; you stay in chat.
       const r = await fetch(`${(import.meta.env.VITE_API_URL as string) || "http://localhost:8000"}/api/calls/direct`, {
         method: "POST",

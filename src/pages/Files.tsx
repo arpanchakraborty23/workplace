@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory } from "@/hooks/use-workplace";
@@ -6,7 +6,7 @@ import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Eye, Download, Upload, Search, Trash2, FileText } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
 
@@ -57,7 +57,7 @@ export default function Files() {
       visibility: "private",
     });
     setUploading(false);
-    toast.success("File uploaded (private — only you can see it until shared)");
+    toast.success("File uploaded (private â€” only you can see it until shared)");
     load();
   };
 
@@ -128,7 +128,7 @@ export default function Files() {
                   <div className="min-w-0">
                     <div className="text-[12px] truncate">{f.file_name}</div>
                     <div className="text-[10px] text-muted-foreground">
-                      {(f.file_size / 1024).toFixed(0)} KB · {nameOf(f.uploaded_by)} · {new Date(f.created_at).toLocaleDateString()}
+                      {(f.file_size / 1024).toFixed(0)} KB Â· {nameOf(f.uploaded_by)} Â· {new Date(f.created_at).toLocaleDateString()}
                     </div>
                   </div>
                 </div>

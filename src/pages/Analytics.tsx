@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { AppLayout } from "@/components/AppLayout";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, ChartLegend, ChartLegendContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiList } from "@/lib/api";
 import { format, subDays, parseISO, startOfDay } from "date-fns";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   PieChart, Pie, Cell,
@@ -397,7 +397,7 @@ export default function Analytics() {
               <div className="overflow-hidden rounded-md border border-border bg-card group">
                 <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Daily log activity</p>
-                  <p className="text-[10px] text-muted-foreground">last 30 days · logs vs blockers</p>
+                  <p className="text-[10px] text-muted-foreground">last 30 days Â· logs vs blockers</p>
                 </div>
                 <div className="p-3">
                   <ChartContainer config={logActivityConfig} className="h-[220px] w-full group-hover:bg-muted/50 transition-colors">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -26,7 +26,7 @@ import {
   X,
   Laptop,
 } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 
 export default function Home() {
   const { user, profile, isManager, isAdmin } = useAuth();
@@ -114,7 +114,7 @@ export default function Home() {
   const attendanceTrend = useMemo(() => {
     return myAttendance.map((a) => ({
       date: a.work_date.slice(5),
-      check_in: a.check_in ? fmtTime(a.check_in) : "—",
+      check_in: a.check_in ? fmtTime(a.check_in) : "â€”",
       hours: a.check_in && a.check_out
         ? Math.round(((new Date(a.check_out).getTime() - new Date(a.check_in).getTime()) / 3600000) * 10) / 10
         : 0,
@@ -211,7 +211,7 @@ export default function Home() {
         action={<Link to="/meetings" className="text-[11px] text-primary hover:underline">Meetings</Link>}
       >
         {recordings.length === 0 ? (
-          <EmptyState text="No recordings yet — start a recording from inside any meeting." />
+          <EmptyState text="No recordings yet â€” start a recording from inside any meeting." />
         ) : (
           <div className="space-y-1">
             {recordings.map((mt) => {
@@ -221,10 +221,10 @@ export default function Home() {
                   <Video className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[12px] font-medium">{mt.title}</p>
-                    <p className="text-[10px] text-muted-foreground">{new Date(mt.scheduled_at).toLocaleString()} · {mt.duration_minutes}m</p>
+                    <p className="text-[10px] text-muted-foreground">{new Date(mt.scheduled_at).toLocaleString()} Â· {mt.duration_minutes}m</p>
                   </div>
                   {processing ? (
-                    <Chip tone="warning">processing…</Chip>
+                    <Chip tone="warning">processingâ€¦</Chip>
                   ) : (
                     <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => window.open(mt.recording_url, "_blank")}>Play</Button>
                   )}
@@ -257,7 +257,7 @@ export default function Home() {
                   <TableRow key={t.id} className="cursor-pointer" onClick={() => (window.location.href = "/tasks")}>
                     <TableCell className="text-[12px]">{t.title}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{TASK_STATUS_LABELS[t.status]}</TableCell>
-                    <TableCell className="text-[11px] text-muted-foreground">{t.due_date || "—"}</TableCell>
+                    <TableCell className="text-[11px] text-muted-foreground">{t.due_date || "â€”"}</TableCell>
                     <TableCell>
                       <Chip tone={t.priority === "high" ? "destructive" : t.priority === "medium" ? "warning" : "muted"}>
                         {t.priority}
@@ -350,8 +350,8 @@ export default function Home() {
                   .slice(0, 6)
                   .map((r) => (
                     <TableRow key={r.id}>
-                      <TableCell className="text-[12px]">{nameOf(r.user_id)} · {r.is_wfh ? "WFH" : "Leave"}</TableCell>
-                      <TableCell className="text-[11px] text-muted-foreground">{r.from_date} → {r.to_date}</TableCell>
+                      <TableCell className="text-[12px]">{nameOf(r.user_id)} Â· {r.is_wfh ? "WFH" : "Leave"}</TableCell>
+                      <TableCell className="text-[11px] text-muted-foreground">{r.from_date} â†’ {r.to_date}</TableCell>
                       {isManager && canApproveHome(r) && (
                         <TableCell>
                           <div className="flex gap-1">

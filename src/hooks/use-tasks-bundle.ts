@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDirectory } from "@/hooks/use-workplace";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import type { Task, TaskBundle } from "@/components/tasks/types";
 
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+﻿import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, Link } from "react-router-dom";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, apiSignedUrl, apiUploadTaskFile, openSignedFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -22,7 +22,7 @@ import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { AvatarStack } from "@/components/tasks/primitives";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
 import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
 
@@ -222,9 +222,9 @@ export default function ProjectDetail() {
 
   const attention = useMemo(() => {
     const items: { key: string; kind: "blocked" | "overdue" | "issue"; title: string; sub: string; taskId?: string; issue?: Tables<"issues"> }[] = [];
-    blockers.forEach((t) => items.push({ key: `b-${t.id}`, kind: "blocked", title: t.title, sub: `${nameOf(t.assigned_to)} · due ${t.due_date || "—"}`, taskId: t.id }));
-    overdue.forEach((t) => items.push({ key: `o-${t.id}`, kind: "overdue", title: t.title, sub: `${overdueDays(t.due_date)}d overdue · ${nameOf(t.assigned_to)}`, taskId: t.id }));
-    issues.filter((i) => i.status !== "resolved").forEach((i) => items.push({ key: `i-${i.id}`, kind: "issue", title: i.title, sub: `${ISSUE_STATUS_LABELS[i.status]} · ${nameOf(i.assignee_id)}`, issue: i }));
+    blockers.forEach((t) => items.push({ key: `b-${t.id}`, kind: "blocked", title: t.title, sub: `${nameOf(t.assigned_to)} Â· due ${t.due_date || "â€”"}`, taskId: t.id }));
+    overdue.forEach((t) => items.push({ key: `o-${t.id}`, kind: "overdue", title: t.title, sub: `${overdueDays(t.due_date)}d overdue Â· ${nameOf(t.assigned_to)}`, taskId: t.id }));
+    issues.filter((i) => i.status !== "resolved").forEach((i) => items.push({ key: `i-${i.id}`, kind: "issue", title: i.title, sub: `${ISSUE_STATUS_LABELS[i.status]} Â· ${nameOf(i.assignee_id)}`, issue: i }));
     return items;
   }, [blockers, overdue, issues, nameOf]);
 
@@ -270,7 +270,7 @@ export default function ProjectDetail() {
         version: files.filter((f) => f.file_name === file.name).length + 1,
         visibility: "private",
       });
-      toast.success("File uploaded (private — only you can see it until shared)");
+      toast.success("File uploaded (private â€” only you can see it until shared)");
       loadShell();
     } catch (e: any) {
       toast.error(e.message);
@@ -311,12 +311,12 @@ export default function ProjectDetail() {
   };
 
   function docIcon(mime: string) {
-    if (mime?.startsWith("image")) return "🖼";
-    if (mime?.includes("pdf")) return "📄";
-    if (mime?.includes("spreadsheet") || mime?.includes("excel")) return "📊";
-    if (mime?.includes("word") || mime?.includes("msword")) return "📝";
-    if (mime?.includes("zip") || mime?.includes("compress")) return "🗜";
-    return "📎";
+    if (mime?.startsWith("image")) return "ðŸ–¼";
+    if (mime?.includes("pdf")) return "ðŸ“„";
+    if (mime?.includes("spreadsheet") || mime?.includes("excel")) return "ðŸ“Š";
+    if (mime?.includes("word") || mime?.includes("msword")) return "ðŸ“";
+    if (mime?.includes("zip") || mime?.includes("compress")) return "ðŸ—œ";
+    return "ðŸ“Ž";
   }
 
   const reportIssue = async () => {
@@ -381,7 +381,7 @@ export default function ProjectDetail() {
         description: "",
       });
     } catch (e: any) { return toast.error(e.message); }
-    // Dict-driven notification — no if/else chain, uses map for payload
+    // Dict-driven notification â€” no if/else chain, uses map for payload
     const notifyPayload: Record<string, any> = {
       [assignedTo || ""]: { user_id: assignedTo, title: "New task assigned", body: `${taskForm.title.trim()} in ${project?.name || "project"}`, kind: "task", link: `/projects/${id}` },
     };
@@ -390,7 +390,7 @@ export default function ProjectDetail() {
     }
     setTaskOpen(false);
     setTaskForm({ title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none" });
-    toast.success(assignedTo && assignedTo !== user.id ? "Task created — assignee notified in-app" : "Task created");
+    toast.success(assignedTo && assignedTo !== user.id ? "Task created â€” assignee notified in-app" : "Task created");
     reload();
   };
 
@@ -511,7 +511,7 @@ export default function ProjectDetail() {
 
         {/* ========================= OVERVIEW ========================= */}
         <TabsContent value="overview" className="mt-4 space-y-4">
-          {/* HERO — identity + health + progress */}
+          {/* HERO â€” identity + health + progress */}
           <div className="rounded-lg border border-border bg-card p-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 max-w-2xl">
@@ -545,16 +545,16 @@ export default function ProjectDetail() {
             </div>
           </div>
 
-          {/* PROPERTY ROWS — stable state as labelled chip rows */}
+          {/* PROPERTY ROWS â€” stable state as labelled chip rows */}
           <div className="rounded-lg border border-border bg-card px-4 py-3">
             <div className="grid gap-x-10 gap-y-2 text-[11px] sm:grid-cols-2">
               <PropRow label="Client">{project.client_name || "Internal"}</PropRow>
               <PropRow label="Lead">{nameOf(project.created_by)}</PropRow>
               <PropRow label="Priority">
-                {priorityLabel ? <Chip tone={priorityLabel === "high" ? "destructive" : priorityLabel === "medium" ? "warning" : "muted"}>{priorityLabel}</Chip> : <span className="text-muted-foreground">—</span>}
+                {priorityLabel ? <Chip tone={priorityLabel === "high" ? "destructive" : priorityLabel === "medium" ? "warning" : "muted"}>{priorityLabel}</Chip> : <span className="text-muted-foreground">â€”</span>}
               </PropRow>
               <PropRow label="Team"><AvatarStack ids={members.map((m) => m.user_id)} nameOf={nameOf} max={5} /></PropRow>
-              <PropRow label="Timeframe"><span>{project.start_date || "—"} → {project.end_date || "Open"}</span></PropRow>
+              <PropRow label="Timeframe"><span>{project.start_date || "â€”"} â†’ {project.end_date || "Open"}</span></PropRow>
               <PropRow label="Files"><span>{visibleFiles.length} visible of {files.length} attached</span></PropRow>
             </div>
           </div>
@@ -565,10 +565,10 @@ export default function ProjectDetail() {
               {/* Progress trend */}
               <div className="rounded-lg border border-border bg-card p-4">
                 <div className="mb-3 flex items-center justify-between gap-3">
-                  <h3 className="text-[12px] font-medium">Completed · last 14 days</h3>
+                  <h3 className="text-[12px] font-medium">Completed Â· last 14 days</h3>
                   <span className="text-[10px] text-muted-foreground">
                     {overdue.length ? (
-                      <>Max delay <span className="font-medium text-[hsl(var(--destructive))]">{maxDelay}d</span> · Avg {avgDelay}d</>
+                      <>Max delay <span className="font-medium text-[hsl(var(--destructive))]">{maxDelay}d</span> Â· Avg {avgDelay}d</>
                     ) : (
                       "No overdue tasks"
                     )}
@@ -686,7 +686,7 @@ export default function ProjectDetail() {
               </div>
             </div>
 
-            {/* RIGHT RAIL — quiet, secondary */}
+            {/* RIGHT RAIL â€” quiet, secondary */}
             <div className="space-y-4">
               <div className="rounded-lg border border-border bg-card p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -736,7 +736,7 @@ export default function ProjectDetail() {
                       <div key={f.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-muted/60">
                         <div className="min-w-0">
                           <div className="truncate text-[12px]">{f.file_name}</div>
-                          <div className="text-[10px] text-muted-foreground">v{f.version} · {(f.file_size / 1024).toFixed(0)} KB</div>
+                          <div className="text-[10px] text-muted-foreground">v{f.version} Â· {(f.file_size / 1024).toFixed(0)} KB</div>
                         </div>
                         <button onClick={() => openPreview(f)} className="text-muted-foreground hover:text-primary" title="View in app"><Eye className="h-3.5 w-3.5" /></button>
                       </div>
@@ -841,10 +841,10 @@ export default function ProjectDetail() {
       {/* ========================= DOCS ========================= */}
         <TabsContent value="docs" className="mt-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] text-muted-foreground">Project documents — architecture, diagrams, specs, proposals, and more. Click a document to open/view it.</p>
+            <p className="text-[11px] text-muted-foreground">Project documents â€” architecture, diagrams, specs, proposals, and more. Click a document to open/view it.</p>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1.5" disabled={uploading} onClick={() => document.getElementById("project-doc-input")?.click()}>
-                <Upload className="h-3 w-3" /> {uploading ? "Uploading…" : "Upload document"}
+                <Upload className="h-3 w-3" /> {uploading ? "Uploadingâ€¦" : "Upload document"}
               </Button>
               <input id="project-doc-input" type="file" multiple className="hidden" onChange={(e) => Array.from(e.target.files || []).forEach((f) => upload(f))} />
             </div>
@@ -864,7 +864,7 @@ export default function ProjectDetail() {
                       {f.visibility === "project" && <span className="text-[10px] text-muted-foreground">shared</span>}
                     </div>
                     <div className="truncate text-[10px] text-muted-foreground">
-                      {(f.file_size / 1024).toFixed(0)} KB · {nameOf(f.uploaded_by)} · {new Date(f.created_at).toLocaleDateString()}
+                      {(f.file_size / 1024).toFixed(0)} KB Â· {nameOf(f.uploaded_by)} Â· {new Date(f.created_at).toLocaleDateString()}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiList, apiCreate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Plus, Search, ArrowRight, FolderKanban } from "lucide-react";
 import { initials } from "@/hooks/use-workplace";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 
 type Client = Tables<"clients">;
@@ -220,7 +220,7 @@ export default function Clients() {
                   </div>
                   <div className="truncate text-[11px] text-muted-foreground">
                     {c.contact_person || "No contact"}
-                    {c.contact_email ? ` · ${c.contact_email}` : ""}
+                    {c.contact_email ? ` Â· ${c.contact_email}` : ""}
                   </div>
                   {counts[c.id]?.total ? (
                     <div className="mt-1 flex flex-wrap items-center gap-1">

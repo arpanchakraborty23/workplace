@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory } from "@/hooks/use-workplace";
 import { useTasksBundle } from "@/hooks/use-tasks-bundle";
 import { PageShell, Chip, EmptyState, StatCard, KpiStrip } from "@/components/workplace/PageShell";
 import { FolderKanban } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAnalytics } from "@/hooks/use-analytics";
@@ -144,10 +144,10 @@ export default function Projects() {
   const analyticsHeader = isEmployee ? null : (
     <KpiStrip
       cells={[
-        <StatCard key="total" label="Total Projects" value={analytics ? analytics.kpis.total_projects : "—"} />,
-        <StatCard key="active" label="Active" value={analytics ? analytics.kpis.active_projects : "—"} tone="success" />,
-        <StatCard key="completed" label="Completed" value={analytics ? analytics.kpis.completed_projects : "—"} tone="info" />,
-        <StatCard key="overdue" label="Overdue Tasks" value={analytics ? analytics.kpis.overdue_tasks : "—"} tone="destructive" />,
+        <StatCard key="total" label="Total Projects" value={analytics ? analytics.kpis.total_projects : "â€”"} />,
+        <StatCard key="active" label="Active" value={analytics ? analytics.kpis.active_projects : "â€”"} tone="success" />,
+        <StatCard key="completed" label="Completed" value={analytics ? analytics.kpis.completed_projects : "â€”"} tone="info" />,
+        <StatCard key="overdue" label="Overdue Tasks" value={analytics ? analytics.kpis.overdue_tasks : "â€”"} tone="destructive" />,
       ]}
     />
   );
@@ -192,12 +192,12 @@ export default function Projects() {
               <h2 className="text-[14px] font-semibold">{selected.name}</h2>
               <Chip tone={statusTone(selected.status)}>{selected.status}</Chip>
               {selected.priority && <span className="text-[10px] text-muted-foreground">Priority: {selected.priority}</span>}
-              <Link to={`/projects/${selected.id}`} className="text-[11px] text-primary hover:underline">Open detail →</Link>
+              <Link to={`/projects/${selected.id}`} className="text-[11px] text-primary hover:underline">Open detail â†’</Link>
             </div>
             <ViewSwitcher view={taskView} onChange={setTaskView} />
           </div>
           {bundleLoading ? (
-            <div className="text-[12px] text-muted-foreground">Loading tasks…</div>
+            <div className="text-[12px] text-muted-foreground">Loading tasksâ€¦</div>
           ) : (
             <>
               {taskView === "board" && <BoardView bundle={bundle} callbacks={taskHandlers} activeTaskId={activeTaskId} />}

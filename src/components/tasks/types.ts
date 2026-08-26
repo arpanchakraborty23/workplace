@@ -1,4 +1,4 @@
-import type { Tables } from "@/integrations/supabase/types";
+﻿import type { Tables } from "@/lib/db-types";
 
 export interface Profile {
   id: string;

@@ -24,6 +24,7 @@ import {
   BreadcrumbPage,
 } from "@/components/ui/breadcrumb";
 import { Search, Video, Bell, LogOut } from "lucide-react";
+import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 
 function useBreadcrumbs() {
   const location = useLocation();
@@ -74,12 +75,11 @@ export function AppTopBar() {
   useEffect(() => {
     if (!user) return;
     const fetchNotifs = async () => {
-      const { data } = await (await import("@/integrations/supabase/client")).supabase
-        .from("notifications")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(20);
+      const data = await apiList<any>("notifications", buildQuery({
+        eq__user_id: user.id,
+        order: "created_at.desc",
+        limit: 20,
+      }));
       const rows = (data as any[]) || [];
       // Always sync local state so unread badge reflects reality (empty => caught up)
       setNotifs(rows.map((n: any) => ({
@@ -190,8 +190,7 @@ export function AppTopBar() {
                 onClick={async () => {
                   // Mark all read in DB + local
                   if (user) {
-                    const { supabase } = await import("@/integrations/supabase/client");
-                    await supabase.from("notifications").update({ is_read: true }).eq("user_id", user.id).eq("is_read", false);
+                    await apiUpdate("notifications", `eq__user_id=${user.id}&eq__is_read=false`, { is_read: true }).catch(() => {});
                   }
                   setNotifs((prev) => prev.map((n) => ({ ...n, unread: false, is_read: true })));
                 }}
@@ -210,8 +209,7 @@ export function AppTopBar() {
                       onClick={async () => {
                         // In-app click: mark read + navigate if link
                         if ((n as any).unread && user) {
-                          const { supabase } = await import("@/integrations/supabase/client");
-                          await supabase.from("notifications").update({ is_read: true }).eq("id", n.id);
+                          await apiUpdate("notifications", `eq__id=${n.id}`, { is_read: true }).catch(() => {});
                           setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, unread: false, is_read: true } : x)));
                         }
                         if ((n as any).link) navigate((n as any).link);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, fmtTime, todayISO } from "@/hooks/use-workplace";
@@ -6,7 +6,7 @@ import { PageShell, StatCard, SectionCard, Chip, EmptyState } from "@/components
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LogIn, LogOut, CalendarCheck, Clock, Home as HomeIcon, Download } from "lucide-react";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 
 type Row = Tables<"attendance">;
 
@@ -161,7 +161,7 @@ export default function Attendance() {
                     {who !== "me" && <td>{nameOf(r.user_id)}</td>}
                     <td>{fmtTime(r.check_in)}</td>
                     <td>{fmtTime(r.check_out)}</td>
-                    <td>{hours(r) ? hours(r).toFixed(1) : "—"}</td>
+                    <td>{hours(r) ? hours(r).toFixed(1) : "â€”"}</td>
                     <td className="capitalize text-muted-foreground">{r.work_mode}</td>
                     <td><Chip tone={statusTone(r.status)}>{r.status}</Chip></td>
                   </tr>

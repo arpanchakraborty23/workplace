@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { AppLayout } from "@/components/AppLayout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory } from "@/hooks/use-workplace";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
   User, Building2, Users, Bell, Settings as SettingsIcon,
@@ -18,9 +17,11 @@ import {
   CalendarDays as CalendarDaysIcon, Plus
 } from "lucide-react";
 import { apiList, apiUpdate, apiDelete, buildQuery, getToken } from "@/lib/api";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables } from "@/lib/db-types";
 
-// ─── Profile Tab ────────────────────────────────────────────────────────────────
+const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+
+// â”€â”€â”€ Profile Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function ProfileTab() {
   const { user, profile, refreshProfile } = useAuth();
@@ -84,7 +85,7 @@ function ProfileTab() {
   const handleChangePassword = async () => {
     if (!newPassword || newPassword.length < 6) { toast({ title: "Error", description: "Password must be at least 6 characters.", variant: "destructive" }); return; }
     setChangingPassword(true);
-    // Prefer backend reset (Resend) if available — dict-driven fallback
+    // Prefer backend reset (Resend) if available â€” dict-driven fallback
     const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
     try {
       const sess = await supabase.auth.getSession();
@@ -98,7 +99,7 @@ function ProfileTab() {
         const data = await res.json();
         if (res.ok) {
           setChangingPassword(false);
-          toast({ title: "Password updated — reset email sent via Resend" });
+          toast({ title: "Password updated â€” reset email sent via Resend" });
           setNewPassword("");
           return;
         }
@@ -149,7 +150,7 @@ function ProfileTab() {
         <p className="text-[12px] text-muted-foreground font-medium mb-3">Change Password</p>
         <div className="max-w-xs space-y-1">
           <Label className="text-[12px]">New Password</Label>
-          <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="••••••••" className="h-8 text-[13px]" />
+          <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" className="h-8 text-[13px]" />
         </div>
         <Button onClick={handleChangePassword} disabled={changingPassword} variant="outline" size="sm" className="h-7 text-[12px] mt-3">
           {changingPassword && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Update Password
@@ -159,7 +160,7 @@ function ProfileTab() {
   );
 }
 
-// ─── Company Tab ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Company Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function CompanyTab() {
   const { user } = useAuth();
@@ -170,21 +171,32 @@ function CompanyTab() {
 
   useEffect(() => {
     if (!user) return;
-    supabase.from("company_settings").select("*").eq("user_id", user.id).maybeSingle().then(({ data }) => {
+    apiList<any>("company_settings", buildQuery({ eq__user_id: user.id }), true).then((data: any) => {
       if (data) { setForm({ company_name: data.company_name || "", company_website: data.company_website || "", industry: data.industry || "", company_size: data.company_size || "", address: data.address || "", phone: data.phone || "" }); setExistingId(data.id); }
       setLoading(false);
-    });
+    }).catch(() => setLoading(false));
   }, [user]);
 
   const handleSave = async () => {
     if (!user) return;
     setSaving(true);
-    if (existingId) {
-      const { error } = await supabase.from("company_settings").update(form).eq("id", existingId);
-      if (error) toast({ title: "Error", description: error.message, variant: "destructive" }); else toast({ title: "Company settings saved" });
-    } else {
-      const { data, error } = await supabase.from("company_settings").insert({ ...form, user_id: user.id }).select().single();
-      if (error) toast({ title: "Error", description: error.message, variant: "destructive" }); else { setExistingId(data.id); toast({ title: "Company settings created" }); }
+    try {
+      const t = getToken();
+      const headers = { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) };
+      let res: Response;
+      if (existingId) {
+        res = await fetch(`${API}/api/g/company_settings?eq__id=${existingId}`, { method: "PATCH", headers, body: JSON.stringify(form) });
+      } else {
+        res = await fetch(`${API}/api/g/company_settings`, { method: "POST", headers, body: JSON.stringify({ ...form, user_id: user.id }) });
+      }
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Save failed");
+      if (!existingId) {
+        const created = await res.json();
+        setExistingId(created?.id || null);
+      }
+      toast({ title: existingId ? "Company settings saved" : "Company settings created" });
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Save failed", variant: "destructive" });
     }
     setSaving(false);
   };
@@ -213,7 +225,7 @@ function CompanyTab() {
   );
 }
 
-// ─── Team Tab ── admin creates accounts (username + password), assigns a role & reporting manager.
+// â”€â”€â”€ Team Tab â”€â”€ admin creates accounts (username + password), assigns a role & reporting manager.
 
 const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", label: "Team Lead" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
 
@@ -255,7 +267,7 @@ function TeamTab() {
     // Dict-driven: prefer backend invite (Resend) with fallback to mock
     const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
     const token = (supabase as any).auth?.getSession ? (await supabase.auth.getSession()).data?.session?.access_token : null;
-    // Try backend invite (new path) — sends Resend email
+    // Try backend invite (new path) â€” sends Resend email
     try {
       const res = await fetch(`${apiUrl}/api/auth/invite`, {
         method: "POST",
@@ -264,7 +276,7 @@ function TeamTab() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Invite failed");
-      toast({ title: "Account created & invite sent", description: `${fullName} (${role}) — email via Resend.` });
+      toast({ title: "Account created & invite sent", description: `${fullName} (${role}) â€” email via Resend.` });
       setSending(false);
       resetForm();
       await reload();
@@ -282,7 +294,7 @@ function TeamTab() {
         await supabase.from("user_roles").insert({ user_id: created.user_id, role: role as any });
       }
       setSending(false);
-      toast({ title: "Account created", description: `${fullName} (${role}) added (mock — no email sent). Set VITE_API_URL + RESEND_API_KEY for real email.` });
+      toast({ title: "Account created", description: `${fullName} (${role}) added (mock â€” no email sent). Set VITE_API_URL + RESEND_API_KEY for real email.` });
       resetForm();
       await reload();
       fetchData();
@@ -379,7 +391,7 @@ function TeamTab() {
       )}
 
       <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Team Members · {members.length}</p>
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Team Members Â· {members.length}</p>
         <div className="space-y-1">
           {members.map((m: any) => (
             <div key={m.user_id} className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-muted/30">
@@ -405,7 +417,7 @@ function TeamTab() {
   );
 }
 
-// ─── Email Tab ──────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Email Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function EmailTab() {
   const { user } = useAuth();
@@ -472,7 +484,7 @@ function EmailTab() {
   );
 }
 
-// ─── General Tab ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ General Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function GeneralTab() {
   const [theme, setThemeState] = useState<string>(() => {
@@ -523,9 +535,131 @@ function GeneralTab() {
   );
 }
 
-// ─── Main Settings Page ─────────────────────────────────────────────────────────
+// â”€â”€â”€ Main Settings Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+// â”€â”€â”€ Leave Policy & Holidays Tab (admin) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+function LeaveAdminTab() {
+  const [types, setTypes] = useState<Tables<"leave_types">[]>([]);
+  const [holidays, setHolidays] = useState<Tables<"company_holidays">[]>([]);
+  const [quotas, setQuotas] = useState<Record<string, number>>({});
+  const [hName, setHName] = useState("");
+  const [hDate, setHDate] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const load = async () => {
+    try {
+      const [t, h] = await Promise.all([
+        apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })),
+        apiList<Tables<"company_holidays">>("company_holidays", buildQuery({ order: "date.asc" })),
+      ]);
+      setTypes(t || []);
+      setQuotas(Object.fromEntries((t || []).map((x) => [x.id, Number(x.default_annual_quota)])));
+      setHolidays(h || []);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  const saveQuota = async (id: string) => {
+    try {
+      await apiUpdate("leave_types", `eq__id=${id}`, { default_annual_quota: Number(quotas[id]) || 0 });
+      toast({ title: "Quota updated â€” applies to newly provisioned balances" });
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Update failed", variant: "destructive" });
+    }
+  };
+
+  const addHoliday = async () => {
+    if (!hName.trim() || !hDate) return toast({ title: "Name and date required", variant: "destructive" });
+    try {
+      const t = getToken();
+      const res = await fetch(`${API}/api/g/company_holidays`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        body: JSON.stringify({ name: hName.trim(), date: hDate }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Failed");
+      setHName(""); setHDate("");
+      toast({ title: "Holiday added â€” visible on everyone's calendar" });
+      load();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Failed to add holiday", variant: "destructive" });
+    }
+  };
+
+  const delHoliday = async (id: string) => {
+    try {
+      await apiDelete("company_holidays", `eq__id=${id}`);
+      setHolidays((h) => h.filter((x) => x.id !== id));
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Delete failed", variant: "destructive" });
+    }
+  };
+
+  if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
+
+  return (
+    <div className="px-4 md:px-6 py-4 space-y-6 max-w-xl">
+      <div>
+        <p className="text-[12px] text-muted-foreground font-medium mb-1">Leave policy</p>
+        <p className="text-[11px] text-muted-foreground mb-3">Yearly quota per type. Fresh balance every calendar year; changes apply to balances created after saving.</p>
+        <div className="space-y-2">
+          {types.map((t) => (
+            <div key={t.id} className="flex items-center justify-between gap-2 rounded-md border border-border p-2.5">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium truncate">{t.name}</p>
+                <p className="text-[10px] text-muted-foreground">{t.is_paid ? "Paid" : "Unpaid"}</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  type="number"
+                  min={0}
+                  className="h-7 w-16 text-[12px]"
+                  value={quotas[t.id] ?? Number(t.default_annual_quota)}
+                  onChange={(e) => setQuotas({ ...quotas, [t.id]: Number(e.target.value) })}
+                />
+                <span className="text-[11px] text-muted-foreground">/ yr</span>
+                <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => saveQuota(t.id)}>Save</Button>
+              </div>
+            </div>
+          ))}
+          {types.length === 0 && <p className="text-[12px] text-muted-foreground">No leave types yet.</p>}
+        </div>
+      </div>
+
+      <div>
+        <p className="text-[12px] text-muted-foreground font-medium mb-1">Company holidays</p>
+        <p className="text-[11px] text-muted-foreground mb-3">Shown on every employee's calendar.</p>
+        <div className="flex gap-2 mb-3">
+          <Input className="h-8 flex-1 text-[12px]" placeholder="Diwali" value={hName} onChange={(e) => setHName(e.target.value)} />
+          <Input type="date" className="h-8 w-40 text-[12px]" value={hDate} onChange={(e) => setHDate(e.target.value)} />
+          <Button size="sm" className="h-8 gap-1 text-[12px]" onClick={addHoliday}><Plus className="h-3.5 w-3.5" /> Add</Button>
+        </div>
+        <div className="space-y-1">
+          {holidays.length === 0 ? (
+            <p className="text-[12px] text-muted-foreground">No holidays configured.</p>
+          ) : (
+            holidays.map((h) => (
+              <div key={h.id} className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5">
+                <CalendarDaysIcon className="h-3.5 w-3.5 shrink-0 text-warning" />
+                <span className="text-[12px] font-medium">{h.name}</span>
+                <span className="ml-auto text-[11px] text-muted-foreground">{h.date}</span>
+                <button aria-label={`Delete ${h.name}`} className="shrink-0 rounded p-1 text-muted-foreground/60 hover:bg-destructive/10 hover:text-destructive" onClick={() => delHoliday(h.id)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function Settings() {
+  const { isAdmin } = useAuth();
   return (
     <AppLayout>
       <div className="flex flex-col h-full">
@@ -552,6 +686,11 @@ export default function Settings() {
                 <TabsTrigger value="general" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <SettingsIcon className="h-3.5 w-3.5" /> General
                 </TabsTrigger>
+                {isAdmin && (
+                  <TabsTrigger value="leave" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <CalendarDaysIcon className="h-3.5 w-3.5" /> Leave & Holidays
+                  </TabsTrigger>
+                )}
               </TabsList>
             </div>
 
@@ -561,6 +700,7 @@ export default function Settings() {
               <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>
               <TabsContent value="email" className="m-0"><EmailTab /></TabsContent>
               <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
+              {isAdmin && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
             </div>
           </Tabs>
         </div>
