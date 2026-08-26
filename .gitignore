@@ -41,3 +41,4 @@ backend/dev.db
 .pytest_cache/
 alembic/__pycache__/
 .playwright-mcp
+.lovable
