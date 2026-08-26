@@ -42,3 +42,4 @@ backend/dev.db
 alembic/__pycache__/
 .playwright-mcp
 .lovable
+.agents

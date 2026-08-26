@@ -9,7 +9,6 @@ import { initials } from "@/hooks/use-workplace";
 import MeetingRoom from "@/components/meetings/MeetingRoom";
 import { toast } from "sonner";
 
-const TOKEN_SERVER_URL = (import.meta.env.VITE_TOKEN_SERVER_URL as string) || "http://localhost:7881";
 const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
 export function sanitizeRoom(name: string): string {
@@ -63,12 +62,7 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
           data = { token: j.participant_token, url: j.server_url, room: j.room };
         }
       } catch {}
-      if (!data) {
-        const identity = encodeURIComponent("guest");
-        const res = await fetch(`${TOKEN_SERVER_URL}/token?room=${encodeURIComponent(room)}&identity=${identity}&name=Guest`);
-        data = await res.json();
-        if (!res.ok || !data.token) throw new Error(data.error || "Failed to get token");
-      }
+      if (!data) throw new Error("Failed to get LiveKit token — is the backend running?");
       setSession({ token: data.token, url: data.url || data.server_url, roomName: room });
       setMinimized(false);
     } catch (err) {
