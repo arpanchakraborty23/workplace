@@ -51,8 +51,9 @@ jobs:
         run: |
           docker build \
             --pull \
+            -f backend/Dockerfile \
             -t ${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${{ github.event.workflow_run.head_sha }} \
-            .
+            backend
 
       - name: Push image
         run: |
