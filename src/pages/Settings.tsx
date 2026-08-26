@@ -12,16 +12,17 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory } from "@/hooks/use-workplace";
 import { toast } from "@/hooks/use-toast";
 import {
-  User, Building2, Users, Bell, Settings as SettingsIcon,
+  User, Users, Bell, Settings as SettingsIcon,
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
-  CalendarDays as CalendarDaysIcon, Plus
+  CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
+  Globe, Moon, Sun
 } from "lucide-react";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
 
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
-// â”€â”€â”€ Profile Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Profile Tab ───────────────────────────────────────────────────
 
 function ProfileTab() {
   const { user, profile, refreshProfile } = useAuth();
@@ -59,8 +60,6 @@ function ProfileTab() {
     const filePath = `${user.id}/avatar.${fileExt}`;
     try {
       await apiUpload("avatars", file, filePath);
-      // Store the storage path; images render as initial-fallbacks until a
-      // public-URL endpoint exists (signed URLs need auth headers on <img>).
       await apiUpdate("profiles", `eq__user_id=${user.id}`, { avatar_url: filePath });
       toast({ title: "Avatar updated" });
       await refreshProfile();
@@ -92,7 +91,6 @@ function ProfileTab() {
   const handleChangePassword = async () => {
     if (!newPassword || newPassword.length < 6) { toast({ title: "Error", description: "Password must be at least 6 characters.", variant: "destructive" }); return; }
     setChangingPassword(true);
-    // Prefer backend reset (Resend) if available â€” dict-driven fallback
     const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
     try {
       const token = getToken();
@@ -105,13 +103,12 @@ function ProfileTab() {
         const data = await res.json();
         if (res.ok) {
           setChangingPassword(false);
-          toast({ title: "Password updated \u2014 reset email sent via Resend" });
+          toast({ title: "Password updated" });
           setNewPassword("");
           return;
         }
       }
     } catch {}
-    // No client-side fallback — password changes go through the backend only
     setChangingPassword(false);
     try {
       await apiUpdatePassword(newPassword);
@@ -161,7 +158,7 @@ function ProfileTab() {
         <p className="text-[12px] text-muted-foreground font-medium mb-3">Change Password</p>
         <div className="max-w-xs space-y-1">
           <Label className="text-[12px]">New Password</Label>
-          <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" className="h-8 text-[13px]" />
+          <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Enter new password" className="h-8 text-[13px]" />
         </div>
         <Button onClick={handleChangePassword} disabled={changingPassword} variant="outline" size="sm" className="h-7 text-[12px] mt-3">
           {changingPassword && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Update Password
@@ -171,77 +168,12 @@ function ProfileTab() {
   );
 }
 
-// â”€â”€â”€ Company Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-function CompanyTab() {
-  const { user } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ company_name: "", company_website: "", industry: "", company_size: "", address: "", phone: "" });
-  const [existingId, setExistingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!user) return;
-    apiList<any>("company_settings", buildQuery({ eq__user_id: user.id }), true).then((data: any) => {
-      if (data) { setForm({ company_name: data.company_name || "", company_website: data.company_website || "", industry: data.industry || "", company_size: data.company_size || "", address: data.address || "", phone: data.phone || "" }); setExistingId(data.id); }
-      setLoading(false);
-    }).catch(() => setLoading(false));
-  }, [user]);
-
-  const handleSave = async () => {
-    if (!user) return;
-    setSaving(true);
-    try {
-      const t = getToken();
-      const headers = { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) };
-      let res: Response;
-      if (existingId) {
-        res = await fetch(`${API}/api/g/company_settings?eq__id=${existingId}`, { method: "PATCH", headers, body: JSON.stringify(form) });
-      } else {
-        res = await fetch(`${API}/api/g/company_settings`, { method: "POST", headers, body: JSON.stringify({ ...form, user_id: user.id }) });
-      }
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Save failed");
-      if (!existingId) {
-        const created = await res.json();
-        setExistingId(created?.id || null);
-      }
-      toast({ title: existingId ? "Company settings saved" : "Company settings created" });
-    } catch (e: any) {
-      toast({ title: "Error", description: e?.message || "Save failed", variant: "destructive" });
-    }
-    setSaving(false);
-  };
-
-  const update = (key: string, value: string) => setForm(prev => ({ ...prev, [key]: value }));
-
-  if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
-
-  return (
-    <div className="px-4 md:px-6 py-4">
-      <p className="text-[12px] text-muted-foreground font-medium mb-3">Company Information</p>
-      <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
-        <div className="space-y-1"><Label className="text-[12px]">Company Name</Label><Input value={form.company_name} onChange={(e) => update("company_name", e.target.value)} placeholder="Acme Inc." className="h-8 text-[13px]" /></div>
-        <div className="space-y-1"><Label className="text-[12px]">Website</Label><Input value={form.company_website} onChange={(e) => update("company_website", e.target.value)} placeholder="https://acme.com" className="h-8 text-[13px]" /></div>
-        <div className="space-y-1"><Label className="text-[12px]">Industry</Label>
-          <Select value={form.industry} onValueChange={(v) => update("industry", v)}><SelectTrigger className="h-8 text-[13px]"><SelectValue placeholder="Select" /></SelectTrigger><SelectContent>{["Technology","Healthcare","Finance","Education","Retail","Manufacturing","Other"].map(i => <SelectItem key={i} value={i.toLowerCase()}>{i}</SelectItem>)}</SelectContent></Select></div>
-        <div className="space-y-1"><Label className="text-[12px]">Company Size</Label>
-          <Select value={form.company_size} onValueChange={(v) => update("company_size", v)}><SelectTrigger className="h-8 text-[13px]"><SelectValue placeholder="Select" /></SelectTrigger><SelectContent>{["1-10","11-50","51-200","201-500","501-1000","1000+"].map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select></div>
-        <div className="space-y-1 sm:col-span-2"><Label className="text-[12px]">Address</Label><Input value={form.address} onChange={(e) => update("address", e.target.value)} placeholder="123 Main St" className="h-8 text-[13px]" /></div>
-        <div className="space-y-1"><Label className="text-[12px]">Phone</Label><Input value={form.phone} onChange={(e) => update("phone", e.target.value)} placeholder="+1 (555) 000-0000" className="h-8 text-[13px]" /></div>
-      </div>
-      <Button onClick={handleSave} disabled={saving} size="sm" className="h-7 text-[12px] mt-3">
-        {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save
-      </Button>
-    </div>
-  );
-}
-
-// â”€â”€â”€ Team Tab â”€â”€ admin creates accounts (username + password), assigns a role & reporting manager.
+// ─── Team Tab (admin only) ────────────────────────────────────────
 
 const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", label: "Team Lead" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
 
 function TeamTab() {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const { people, reload } = useDirectory();
   const [members, setMembers] = useState<any[]>([]);
   const [invitations, setInvitations] = useState<any[]>([]);
@@ -249,7 +181,6 @@ function TeamTab() {
   const [inviteRole, setInviteRole] = useState<string>("employee");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  // Account-creation form fields.
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -257,6 +188,7 @@ function TeamTab() {
   const [managerId, setManagerId] = useState<string>("");
   const [department, setDepartment] = useState("");
   const [designation, setDesignation] = useState("");
+  const [blockingUserId, setBlockingUserId] = useState<string | null>(null);
 
   const fetchData = async () => {
     const { data } = await apiRpc<any>("get_team_members");
@@ -276,10 +208,8 @@ function TeamTab() {
       return toast({ title: "Missing fields", description: "Full name, email, and password are required.", variant: "destructive" });
     }
     setSending(true);
-    // Dict-driven: prefer backend invite (Resend) with fallback to mock
     const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
     const token = getToken();
-    // Try backend invite (new path) â€” sends Resend email
     try {
       const res = await fetch(`${apiUrl}/api/auth/invite`, {
         method: "POST",
@@ -288,7 +218,7 @@ function TeamTab() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Invite failed");
-      toast({ title: "Account created & invite sent", description: `${fullName} (${role}) â€” email via Resend.` });
+      toast({ title: "Account created", description: `${fullName} (${role})` });
       setSending(false);
       resetForm();
       await reload();
@@ -335,6 +265,34 @@ function TeamTab() {
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Revoke failed", variant: "destructive" });
     }
+  };
+
+  const handleBlockUser = async (userId: string, currentlyBlocked: boolean) => {
+    if (!isAdmin) return;
+    const action = currentlyBlocked ? "unblock" : "block";
+    if (!currentlyBlocked) {
+      // Confirm before blocking
+      const target = members.find((m: any) => m.user_id === userId);
+      const confirmed = window.confirm(`Are you sure you want to ${action} ${target?.full_name || "this user"}? They will no longer be visible in the system.`);
+      if (!confirmed) return;
+    }
+    setBlockingUserId(userId);
+    try {
+      const t = getToken();
+      const res = await fetch(`${API}/api/auth/block-user`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        body: JSON.stringify({ user_id: userId, blocked: !currentlyBlocked }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Action failed");
+      toast({ title: `User ${action}ed`, description: `${data.action}` });
+      await reload();
+      fetchData();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Action failed", variant: "destructive" });
+    }
+    setBlockingUserId(null);
   };
 
   if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
@@ -407,23 +365,41 @@ function TeamTab() {
       )}
 
       <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Team Members Â· {members.length}</p>
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Team Members &middot; {members.length}</p>
         <div className="space-y-1">
           {members.map((m: any) => (
             <div key={m.user_id} className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-muted/30">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <Avatar className="h-5 w-5">
                   <AvatarImage src={m.avatar_url || ""} />
                   <AvatarFallback className="text-2xs">{(m.full_name || "?").split(" ").map((n: string) => n[0]).join("").toUpperCase().slice(0, 2)}</AvatarFallback>
                 </Avatar>
-                <span className="text-[13px] font-medium">{m.full_name || "Unnamed"}</span>
-                <span className="text-[12px] text-muted-foreground">{m.job_title || m.role || ""}</span>
+                <span className="text-[13px] font-medium truncate">{m.full_name || "Unnamed"}</span>
+                <span className="text-[12px] text-muted-foreground truncate hidden sm:inline">{m.job_title || m.role || ""}</span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <Badge variant="outline" className="text-[10px] h-4 px-1 gap-0.5">
                   <Shield className="h-2.5 w-2.5" />{m.role}
                 </Badge>
                 {m.user_id === user?.id && <Badge variant="secondary" className="text-[10px] h-4 px-1">You</Badge>}
+                {isAdmin && m.user_id !== user?.id && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                    onClick={() => handleBlockUser(m.user_id, m.blocked)}
+                    disabled={blockingUserId === m.user_id}
+                    title={m.blocked ? "Unblock user" : "Block user"}
+                  >
+                    {blockingUserId === m.user_id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : m.blocked ? (
+                      <Unlock className="h-3 w-3" />
+                    ) : (
+                      <Ban className="h-3 w-3" />
+                    )}
+                  </Button>
+                )}
               </div>
             </div>
           ))}
@@ -433,7 +409,7 @@ function TeamTab() {
   );
 }
 
-// â”€â”€â”€ Email Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Email Tab ─────────────────────────────────────────────────────
 
 function EmailTab() {
   const { user } = useAuth();
@@ -475,11 +451,11 @@ function EmailTab() {
   const togglePref = (key: keyof typeof prefs) => setPrefs(p => ({ ...p, [key]: !p[key] }));
 
   const items = [
-    { key: "email_on_new_bug" as const, label: "New Bug Reported" },
-    { key: "email_on_assignment" as const, label: "Bug Assigned to You" },
+    { key: "email_on_new_bug" as const, label: "New Task Reported" },
+    { key: "email_on_assignment" as const, label: "Task Assigned to You" },
     { key: "email_on_status_change" as const, label: "Status Changes" },
     { key: "email_on_comment" as const, label: "New Comments" },
-    { key: "email_on_sla_breach" as const, label: "SLA Breach Warning" },
+    { key: "email_on_sla_breach" as const, label: "Deadline Warning" },
     { key: "daily_digest" as const, label: "Daily Digest" },
   ];
 
@@ -509,19 +485,46 @@ function EmailTab() {
   );
 }
 
-// â”€â”€â”€ General Tab â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── General Tab ───────────────────────────────────────────────────
 
 function GeneralTab() {
   const [theme, setThemeState] = useState<string>(() => {
     if (typeof window !== "undefined") return document.documentElement.classList.contains("dark") ? "dark" : "light";
     return "dark";
   });
+  const [language, setLanguage] = useState(() => localStorage.getItem("mk_lang") || "en");
+  const [timezone, setTimezone] = useState(() => localStorage.getItem("mk_tz") || "Asia/Kolkata");
+  const [dateFormat, setDateFormat] = useState(() => localStorage.getItem("mk_date_format") || "dd MMM yyyy");
+  const [compactMode, setCompactMode] = useState(() => localStorage.getItem("mk_compact") === "true");
+  const [saving, setSaving] = useState(false);
 
   const toggleTheme = (value: string) => {
     setThemeState(value);
     if (value === "dark") { document.documentElement.classList.add("dark"); localStorage.setItem("theme", "dark"); }
     else { document.documentElement.classList.remove("dark"); localStorage.setItem("theme", "light"); }
   };
+
+  const handleSaveGeneral = async () => {
+    setSaving(true);
+    localStorage.setItem("mk_lang", language);
+    localStorage.setItem("mk_tz", timezone);
+    localStorage.setItem("mk_date_format", dateFormat);
+    localStorage.setItem("mk_compact", String(compactMode));
+    if (compactMode) {
+      document.documentElement.classList.add("compact");
+    } else {
+      document.documentElement.classList.remove("compact");
+    }
+    await new Promise(r => setTimeout(r, 300));
+    toast({ title: "Settings saved" });
+    setSaving(false);
+  };
+
+  const timezones = [
+    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo",
+    "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
+    "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC",
+  ];
 
   return (
     <div className="divide-y divide-border">
@@ -531,38 +534,71 @@ function GeneralTab() {
           <span className="text-[13px]">Theme</span>
           <Select value={theme} onValueChange={toggleTheme}>
             <SelectTrigger className="w-[100px] h-7 text-[12px]"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="light">Light</SelectItem><SelectItem value="dark">Dark</SelectItem></SelectContent>
+            <SelectContent>
+              <SelectItem value="light"><span className="flex items-center gap-1.5"><Sun className="h-3 w-3" /> Light</span></SelectItem>
+              <SelectItem value="dark"><span className="flex items-center gap-1.5"><Moon className="h-3 w-3" /> Dark</span></SelectItem>
+            </SelectContent>
           </Select>
         </div>
-      </div>
-
-      <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Defaults</p>
-        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
-          <div className="space-y-1"><Label className="text-[12px]">Default Severity</Label>
-            <Select defaultValue="medium"><SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="low">Low</SelectItem><SelectItem value="medium">Medium</SelectItem><SelectItem value="high">High</SelectItem><SelectItem value="critical">Critical</SelectItem></SelectContent></Select></div>
-          <div className="space-y-1"><Label className="text-[12px]">Default Environment</Label>
-            <Select defaultValue="production"><SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="production">Production</SelectItem><SelectItem value="staging">Staging</SelectItem><SelectItem value="development">Development</SelectItem><SelectItem value="qa">QA</SelectItem></SelectContent></Select></div>
-        </div>
-      </div>
-
-      <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-destructive font-medium mb-3">Danger Zone</p>
-        <div className="flex items-center justify-between max-w-lg border border-destructive/20 rounded-md p-3">
+        <div className="flex items-center justify-between max-w-lg mt-2">
           <div>
-            <p className="text-[13px] font-medium">Delete Account</p>
-            <p className="text-[12px] text-muted-foreground">Permanently delete your account and all data.</p>
+            <span className="text-[13px]">Compact Mode</span>
+            <p className="text-[11px] text-muted-foreground">Reduce spacing and padding throughout the UI</p>
           </div>
-          <Button variant="destructive" size="sm" disabled className="h-7 text-[12px]">Coming Soon</Button>
+          <Switch checked={compactMode} onCheckedChange={setCompactMode} className="scale-90" />
         </div>
+      </div>
+
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Regional</p>
+        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
+          <div className="space-y-1">
+            <Label className="text-[12px]">Language</Label>
+            <Select value={language} onValueChange={setLanguage}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="hi">Hindi</SelectItem>
+                <SelectItem value="ar">Arabic</SelectItem>
+                <SelectItem value="es">Spanish</SelectItem>
+                <SelectItem value="fr">French</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Time Zone</Label>
+            <Select value={timezone} onValueChange={setTimezone}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {timezones.map(tz => <SelectItem key={tz} value={tz}>{tz.replace(/_/g, " ")}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Date Format</Label>
+            <Select value={dateFormat} onValueChange={setDateFormat}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="dd MMM yyyy">26 Aug 2026</SelectItem>
+                <SelectItem value="dd/MM/yyyy">26/08/2026</SelectItem>
+                <SelectItem value="MM/dd/yyyy">08/26/2026</SelectItem>
+                <SelectItem value="yyyy-MM-dd">2026-08-26</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      <div className="px-4 md:px-6 py-4">
+        <Button onClick={handleSaveGeneral} disabled={saving} size="sm" className="h-7 text-[12px]">
+          {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save Settings
+        </Button>
       </div>
     </div>
   );
 }
 
-// â”€â”€â”€ Main Settings Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-// â”€â”€â”€ Leave Policy & Holidays Tab (admin) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Leave Policy & Holidays Tab (admin) ──────────────────────────
 
 function LeaveAdminTab() {
   const [types, setTypes] = useState<Tables<"leave_types">[]>([]);
@@ -590,7 +626,7 @@ function LeaveAdminTab() {
   const saveQuota = async (id: string) => {
     try {
       await apiUpdate("leave_types", `eq__id=${id}`, { default_annual_quota: Number(quotas[id]) || 0 });
-      toast({ title: "Quota updated â€” applies to newly provisioned balances" });
+      toast({ title: "Quota updated — applies to newly provisioned balances" });
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Update failed", variant: "destructive" });
     }
@@ -607,7 +643,7 @@ function LeaveAdminTab() {
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Failed");
       setHName(""); setHDate("");
-      toast({ title: "Holiday added â€” visible on everyone's calendar" });
+      toast({ title: "Holiday added — visible on everyone's calendar" });
       load();
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Failed to add holiday", variant: "destructive" });
@@ -658,7 +694,7 @@ function LeaveAdminTab() {
         <p className="text-[12px] text-muted-foreground font-medium mb-1">Company holidays</p>
         <p className="text-[11px] text-muted-foreground mb-3">Shown on every employee's calendar.</p>
         <div className="flex gap-2 mb-3">
-          <Input className="h-8 flex-1 text-[12px]" placeholder="Diwali" value={hName} onChange={(e) => setHName(e.target.value)} />
+          <Input className="h-8 flex-1 text-[12px]" placeholder="Holiday name" value={hName} onChange={(e) => setHName(e.target.value)} />
           <Input type="date" className="h-8 w-40 text-[12px]" value={hDate} onChange={(e) => setHDate(e.target.value)} />
           <Button size="sm" className="h-8 gap-1 text-[12px]" onClick={addHoliday}><Plus className="h-3.5 w-3.5" /> Add</Button>
         </div>
@@ -683,6 +719,8 @@ function LeaveAdminTab() {
   );
 }
 
+// ─── Main Settings Page ────────────────────────────────────────────
+
 export default function Settings() {
   const { isAdmin } = useAuth();
   return (
@@ -699,12 +737,11 @@ export default function Settings() {
                 <TabsTrigger value="profile" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <User className="h-3.5 w-3.5" /> Profile
                 </TabsTrigger>
-                <TabsTrigger value="company" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <Building2 className="h-3.5 w-3.5" /> Company
-                </TabsTrigger>
-                <TabsTrigger value="team" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <Users className="h-3.5 w-3.5" /> Team
-                </TabsTrigger>
+                {isAdmin && (
+                  <TabsTrigger value="team" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <Users className="h-3.5 w-3.5" /> Team
+                  </TabsTrigger>
+                )}
                 <TabsTrigger value="email" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <Bell className="h-3.5 w-3.5" /> Notifications
                 </TabsTrigger>
@@ -721,8 +758,7 @@ export default function Settings() {
 
             <div className="flex-1 min-w-0">
               <TabsContent value="profile" className="m-0"><ProfileTab /></TabsContent>
-              <TabsContent value="company" className="m-0"><CompanyTab /></TabsContent>
-              <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>
+              {isAdmin && <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>}
               <TabsContent value="email" className="m-0"><EmailTab /></TabsContent>
               <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
               {isAdmin && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}

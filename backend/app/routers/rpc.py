@@ -11,8 +11,8 @@ router = APIRouter(prefix="/api/rpc", tags=["rpc"])
 async def _get_team_members(db: AsyncSession):
     profiles = (await db.execute(select(Profile))).scalars().all()
     roles = {r.user_id: r.role for r in (await db.execute(select(UserRole))).scalars().all()}
-    # Pydantic shape dict
-    return [{"user_id": p.user_id, "full_name": p.full_name, "avatar_url": p.avatar_url or "", "job_title": p.job_title or p.designation or "", "role": roles.get(p.user_id, "user")} for p in profiles]
+    # Filter out blocked users — nobody should see them
+    return [{"user_id": p.user_id, "full_name": p.full_name, "avatar_url": p.avatar_url or "", "job_title": p.job_title or p.designation or "", "role": roles.get(p.user_id, "user"), "blocked": bool(p.is_blocked)} for p in profiles if not p.is_blocked]
 
 async def _has_role(db: AsyncSession, payload: dict):
     uid = payload.get("_user_id") or payload.get("user_id")

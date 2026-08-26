@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
             # create_all doesn't add columns to existing tables — patch known migrations
             from sqlalchemy import text as _text
             await conn.execute(_text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"))
+            await conn.execute(_text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"))
         logger.info("startup: database tables ready (30 tables incl. audit_logs)")
         # Idempotent default leave types — Casual 12 / Sick 12 per year (admin-editable in Settings)
         try:

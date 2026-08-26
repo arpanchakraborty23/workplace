@@ -11,7 +11,8 @@ export function useDirectory() {
 
   const load = useCallback(async () => {
     const data = await apiList<Profile>("profiles", buildQuery({ order: "full_name.asc" }));
-    setPeople(data || []);
+    // Filter out blocked users — nobody should see them
+    setPeople((data || []).filter((p: any) => !p.is_blocked));
     setLoading(false);
   }, []);
 

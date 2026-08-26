@@ -174,7 +174,7 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
 export function AppSidebar() {
   return (
     <aside className="hidden md:flex flex-col self-start sticky top-0 h-[calc(100vh-1.5rem)] w-52 rounded-xl border border-sidebar-border bg-sidebar overflow-hidden">
-      <div className="flex flex-col flex-1 overflow-hidden">
+      <div className="flex flex-col flex-1 min-h-0">
         <SidebarContent />
       </div>
     </aside>

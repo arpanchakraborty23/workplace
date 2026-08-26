@@ -83,6 +83,10 @@ async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
     account = res.scalars().first()
     if not account or not verify_password(payload.password, account.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    # Check if user is blocked
+    prof_check = (await db.execute(select(Profile).where(Profile.user_id == account.user_id))).scalars().first()
+    if prof_check and prof_check.is_blocked:
+        raise HTTPException(status_code=403, detail="Account has been blocked. Contact your administrator.")
     r = await db.execute(select(UserRole.role).where(UserRole.user_id == account.user_id))
     roles = [row[0] for row in r.all()] or ["user"]
     p = await db.execute(select(Profile).where(Profile.user_id == account.user_id))
@@ -141,3 +145,21 @@ async def reset_password(payload: ResetRequest, db: AsyncSession = Depends(get_d
     await db.commit()
     email_res = _send_email(target_email, "reset", {"name": prof.full_name if prof else target_email, "password": new_pw})
     return {"email": target_email, "email_status": email_res, "generated": not bool(payload.new_password)}
+
+class BlockUserRequest(BaseModel):
+    user_id: str
+    blocked: bool = True
+
+@router.post("/block-user")
+async def block_user(payload: BlockUserRequest, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
+    if "admin" not in cur["roles"]:
+        raise HTTPException(status_code=403, detail="Only admin can block/unblock users")
+    if payload.user_id == cur["user_id"]:
+        raise HTTPException(status_code=400, detail="Cannot block yourself")
+    prof = (await db.execute(select(Profile).where(Profile.user_id == payload.user_id))).scalars().first()
+    if not prof:
+        raise HTTPException(status_code=404, detail="User not found")
+    prof.is_blocked = payload.blocked
+    await db.commit()
+    action = "blocked" if payload.blocked else "unblocked"
+    return {"ok": True, "user_id": payload.user_id, "action": action}

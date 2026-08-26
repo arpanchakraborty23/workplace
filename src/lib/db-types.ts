@@ -895,6 +895,7 @@ export type Database = {
           employment_type: string | null
           full_name: string
           id: string
+          is_blocked: boolean
           job_title: string | null
           join_date: string | null
           manager_id: string | null
@@ -911,6 +912,7 @@ export type Database = {
           employment_type?: string | null
           full_name?: string
           id?: string
+          is_blocked?: boolean
           job_title?: string | null
           join_date?: string | null
           manager_id?: string | null
@@ -927,6 +929,7 @@ export type Database = {
           employment_type?: string | null
           full_name?: string
           id?: string
+          is_blocked?: boolean
           job_title?: string | null
           join_date?: string | null
           manager_id?: string | null
