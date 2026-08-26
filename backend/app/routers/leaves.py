@@ -98,19 +98,23 @@ async def apply_leave(payload: ApplyPayload, db: AsyncSession = Depends(get_db),
     try:
         from sqlalchemy import select as sa_select
         from app.models.user import Profile
-        from app.models.hr import Notification
+        from app.utils.notifications import create_notification
         me_prof = (await db.execute(sa_select(Profile).where(Profile.user_id == uid))).scalars().first()
         my_name = me_prof.full_name if me_prof else "An employee"
         boss = (await db.execute(sa_select(Profile).where(Profile.user_id == me_prof.manager_id))).scalars().first() if me_prof and me_prof.manager_id else None
         if boss:
             kind_txt = "WFH" if payload.is_wfh else lt.name
-            db.add(Notification(
+            await create_notification(
+                db,
                 user_id=boss.user_id,
                 title=f"Leave request from {my_name}",
                 body=f"{kind_txt} · {payload.from_date} → {payload.to_date} ({days}d)",
                 kind="leave",
                 link="/leaves",
-            ))
+                email_kind="leave_request",
+                email_vars={"leave_type": kind_txt, "from_date": payload.from_date, "to_date": payload.to_date, "days": str(days)},
+                email_actor=my_name,
+            )
             await db.commit()
     except Exception:
         await db.rollback()

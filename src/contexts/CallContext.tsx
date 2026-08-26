@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useAuth } from "./AuthContext";
 import { useLiveCall } from "./LiveCallContext";
 import { apiList, apiUpdate, buildQuery } from "@/lib/api";
+import { useCallRingtone } from "@/hooks/use-notification-sound";
 
 interface CallState {
   incomingCall: any | null;
@@ -18,37 +19,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const { startCall } = useLiveCall();
   const [incomingCall, setIncomingCall] = useState<any | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const oscillatorRef = useRef<OscillatorNode | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-
-  const startRingtone = () => {
-    try {
-      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = 880;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      gain.gain.value = 0.1;
-      osc.start();
-      oscillatorRef.current = osc;
-      audioCtxRef.current = ctx;
-      setTimeout(() => stopRingtone(), 30000);
-    } catch (e) {
-      console.error("Ringtone error:", e);
-    }
-  };
-
-  const stopRingtone = () => {
-    try {
-      oscillatorRef.current?.stop();
-      audioCtxRef.current?.close();
-      oscillatorRef.current = null;
-      audioCtxRef.current = null;
-    } catch (e) {}
-  };
+  const { start: startRing, stop: stopRing } = useCallRingtone();
 
   useEffect(() => {
     if (!user) return;
@@ -66,9 +37,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         if (callNotif && !incomingCall) {
           const room = new URLSearchParams(new URL(callNotif.link, window.location.origin).search).get("room") || callNotif.link;
           setIncomingCall({ ...callNotif, room });
-          startRingtone();
-          // Auto-expire the ringing overlay after 30s — otherwise an unanswered
-          // call leaves a full-screen invisible blocker over the whole app.
+          startRing();
+          // Auto-expire the ringing overlay after 30s
           setTimeout(() => {
             setIncomingCall((cur: any) => {
               if (cur && cur.id === callNotif.id) {
@@ -85,19 +55,18 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     };
 
     poll();
-    const iv = setInterval(poll, 3000); // snappy ring pickup
+    const iv = setInterval(poll, 3000);
     return () => {
       clearInterval(iv);
-      stopRingtone();
+      stopRing();
     };
   }, [user, incomingCall]);
 
   const answerCall = async (call: any) => {
-    stopRingtone();
+    stopRing();
     try {
       await apiUpdate("notifications", `eq__id=${call.id}`, { is_read: true });
       setIncomingCall(null);
-      // Join the room instantly from wherever the user currently is
       await startCall(call.room);
     } catch (e) {
       toast.error("Failed to answer call");
@@ -105,7 +74,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   };
 
   const declineCall = async (call: any) => {
-    stopRingtone();
+    stopRing();
     try {
       await apiUpdate("notifications", `eq__id=${call.id}`, { is_read: true });
       setIncomingCall(null);

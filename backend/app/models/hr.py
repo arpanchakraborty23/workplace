@@ -88,6 +88,8 @@ class NotificationPreference(Base):
     email_on_sla_breach: Mapped[bool] = mapped_column(Boolean, default=True)
     email_on_status_change: Mapped[bool] = mapped_column(Boolean, default=True)
     daily_digest: Mapped[bool] = mapped_column(Boolean, default=False)
+    sound_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    ringtone_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 

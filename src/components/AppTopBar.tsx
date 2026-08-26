@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { Search, Video, Bell, LogOut } from "lucide-react";
 import { apiList, apiUpdate, buildQuery } from "@/lib/api";
+import { useNotificationSound } from "@/hooks/use-notification-sound";
 
 function useBreadcrumbs() {
   const location = useLocation();
@@ -58,6 +59,7 @@ export function AppTopBar() {
   const [notifs, setNotifs] = useState<typeof FALLBACK_NOTIFICATIONS>(FALLBACK_NOTIFICATIONS);
   const ref = useRef<HTMLDivElement>(null);
   const unread = notifs.filter((n) => n.unread).length;
+  const { play: playNotifSound } = useNotificationSound();
 
   const results = useMemo(
     () =>
@@ -74,6 +76,7 @@ export function AppTopBar() {
   // Fetch real notifications — dict-driven, Pydantic-like shape
   useEffect(() => {
     if (!user) return;
+    let prevUnreadIds = new Set<string>();
     const fetchNotifs = async () => {
       const data = await apiList<any>("notifications", buildQuery({
         eq__user_id: user.id,
@@ -81,8 +84,7 @@ export function AppTopBar() {
         limit: 20,
       }));
       const rows = (data as any[]) || [];
-      // Always sync local state so unread badge reflects reality (empty => caught up)
-      setNotifs(rows.map((n: any) => ({
+      const mapped = rows.map((n: any) => ({
         id: n.id,
         title: n.title,
         body: n.body,
@@ -91,13 +93,23 @@ export function AppTopBar() {
         link: n.link,
         is_read: n.is_read,
         kind: n.kind,
-      })));
+      }));
+      // Play sound for newly-arrived unread notifications (skip first load)
+      if (prevUnreadIds.size > 0) {
+        mapped.forEach((n: any) => {
+          if (n.unread && !prevUnreadIds.has(n.id)) {
+            playNotifSound(n.id);
+          }
+        });
+      }
+      prevUnreadIds = new Set(mapped.filter((n: any) => n.unread).map((n: any) => n.id));
+      setNotifs(mapped.length > 0 ? mapped : FALLBACK_NOTIFICATIONS);
     };
     fetchNotifs();
     // Poll every 12s for new events
     const iv = setInterval(fetchNotifs, 12000);
     return () => clearInterval(iv);
-  }, [user]);
+  }, [user, playNotifSound]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {

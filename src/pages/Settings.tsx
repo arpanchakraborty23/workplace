@@ -15,7 +15,7 @@ import {
   User, Users, Bell, Settings as SettingsIcon,
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
-  Globe, Moon, Sun
+  Globe, Moon, Sun, Lock, Eye, EyeOff,
 } from "lucide-react";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
@@ -32,6 +32,7 @@ function ProfileTab() {
   const [newPassword, setNewPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -79,7 +80,7 @@ function ProfileTab() {
     if (!user) return;
     setSaving(true);
     try {
-      await apiUpdate("profiles", `eq__user_id=${user.id}`, { full_name: fullName, job_title: jobTitle });
+      await apiUpdate("profiles", `eq__user_id=${user.id}`, { full_name: fullName });
       toast({ title: "Profile updated" });
       await refreshProfile();
     } catch (e: any) {
@@ -145,8 +146,9 @@ function ProfileTab() {
             <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="John Doe" className="h-8 text-[13px]" />
           </div>
           <div className="space-y-1">
-            <Label className="text-[12px]">Job Title</Label>
-            <Input value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder="Software Engineer" className="h-8 text-[13px]" />
+            <Label className="text-[12px] flex items-center gap-1">Job Title <Lock className="h-3 w-3 text-muted-foreground" /></Label>
+            <Input value={jobTitle} readOnly placeholder="Set by admin" className="h-8 text-[13px] bg-muted/50 cursor-not-allowed" />
+            <p className="text-[10px] text-muted-foreground">Managed by administrator</p>
           </div>
         </div>
         <Button onClick={handleSaveProfile} disabled={saving} size="sm" className="h-7 text-[12px] mt-3">
@@ -158,7 +160,24 @@ function ProfileTab() {
         <p className="text-[12px] text-muted-foreground font-medium mb-3">Change Password</p>
         <div className="max-w-xs space-y-1">
           <Label className="text-[12px]">New Password</Label>
-          <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Enter new password" className="h-8 text-[13px]" />
+          <div className="relative">
+            <Input
+              type={showPassword ? "text" : "password"}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Enter new password"
+              className="h-8 text-[13px] pr-8"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              tabIndex={-1}
+            >
+              {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+          <p className="text-[10px] text-muted-foreground">Password is only visible to you</p>
         </div>
         <Button onClick={handleChangePassword} disabled={changingPassword} variant="outline" size="sm" className="h-7 text-[12px] mt-3">
           {changingPassword && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Update Password
@@ -409,19 +428,26 @@ function TeamTab() {
   );
 }
 
-// ─── Email Tab ─────────────────────────────────────────────────────
+// ─── Notifications Tab ────────────────────────────────────────────
 
-function EmailTab() {
+function NotificationsTab() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [prefs, setPrefs] = useState({ email_on_new_bug: true, email_on_assignment: true, email_on_status_change: true, email_on_comment: true, email_on_sla_breach: true, daily_digest: false });
+  const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("mk_notif_sound") !== "false");
+  const [ringtoneEnabled, setRingtoneEnabled] = useState(() => localStorage.getItem("mk_notif_ringtone") !== "false");
   const [existingId, setExistingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
     apiList<any>("notification_preferences", buildQuery({ eq__user_id: user.id }), true).then((data: any) => {
-      if (data) { setPrefs({ email_on_new_bug: data.email_on_new_bug, email_on_assignment: data.email_on_assignment, email_on_status_change: data.email_on_status_change, email_on_comment: data.email_on_comment, email_on_sla_breach: data.email_on_sla_breach, daily_digest: data.daily_digest }); setExistingId(data.id); }
+      if (data) {
+        setPrefs({ email_on_new_bug: data.email_on_new_bug, email_on_assignment: data.email_on_assignment, email_on_status_change: data.email_on_status_change, email_on_comment: data.email_on_comment, email_on_sla_breach: data.email_on_sla_breach, daily_digest: data.daily_digest });
+        if (data.sound_enabled !== undefined) setSoundEnabled(data.sound_enabled);
+        if (data.ringtone_enabled !== undefined) setRingtoneEnabled(data.ringtone_enabled);
+        setExistingId(data.id);
+      }
       setLoading(false);
     }).catch(() => setLoading(false));
   }, [user]);
@@ -429,16 +455,20 @@ function EmailTab() {
   const handleSave = async () => {
     if (!user) return;
     setSaving(true);
+    // Persist sound prefs to localStorage immediately
+    localStorage.setItem("mk_notif_sound", String(soundEnabled));
+    localStorage.setItem("mk_notif_ringtone", String(ringtoneEnabled));
+    const payload = { ...prefs, sound_enabled: soundEnabled, ringtone_enabled: ringtoneEnabled, user_id: user.id };
     if (existingId) {
       try {
-        await apiUpdate("notification_preferences", `eq__id=${existingId}`, prefs);
+        await apiUpdate("notification_preferences", `eq__id=${existingId}`, payload);
         toast({ title: "Preferences saved" });
       } catch (e: any) {
         toast({ title: "Error", description: e?.message || "Save failed", variant: "destructive" });
       }
     } else {
       try {
-        const created = await apiCreate("notification_preferences", { ...prefs, user_id: user.id });
+        const created = await apiCreate("notification_preferences", payload);
         setExistingId(created?.id || null);
         toast({ title: "Preferences saved" });
       } catch (e: any) {
@@ -450,7 +480,7 @@ function EmailTab() {
 
   const togglePref = (key: keyof typeof prefs) => setPrefs(p => ({ ...p, [key]: !p[key] }));
 
-  const items = [
+  const emailItems = [
     { key: "email_on_new_bug" as const, label: "New Task Reported" },
     { key: "email_on_assignment" as const, label: "Task Assigned to You" },
     { key: "email_on_status_change" as const, label: "Status Changes" },
@@ -463,21 +493,45 @@ function EmailTab() {
 
   return (
     <div className="divide-y divide-border">
-      <div className="px-4 md:px-6 py-3 flex items-start gap-2 bg-muted/30">
-        <AlertTriangle className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />
-        <p className="text-[12px] text-muted-foreground">Email delivery not yet connected. Preferences will take effect once an email provider is configured.</p>
+      {/* Sound & Ringtone */}
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">In-App Sounds</p>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
+            <div>
+              <span className="text-[13px]">Notification Sound</span>
+              <p className="text-[11px] text-muted-foreground">Play a chime when new notifications arrive</p>
+            </div>
+            <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} className="scale-90" />
+          </div>
+          <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
+            <div>
+              <span className="text-[13px]">Meeting Ringtone</span>
+              <p className="text-[11px] text-muted-foreground">Ring when someone calls you</p>
+            </div>
+            <Switch checked={ringtoneEnabled} onCheckedChange={setRingtoneEnabled} className="scale-90" />
+          </div>
+        </div>
       </div>
+
+      {/* Email Notifications */}
       <div className="px-4 md:px-6 py-4">
         <p className="text-[12px] text-muted-foreground font-medium mb-3">Email Notifications</p>
         <div className="space-y-1">
-          {items.map(item => (
+          {emailItems.map(item => (
             <div key={item.key} className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
               <span className="text-[13px]">{item.label}</span>
               <Switch checked={prefs[item.key]} onCheckedChange={() => togglePref(item.key)} className="scale-90" />
             </div>
           ))}
         </div>
-        <Button onClick={handleSave} disabled={saving} size="sm" className="h-7 text-[12px] mt-3">
+        <div className="px-2 mt-2">
+          <p className="text-[11px] text-muted-foreground">Email delivery not yet connected. Preferences will take effect once an email provider is configured.</p>
+        </div>
+      </div>
+
+      <div className="px-4 md:px-6 py-3">
+        <Button onClick={handleSave} disabled={saving} size="sm" className="h-7 text-[12px]">
           {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save Preferences
         </Button>
       </div>
@@ -742,7 +796,7 @@ export default function Settings() {
                     <Users className="h-3.5 w-3.5" /> Team
                   </TabsTrigger>
                 )}
-                <TabsTrigger value="email" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                <TabsTrigger value="notifications" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <Bell className="h-3.5 w-3.5" /> Notifications
                 </TabsTrigger>
                 <TabsTrigger value="general" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
@@ -759,7 +813,7 @@ export default function Settings() {
             <div className="flex-1 min-w-0">
               <TabsContent value="profile" className="m-0"><ProfileTab /></TabsContent>
               {isAdmin && <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>}
-              <TabsContent value="email" className="m-0"><EmailTab /></TabsContent>
+              <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
               <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
               {isAdmin && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
             </div>

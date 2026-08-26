@@ -35,6 +35,8 @@ async def lifespan(app: FastAPI):
             from sqlalchemy import text as _text
             await conn.execute(_text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"))
             await conn.execute(_text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"))
+            await conn.execute(_text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
+            await conn.execute(_text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
         logger.info("startup: database tables ready (30 tables incl. audit_logs)")
         # Idempotent default leave types — Casual 12 / Sick 12 per year (admin-editable in Settings)
         try:

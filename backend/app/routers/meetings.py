@@ -73,14 +73,20 @@ async def create_meeting(payload: MeetingCreate, db: AsyncSession = Depends(get_
         is_host = 1 if uid == host_id else 0
         db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="invited", is_host=is_host))
     # Auto-notifications dict-driven
-    from app.models.hr import Notification
-    notif_tpl: dict[str, dict] = {
-        "invite": {"title": f"New meeting: {payload.title}", "body": f"{user['profile'].full_name} invited you to {payload.title} on {payload.scheduled_at[:10]}", "kind": "meeting"}
-    }
+    from app.utils.notifications import create_notification
     for uid in attendees:
         if uid == host_id:
             continue
-        db.add(Notification(user_id=uid, title=notif_tpl["invite"]["title"], body=notif_tpl["invite"]["body"], kind=notif_tpl["invite"]["kind"], link=f"/meetings?room={meeting.meeting_link}"))
+        await create_notification(
+            db, user_id=uid,
+            title=f"New meeting: {payload.title}",
+            body=f"{user['profile'].full_name} invited you to {payload.title} on {payload.scheduled_at[:10]}",
+            kind="meeting",
+            link=f"/meetings?room={meeting.meeting_link}",
+            email_kind="meeting_invite",
+            email_vars={"title": payload.title, "room": meeting.meeting_link},
+            email_actor=user['profile'].full_name,
+        )
     await db.commit()
     await db.refresh(meeting)
     return meeting
@@ -119,9 +125,18 @@ async def direct_call(payload: DirectCallRequest, db: AsyncSession = Depends(get
             is_host = 1 if uid == host_id else 0
             db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="ringing" if uid != host_id else "joined", joined_at=now_iso if is_host else None, is_host=is_host))
     # Ringtone notifications dict
-    from app.models.hr import Notification
+    from app.utils.notifications import create_notification
     for uid in payload.callee_ids:
-        db.add(Notification(user_id=uid, title=f"Incoming call from {user['profile'].full_name}", body=payload.title or "", kind="call", link=f"/meetings?room={room}"))
+        await create_notification(
+            db, user_id=uid,
+            title=f"Incoming call from {user['profile'].full_name}",
+            body=payload.title or "",
+            kind="call",
+            link=f"/meetings?room={room}",
+            email_kind="call_incoming",
+            email_vars={"room": room},
+            email_actor=user['profile'].full_name,
+        )
     await db.commit()
     await db.refresh(meeting)
     return {"meeting_id": meeting.id, "room": room, "title": payload.title or ""}
