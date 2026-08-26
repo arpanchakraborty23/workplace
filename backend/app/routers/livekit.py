@@ -137,3 +137,100 @@ async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depen
     except Exception:
         await db.rollback()
     return {"status": getattr(info, "status", ""), "url": url}
+
+
+# ---- Guest ask-to-join lobby — public endpoints (no auth) ----
+import re as _re
+from datetime import timedelta
+from fastapi import Request
+
+KNOCK_TTL_SEC = 300  # pending knock expires after 5 minutes
+_guest_rate: dict[str, list[float]] = {}
+
+def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
+    import time as _t
+    now = _t.time()
+    hits = [t for t in _guest_rate.get(ip, []) if now - t < window]
+    if len(hits) >= limit:
+        _guest_rate[ip] = hits
+        return False
+    hits.append(now)
+    _guest_rate[ip] = hits
+    return True
+
+def _mint_token(room: str, identity: str, name: str) -> str:
+    """Issue a participant JWT — shared by member + guest flows."""
+    try:
+        from livekit import api as lk_api
+    except ImportError:
+        raise HTTPException(status_code=500, detail="livekit-api not installed")
+    _, key, secret = _lk_creds()
+    if not key or not secret:
+        raise HTTPException(status_code=500, detail="LiveKit not configured")
+    return lk_api.AccessToken(key, secret).with_identity(identity).with_name(name).with_grants(
+        lk_api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True)
+    ).to_jwt()
+
+
+class GuestKnockRequest(BaseModel):
+    room: str
+    name: str = ""
+
+
+@router.post("/guest/knock", status_code=201)
+async def guest_knock(request: Request, payload: GuestKnockRequest, db: AsyncSession = Depends(get_db)):
+    ip = request.client.host if request.client else "unknown"
+    if not _rate_ok(ip):
+        raise HTTPException(status_code=429, detail="Too many requests — slow down")
+    room = (payload.room or "").strip()
+    name = (payload.name or "").strip()[:40] or "Guest"
+    if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
+        raise HTTPException(status_code=400, detail="Invalid room")
+    from app.models.workplace import MeetingKnock
+    k = MeetingKnock(meeting_link=room, guest_name=name)
+    db.add(k)
+    await db.commit()
+    await db.refresh(k)
+    return {"knock_id": k.id, "room": room}
+
+
+@router.get("/guest/room/{room}")
+async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
+    if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
+        raise HTTPException(status_code=400, detail="Invalid room")
+    from sqlalchemy import select as sa_select
+    from app.models.workplace import Meeting
+    mt = (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+    if not mt or mt.status == "ended":
+        # Ad-hoc rooms are still joinable; expose minimal info either way
+        return {"room": room, "title": "", "host": "", "status": "open"}
+    host_name = ""
+    try:
+        from app.models.user import Profile
+        p = (await db.execute(sa_select(Profile).where(Profile.user_id == mt.created_by))).scalars().first()
+        host_name = p.full_name if p else ""
+    except Exception:
+        pass
+    return {"room": room, "title": mt.title, "host": host_name, "status": mt.status}
+
+
+@router.get("/guest/knock/{knock_id}")
+async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
+    from datetime import datetime as _dt
+    from app.core.ist import now_ist as _now
+    from sqlalchemy import select as sa_select
+    from app.models.workplace import MeetingKnock
+    k = (await db.execute(sa_select(MeetingKnock).where(MeetingKnock.id == knock_id))).scalars().first()
+    if not k:
+        raise HTTPException(status_code=404, detail="Unknown knock")
+    # Lazy expiry of stale pending knocks
+    if k.status == "pending" and (datetime.utcnow() - k.created_at.replace(tzinfo=None)).total_seconds() > KNOCK_TTL_SEC:
+        k.status = "expired"
+        await db.commit()
+    out: dict = {"status": k.status}
+    if k.status == "admitted" and k.guest_token:
+        out["token"] = k.guest_token
+        out["identity"] = k.guest_identity
+        url, _, _ = _lk_creds()
+        out["server_url"] = url
+    return out

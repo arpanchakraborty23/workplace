@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useEffect, useState, useRef } from "react";
-import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Phone, PhoneOff, PhoneIncoming } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "./AuthContext";
+import { useLiveCall } from "./LiveCallContext";
 import { supabase } from "@/integrations/supabase/client";
 
 interface CallState {
@@ -16,7 +16,7 @@ const CallContext = createContext<CallState | undefined>(undefined);
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  const navigate = useNavigate();
+  const { startCall } = useLiveCall();
   const [incomingCall, setIncomingCall] = useState<any | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const oscillatorRef = useRef<OscillatorNode | null>(null);
@@ -69,6 +69,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           const room = new URLSearchParams(new URL(callNotif.link, window.location.origin).search).get("room") || callNotif.link;
           setIncomingCall({ ...callNotif, room });
           startRingtone();
+          // Auto-expire the ringing overlay after 30s — otherwise an unanswered
+          // call leaves a full-screen invisible blocker over the whole app.
+          setTimeout(() => {
+            setIncomingCall((cur: any) => {
+              if (cur && cur.id === callNotif.id) {
+                void supabase.from("notifications").update({ is_read: true }).eq("id", callNotif.id);
+                return null;
+              }
+              return cur;
+            });
+          }, 30000);
         }
       } catch (err) {
         console.error("Call polling error:", err);
@@ -76,7 +87,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     };
 
     poll();
-    const iv = setInterval(poll, 5000);
+    const iv = setInterval(poll, 3000); // snappy ring pickup
     return () => {
       clearInterval(iv);
       stopRingtone();
@@ -88,7 +99,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     try {
       await supabase.from("notifications").update({ is_read: true }).eq("id", call.id);
       setIncomingCall(null);
-      navigate(`/meetings?room=${encodeURIComponent(call.room)}`);
+      // Join the room instantly from wherever the user currently is
+      await startCall(call.room);
     } catch (e) {
       toast.error("Failed to answer call");
     }

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { apiList, apiCreate, buildQuery } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
+import { useLiveCall } from "@/contexts/LiveCallContext";
 import { useDirectory, initials } from "@/hooks/use-workplace";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ type Message = Tables<"messages">;
 
 export default function Chat() {
   const { user } = useAuth();
+  const live = useLiveCall();
   const navigate = useNavigate();
   const { people, byId, loading } = useDirectory();
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -106,23 +108,21 @@ export default function Chat() {
       if (!peerId) throw new Error("no-peer");
       const h = await (await import("@/integrations/supabase/client")).supabase.auth.getSession();
       const authHeader = h.data.session ? { Authorization: `Bearer ${h.data.session.access_token}` } : {};
-      // Trigger backend ringing — returns the shared room both sides join
+      // Trigger backend ringing — returns the shared room both sides join.
+      // The call opens as a full-screen layer / mini-widget; you stay in chat.
       const r = await fetch(`${(import.meta.env.VITE_API_URL as string) || "http://localhost:8000"}/api/calls/direct`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeader },
         body: JSON.stringify({ callee_ids: [peerId], title: `Call with ${activeTitle}` }),
       });
-      if (r.ok) {
-        const j = await r.json();
-        navigate(`/meetings?room=${encodeURIComponent(j.room)}`);
-        return;
-      }
-    } catch (e) {
-      console.error("Call ringing failed", e);
+      if (!r.ok) throw new Error("ringing failed");
+      const j = await r.json();
+      await live.startCall(j.room);
+      return;
+    } catch {
+      // Fallback: ephemeral room (no ringing)
+      await live.startCall(`chat-${activeId.slice(-6)}`);
     }
-    // Fallback: ephemeral room (no ringing)
-    const room = `chat-${activeId.slice(-6)}`;
-    navigate(`/meetings?room=${encodeURIComponent(room)}`);
   };
 
   return (

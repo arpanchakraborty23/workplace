@@ -11,15 +11,18 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Search, Network, Users, Save, Shield } from "lucide-react";
 import { toast } from "sonner";
+import { formatDistanceToNow } from "date-fns";
 
 const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", label: "Team Lead" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
 
 type ProfileEdit = Partial<Profile> & { __role?: string };
 
 export default function Team() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isManager } = useAuth();
+  const isEmployeeView = !isAdmin && !isManager;
   const { people, byId, nameOf, reload } = useDirectory();
   const [roles, setRoles] = useState<Record<string, string>>({});
+  const [lastActive, setLastActive] = useState<Record<string, string>>({});
   const [q, setQ] = useState("");
   const [view, setView] = useState<"grid" | "org">("grid");
   const [active, setActive] = useState<Profile | null>(null);
@@ -27,14 +30,27 @@ export default function Team() {
 
   useEffect(() => {
     loadRoles();
+    loadLastActive();
   }, [people]);
 
-  // Dict-driven backend fetch — no direct DB from UI for security
+  // Dict-driven backend fetch �?" no direct DB from UI for security
   const getAuthHeader = async (): Promise<Record<string, string>> => {
     const token = getToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
   const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
+
+  // Latest audit activity per employee → "last active"
+  const loadLastActive = async () => {
+    try {
+      const rows = await apiList<any>("audit_logs", buildQuery({ order: "created_at.desc", limit: 400 }));
+      const m: Record<string, string> = {};
+      ((rows as any[]) || []).forEach((r) => {
+        if (r.user_id && !m[r.user_id]) m[r.user_id] = r.created_at;
+      });
+      setLastActive(m);
+    } catch {}
+  };
 
   const loadRoles = async () => {
     // Try backend employees (secure) first, fallback to mock
@@ -148,7 +164,10 @@ export default function Team() {
     }
   };
 
-  const canEdit = (p: Profile) => isAdmin || p.user_id === user?.id;
+  // Update access: admin only (viewing stays open to everyone)
+  const canEdit = (_p: Profile) => isAdmin;
+
+  const empNumber = (userId: string) => `EMP-${userId.replace(/-/g, "").slice(-4).toUpperCase()}`;
 
   const OrgNode = ({ p, depth }: { p: Profile; depth: number }) => (
     <div style={{ marginLeft: depth * 16 }} className="border-l border-border pl-3 py-1">
@@ -168,16 +187,20 @@ export default function Team() {
     <PageShell
       title="Employees"
       actions={
+        isEmployeeView ? undefined : (
         <div className="flex items-center gap-2">
           <div className="flex items-center rounded border border-border">
             <button onClick={() => setView("grid")} className={`h-7 px-2 ${view === "grid" ? "bg-muted" : ""}`}><Users className="h-3.5 w-3.5" /></button>
             <button onClick={() => setView("org")} className={`h-7 px-2 ${view === "org" ? "bg-muted" : ""}`}><Network className="h-3.5 w-3.5" /></button>
           </div>
-          <Button size="sm" variant="outline" className="h-7 text-[12px] gap-1">
-            <Shield className="h-3.5 w-3.5" />
-            <span className="text-[10px]">Role &amp; manager in profile</span>
-          </Button>
+          {isAdmin && (
+            <Button size="sm" variant="outline" className="h-7 text-[12px] gap-1">
+              <Shield className="h-3.5 w-3.5" />
+              <span className="text-[10px]">Role &amp; manager in profile</span>
+            </Button>
+          )}
         </div>
+        )
       }
     >
       <div className="relative max-w-xs">
@@ -185,7 +208,81 @@ export default function Team() {
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search employees" className="h-7 pl-7 text-[12px]" />
       </div>
 
-      {view === "grid" ? (
+      {isEmployeeView ? (
+        // Employee view: my profile box on the left + everyone else as name+role cards on the right
+        <div className="grid gap-4 lg:grid-cols-[290px_1fr]">
+          {/* My profile */}
+          {(() => {
+            const me = people.find((p) => p.user_id === user?.id);
+            if (!me) return null;
+            const la = lastActive[me.user_id];
+            const row = (label: string, value: string) => (
+              <div className="flex items-start justify-between gap-2 border-b border-border py-1.5 last:border-0">
+                <span className="shrink-0 text-[11px] text-muted-foreground">{label}</span>
+                <span className="text-right text-[12px] font-medium">{value || "—"}</span>
+              </div>
+            );
+            return (
+              <div className="rounded-md border border-border bg-card p-3">
+                <div className="flex items-center gap-2.5 pb-2">
+                  <Avatar className="h-10 w-10">
+                    {me.avatar_url && <AvatarImage src={me.avatar_url} alt={me.full_name || "Me"} />}
+                    <AvatarFallback className="text-[13px]">{initials(me.full_name)}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-medium">{me.full_name || "Unnamed"}</div>
+                    <Chip tone={roles[me.user_id] === "admin" ? "destructive" : roles[me.user_id] === "manager" ? "warning" : "muted"}>
+                      {roles[me.user_id] || "employee"}
+                    </Chip>
+                  </div>
+                </div>
+                <div className="mt-1">
+                  {row("Employee #", empNumber(me.user_id))}
+                  {row("Joined", me.join_date || "")}
+                  {row("Designation", me.designation || "")}
+                  {row("Job role", me.job_title || "")}
+                  {row("Department", me.department || "")}
+                  {row("Reporting manager", me.manager_id ? nameOf(me.manager_id) : "")}
+                  {row("Employment type", me.employment_type || "")}
+                  {row("Last active", la ? formatDistanceToNow(new Date(la), { addSuffix: true }) : "")}
+                  {row("Email", me.email || "")}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Everyone else — name + role cards */}
+          <div className="space-y-3">
+            <SectionCard title={`Colleagues · ${filtered.filter((p) => p.user_id !== user?.id).length}`}>
+              {filtered.length === 0 ? (
+                <EmptyState text="No colleagues found." />
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {filtered.filter((p) => p.user_id !== user?.id).map((p) => (
+                    <button key={p.user_id} onClick={() => openProfile(p)} className="text-left rounded-md border border-border bg-card p-3 hover:border-primary transition-colors">
+                      <div className="flex items-center gap-2.5">
+                        <Avatar className="h-8 w-8">
+                          {p.avatar_url && <AvatarImage src={p.avatar_url} alt={p.full_name || "Employee"} />}
+                          <AvatarFallback className="text-[11px]">{initials(p.full_name)}</AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <div className="text-[13px] truncate">{p.full_name || "Unnamed"}</div>
+                          <div className="text-[11px] text-muted-foreground truncate">{p.designation || p.job_title || "—"}</div>
+                        </div>
+                      </div>
+                      <div className="mt-2.5">
+                        <Chip tone={roles[p.user_id] === "admin" ? "destructive" : roles[p.user_id] === "manager" ? "warning" : "muted"}>
+                          {roles[p.user_id] || "employee"}
+                        </Chip>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
+          </div>
+        </div>
+      ) : view === "grid" ? (
         filtered.length === 0 ? (
           <EmptyState text="No employees found." />
         ) : (

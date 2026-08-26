@@ -31,6 +31,9 @@ async def lifespan(app: FastAPI):
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # create_all doesn't add columns to existing tables — patch known migrations
+            from sqlalchemy import text as _text
+            await conn.execute(_text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"))
         logger.info("startup: database tables ready (30 tables incl. audit_logs)")
     except Exception as e:
         ce = CustomException(e, sys)

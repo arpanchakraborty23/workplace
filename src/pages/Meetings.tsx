@@ -1,8 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { LiveKitRoom } from "@livekit/components-react";
-import "@livekit/components-styles";
 import { useAuth } from "@/contexts/AuthContext";
+import { useLiveCall } from "@/contexts/LiveCallContext";
 import { useDirectory, todayISO } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
@@ -16,14 +15,8 @@ import { apiList, apiCreate, buildQuery } from "@/lib/api";
 import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye } from "lucide-react";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
-import MeetingRoom from "@/components/meetings/MeetingRoom";
 
-const TOKEN_SERVER_URL = (import.meta.env.VITE_TOKEN_SERVER_URL as string) || "http://localhost:7881";
 const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
-
-function sanitizeRoom(name: string): string {
-  return name.trim().replace(/[^a-zA-Z0-9-_]/g, "-").toLowerCase() || "default";
-}
 
 // Dict-driven tab config — no if/else
 const TABS: Record<string, { label: string; icon: any }> = {
@@ -38,9 +31,7 @@ export default function Meetings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialRoom = searchParams.get("room") || "";
   const [roomName, setRoomName] = useState(initialRoom);
-  const [token, setToken] = useState<any | null>(null);
-  const [joining, setJoining] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const live = useLiveCall();
 
   // Teams-like meeting management
   const [tab, setTab] = useState("upcoming");
@@ -51,7 +42,7 @@ export default function Meetings() {
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [directCallee, setDirectCallee] = useState<string>("none");
-  const [form, setForm] = useState({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [] as string[] });
+  const [form, setForm] = useState({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [] as string[], guests: "" });
 
   const getAuthHeader = async (): Promise<Record<string, string>> => {
     const t = localStorage.getItem("mk_token");
@@ -117,47 +108,21 @@ export default function Meetings() {
 
   useEffect(() => { if (initialRoom) setRoomName(initialRoom); }, [initialRoom]);
 
-  // Auto-join when arriving with ?room= (answered call / notification link)
+  // Auto-join when arriving with ?room= (notification link)
   const autoJoined = useRef(false);
   useEffect(() => {
-    if (initialRoom && !token && !joining && !autoJoined.current) {
+    if (initialRoom && !live.session && !live.joining && !autoJoined.current) {
       autoJoined.current = true;
-      startCall(initialRoom);
+      live.startCall(initialRoom);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRoom]);
 
-  const startCall = async (rawName: string) => {
-    const room = sanitizeRoom(rawName);
-    if (!room) return;
-    setSearchParams({ room }, { replace: true });
-    setJoining(true); setError(null);
-    try {
-      // Prefer backend LiveKit token (auth-gated, privacy) with fallback to dev token server
-      let data: any = null;
-      try {
-        const h = await getAuthHeader();
-        const res = await fetch(`${API_URL}/api/livekit/token`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...h },
-          body: JSON.stringify({ room_name: room, participant_identity: user?.id, participant_name: user?.user_metadata?.full_name || user?.email }),
-        });
-        if (res.ok) {
-          const j = await res.json();
-          data = { token: j.participant_token, url: j.server_url, room: j.room, identity: j.identity };
-        }
-      } catch {}
-      if (!data) {
-        const identity = encodeURIComponent(user?.user_metadata?.full_name || user?.email || "guest");
-        const res = await fetch(`${TOKEN_SERVER_URL}/token?room=${encodeURIComponent(room)}&identity=${identity}&name=${encodeURIComponent(user?.user_metadata?.full_name || user?.email || "Guest")}`);
-        data = await res.json();
-        if (!res.ok || !data.token) throw new Error(data.error || "Failed to get token");
-      }
-      setToken(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start call");
-      setToken(null);
-    } finally { setJoining(false); }
+  // All connection logic lives in LiveCallContext (survives route changes → minimize works)
+  const startCall = (rawName: string) => {
+    if (!rawName?.trim()) return;
+    setSearchParams({ room: rawName.trim() }, { replace: true });
+    void live.startCall(rawName);
   };
 
   const directCall = async () => {
@@ -196,12 +161,13 @@ export default function Meetings() {
           scheduled_at: new Date(form.scheduled_at).toISOString(),
           duration_minutes: Number(form.duration) || 30,
           attendee_ids: form.attendee_ids,
+          guest_emails: form.guests.split(",").map((s) => s.trim()).filter(Boolean),
         }),
       });
       if (!r.ok) throw new Error((await r.json()).detail || "Failed");
       toast.success("Meeting scheduled — notifications sent");
       setCreateOpen(false);
-      setForm({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [] });
+      setForm({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [], guests: "" });
       loadMeetings();
     } catch (e: any) {
       // Fallback via generic API (no-op if backend already created it)
@@ -214,10 +180,11 @@ export default function Meetings() {
     // If host, mark meeting ended for attendance
     try {
       const h = await getAuthHeader();
-      const mtId = meetings.find((m: any) => m.meeting_link === roomName)?.id;
+      const mtId = meetings.find((m: any) => m.meeting_link === live.session?.roomName)?.id;
       if (mtId) await fetch(`${API_URL}/api/meetings/${mtId}/end`, { method: "POST", headers: h });
     } catch {}
-    setToken(null); setRoomName(""); setSearchParams({}, { replace: true });
+    live.leave();
+    setRoomName(""); setSearchParams({}, { replace: true });
   };
 
   const eventsForDate = (d: Date) => {
@@ -228,23 +195,7 @@ export default function Meetings() {
     return calendarEvents.filter((e) => e.date === iso);
   };
 
-  if (token) {
-    return (
-      <div data-lk-theme="default" className="lk-theme h-full flex flex-col">
-        <LiveKitRoom 
-          token={token.token || token.participant_token} 
-          serverUrl={token.url || token.server_url} 
-          connect 
-          audio={true} 
-          video={true} 
-          onDisconnected={leave} 
-          style={{ height: "100%", flex: 1 }}
-        >
-          <MeetingRoom onLeave={leave} roomName={roomName || token.room || ""} />
-        </LiveKitRoom>
-      </div>
-    );
-  }
+  // The active call renders globally via LiveCallProvider (full-screen or minimized widget)
 
   return (
     <PageShell title="Meetings" actions={
@@ -280,6 +231,10 @@ export default function Meetings() {
                 </div>
               </div>
               <div><Label className="text-[11px]">Date & time</Label><Input type="datetime-local" className="h-8 text-[12px]" value={form.scheduled_at} onChange={(e) => setForm({ ...form, scheduled_at: e.target.value })} /></div>
+              <div><Label className="text-[11px]">Guests (external — no account needed)</Label>
+                <Input className="h-8 text-[12px]" placeholder="client@acme.com, candidate@gmail.com" value={form.guests} onChange={(e) => setForm({ ...form, guests: e.target.value })} />
+                <p className="mt-1 text-[10px] text-muted-foreground">Comma-separated. They join via the guest link on the meeting row.</p>
+              </div>
               <div><Label className="text-[11px]">Attendees</Label>
                 <div className="max-h-28 overflow-auto border rounded p-2 space-y-1">
                   {people.filter((p) => p.user_id !== user?.id).map((p) => (
@@ -298,9 +253,16 @@ export default function Meetings() {
 
       <div className="flex gap-2 mb-3">
         <Input className="h-8 text-[12px] max-w-xs" placeholder="Meeting name to join..." value={roomName} onChange={(e) => setRoomName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && startCall(roomName)} />
-        <Button size="sm" className="h-8 gap-1.5 text-[12px]" onClick={() => startCall(roomName)} disabled={joining || !roomName.trim()}>{joining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Video className="h-3.5 w-3.5" />} New meeting</Button>
+        <Button size="sm" className="h-8 gap-1.5 text-[12px]" onClick={() => startCall(roomName)} disabled={live.joining || !roomName.trim()}>{live.joining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Video className="h-3.5 w-3.5" />} New meeting</Button>
       </div>
-      {error && <p className="text-[11px] text-destructive mb-2">{error}</p>}
+      {live.error && <p className="text-[11px] text-destructive mb-2">{live.error}</p>}
+      {live.session && live.minimized && (
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2">
+          <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-success" /></span>
+          <span className="text-[11px] text-muted-foreground">In call: <span className="font-medium text-foreground">{live.session.roomName}</span> — running as a mini widget</span>
+          <Button size="sm" variant="outline" className="ml-auto h-6 text-[10px]" onClick={live.restore}>Return to call</Button>
+        </div>
+      )}
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-8">
@@ -318,6 +280,18 @@ export default function Meetings() {
                       <div className="text-[11px] text-muted-foreground">{new Date(m.scheduled_at).toLocaleString()} · {m.duration_minutes}m {m.project_id && `· ${projects.find((p) => p.id === m.project_id)?.name || m.project_id}`}</div>
                     </div>
                     <Button size="sm" className="h-7 text-[11px]" onClick={() => startCall(m.meeting_link || m.title)}>Join</Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      title="Copy guest link (no account needed)"
+                      onClick={async () => {
+                        const url = `${window.location.origin}/meet/${encodeURIComponent(m.meeting_link || m.title)}`;
+                        try { await navigator.clipboard.writeText(url); toast.success("Guest link copied"); } catch { toast.error(url); }
+                      }}
+                    >
+                      Link
+                    </Button>
                   </div>
                 ))}
               </div>

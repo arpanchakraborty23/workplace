@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { LiveCallProvider } from "@/contexts/LiveCallContext";
 import { CallProvider } from "@/contexts/CallContext";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import Auth from "./pages/Auth";
@@ -18,6 +19,8 @@ import Attendance from "./pages/Attendance";
 import Leaves from "./pages/Leaves";
 import Files from "./pages/Files";
 import Meetings from "./pages/Meetings";
+import GuestJoin from "./pages/GuestJoin";
+import CalendarPage from "./pages/Calendar";
 import DailyLogs from "./pages/DailyLogs";
 import Analytics from "./pages/Analytics";
 import Clients from "./pages/Clients";
@@ -36,10 +39,12 @@ const App = () => (
         <Sonner />
         <BrowserRouter>
           <AuthProvider>
-            <CallProvider>
-              <Routes>
+            <LiveCallProvider>
+              <CallProvider>
+                <Routes>
                 <Route path="/auth" element={<Auth />} />
                 <Route path="/" element={<Index />} />
+                <Route path="/meet/:room" element={<GuestJoin />} />
                 <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
                 <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
                 <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
@@ -53,11 +58,13 @@ const App = () => (
                 <Route path="/chat" element={<ProtectedRoute><Chat /></ProtectedRoute>} />
                 <Route path="/files" element={<ProtectedRoute><Files /></ProtectedRoute>} />
                 <Route path="/meetings" element={<ProtectedRoute><Meetings /></ProtectedRoute>} />
+                <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
                 <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
                 <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
                 <Route path="*" element={<NotFound />} />
-              </Routes>
-            </CallProvider>
+                </Routes>
+              </CallProvider>
+            </LiveCallProvider>
           </AuthProvider>
         </BrowserRouter>
       </TooltipProvider>

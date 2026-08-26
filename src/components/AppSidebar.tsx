@@ -10,6 +10,7 @@ import {
   Users,
   CalendarCheck,
   CalendarDays,
+  CalendarRange,
   NotebookPen,
   FileText,
   Video,
@@ -44,6 +45,7 @@ export const navGroups: NavGroup[] = [
       { icon: BarChart3, label: "Analytics", path: "/analytics" },
       { icon: CheckSquare, label: "My Tasks", path: "/tasks" },
       { icon: NotebookPen, label: "Worksheet", path: "/logs" },
+      { icon: CalendarRange, label: "Calendar", path: "/calendar" },
     ],
   },
   {

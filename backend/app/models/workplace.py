@@ -95,6 +95,7 @@ class Meeting(Base):
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30)
     meeting_link: Mapped[str] = mapped_column(String, default="")
     recording_url: Mapped[str] = mapped_column(String, default="")
+    guest_emails: Mapped[str] = mapped_column(Text, default="")  # comma-separated external guests (no accounts)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
@@ -108,4 +109,30 @@ class MeetingAttendee(Base):
     left_at: Mapped[str | None] = mapped_column(String, nullable=True)
     duration_secs: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_host: Mapped[bool] = mapped_column(Integer, default=0)  # 1 for creator
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+
+
+class MeetingKnock(Base):
+    """Guest ask-to-join lobby entry — Meet-style admit/deny."""
+    __tablename__ = "meeting_knocks"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    meeting_link: Mapped[str] = mapped_column(String, index=True)  # room name
+    guest_name: Mapped[str] = mapped_column(String)
+    guest_identity: Mapped[str] = mapped_column(String, default="")  # filled when token minted
+    status: Mapped[str] = mapped_column(String, default="pending", index=True)  # pending | admitted | denied | expired
+    guest_token: Mapped[str] = mapped_column(Text, default="")  # one-time LiveKit token issued on admit
+    decided_by: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CalendarEvent(Base):
+    """Personal calendar event/reminder created by an employee."""
+    __tablename__ = "calendar_events"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    title: Mapped[str] = mapped_column(String)
+    event_date: Mapped[str] = mapped_column(String, index=True)  # YYYY-MM-DD
+    time: Mapped[str | None] = mapped_column(String, nullable=True)  # HH:MM optional
+    notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)

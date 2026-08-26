@@ -24,6 +24,7 @@ class MeetingCreate(BaseModel):
     attendee_ids: list[str] = []
     agenda: str | None = None
     kind: str = "meeting"  # meeting | call
+    guest_emails: list[str] = []  # external guests — they join via /meet/<room> link
 
 class DirectCallRequest(BaseModel):
     callee_ids: list[str]
@@ -61,6 +62,7 @@ async def create_meeting(payload: MeetingCreate, db: AsyncSession = Depends(get_
         scheduled_at=payload.scheduled_at,
         duration_minutes=payload.duration_minutes,
         meeting_link="",  # filled after id
+        guest_emails=",".join(e.strip() for e in payload.guest_emails if e.strip())[:2000],
     )
     db.add(meeting)
     await db.flush()
@@ -229,5 +231,121 @@ async def attendance_report(meeting_id: str, db: AsyncSession = Depends(get_db),
         raise HTTPException(status_code=403, detail="Only host can view attendance")
     rows = (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id))).scalars().all()
     return [{"user_id": r.user_id, "joined_at": r.joined_at, "left_at": r.left_at, "duration_secs": r.duration_secs, "status": r.status, "is_host": bool(r.is_host)} for r in rows]
+
+
+# ---- Guest ask-to-join lobby — host side ----
+from pydantic import BaseModel as _BM
+
+class KnockDecision(_BM):
+    decision: str  # admitted | denied
+
+@router.get("/meetings/{room}/knocks")
+async def list_knocks(room: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    from app.models.workplace import MeetingKnock
+    from datetime import datetime
+    # Lazy-expire stale pendings so the host never sees ghosts
+    rows = (await db.execute(select(MeetingKnock).where(MeetingKnock.meeting_link == room, MeetingKnock.status == "pending"))).scalars().all()
+    now = datetime.utcnow()
+    out = []
+    for k in rows:
+        if (now - k.created_at.replace(tzinfo=None)).total_seconds() > 300:
+            k.status = "expired"
+            continue
+        out.append({"id": k.id, "name": k.guest_name, "created_at": k.created_at.isoformat()})
+    if len(out) != len(rows):
+        await db.commit()
+    return out
+
+@router.post("/knocks/{knock_id}/decide")
+async def decide_knock(knock_id: str, payload: KnockDecision, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    from app.models.workplace import MeetingKnock
+    from app.core.ist import now_ist
+    k = (await db.execute(select(MeetingKnock).where(MeetingKnock.id == knock_id))).scalars().first()
+    if not k:
+        raise HTTPException(status_code=404, detail="Unknown knock")
+    if k.status != "pending":
+        raise HTTPException(status_code=409, detail=f"Already {k.status}")
+    if payload.decision not in ("admitted", "denied"):
+        raise HTTPException(status_code=400, detail="decision must be admitted|denied")
+    if payload.decision == "admitted":
+        identity = f"guest:{k.id[:8]}{uuid.uuid4().hex[:4]}"
+        try:
+            from app.routers.livekit import _mint_token
+            k.guest_token = _mint_token(k.meeting_link, identity, k.guest_name)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Token mint failed: {e}")
+        k.guest_identity = identity
+    k.status = payload.decision
+    k.decided_by = user["user_id"]
+    k.decided_at = now_ist()
+    await db.commit()
+    return {"id": k.id, "status": k.status}
+
+
+# ---- Calendar page: personal events + meeting delete ----
+class EventCreate(_BM):
+    title: str
+    event_date: str  # YYYY-MM-DD
+    time: str | None = None  # HH:MM
+    notes: str | None = None
+
+
+@router.get("/calendar/events")
+async def list_events(month: str = Query(..., description="YYYY-MM"), db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    from app.models.workplace import CalendarEvent
+    y, m = map(int, month.split("-"))
+    nm = m + 1 if m < 12 else 1
+    ny = y if m < 12 else y + 1
+    start, end = f"{y:04d}-{m:02d}-01", f"{ny:04d}-{nm:02d}-01"
+    rows = (await db.execute(
+        select(CalendarEvent).where(
+            CalendarEvent.user_id == user["user_id"],
+            CalendarEvent.event_date >= start,
+            CalendarEvent.event_date < end,
+        ).order_by(CalendarEvent.event_date.asc())
+    )).scalars().all()
+    return [{"id": r.id, "title": r.title, "event_date": r.event_date, "time": r.time, "notes": r.notes} for r in rows]
+
+
+@router.post("/calendar/events", status_code=201)
+async def create_event(payload: EventCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    from app.models.workplace import CalendarEvent
+    if not payload.title.strip() or not payload.event_date:
+        raise HTTPException(status_code=400, detail="Title and date required")
+    ev = CalendarEvent(user_id=user["user_id"], title=payload.title.strip()[:120], event_date=payload.event_date, time=payload.time or None, notes=(payload.notes or "")[:500])
+    db.add(ev)
+    await db.commit()
+    await db.refresh(ev)
+    return {"id": ev.id, "title": ev.title, "event_date": ev.event_date, "time": ev.time, "notes": ev.notes}
+
+
+@router.delete("/calendar/events/{event_id}")
+async def delete_event(event_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    from app.models.workplace import CalendarEvent
+    ev = (await db.execute(select(CalendarEvent).where(CalendarEvent.id == event_id))).scalars().first()
+    if not ev:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if ev.user_id != user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only the owner can delete this event")
+    await db.delete(ev)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.delete("/meetings/{meeting_id}")
+async def delete_meeting(meeting_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    if not mt:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    if mt.created_by != user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only the host can delete this meeting")
+    from app.models.workplace import MeetingKnock
+    for att in (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id))).scalars().all():
+        await db.delete(att)
+    for k in (await db.execute(select(MeetingKnock).where(MeetingKnock.meeting_link == mt.meeting_link))).scalars().all():
+        await db.delete(k)
+    await db.delete(mt)
+    await db.commit()
+    return {"ok": True}
 
 from typing import Any
