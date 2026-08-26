@@ -65,7 +65,6 @@ export const navGroups: NavGroup[] = [
   },
   {
     label: "People",
-    roles: ["admin", "manager"],
     items: [
       { icon: Users, label: "Employees", path: "/team" },
       { icon: CalendarCheck, label: "Attendance", path: "/attendance" },

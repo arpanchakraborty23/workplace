@@ -3,7 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
 
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading, isAdmin, isManager, isTeamLead, isEmployee } = useAuth();
+  const { user, loading, isEmployee } = useAuth();
 
   if (loading) {
     return (
@@ -17,17 +17,12 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   // Role-based redirection
   if (isEmployee) {
-    // Employees cannot access Clients — redirect to home (Projects is allowed:
-    // they see only the projects they are assigned to, per backend scoping).
     const location = useLocation();
     const path = location.pathname;
+    // Employees cannot access Clients — redirect to home
     if (path.startsWith("/clients")) {
       return <Navigate to="/home" replace />;
     }
-  }
-
-  if (!isAdmin && !isManager && !isTeamLead) {
-    return <Navigate to="/auth" replace />;
   }
 
   return <>{children}</>;

@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Network, Users, Save, Shield } from "lucide-react";
+import { Search, Network, Users, Save, Shield, LayoutGrid } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 
@@ -20,11 +20,10 @@ type ProfileEdit = Partial<Profile> & { __role?: string };
 export default function Team() {
   const { user, isAdmin, isManager } = useAuth();
   const isEmployeeView = !isAdmin && !isManager;
-  const { people, byId, nameOf, reload } = useDirectory();
-  const [roles, setRoles] = useState<Record<string, string>>({});
+  const { people, byId, nameOf, reload } = useDirectory();  const [roles, setRoles] = useState<Record<string, string>>({});
   const [lastActive, setLastActive] = useState<Record<string, string>>({});
   const [q, setQ] = useState("");
-  const [view, setView] = useState<"grid" | "org">("grid");
+  const [view, setView] = useState<"directory" | "grid" | "org">("directory");
   const [active, setActive] = useState<Profile | null>(null);
   const [edit, setEdit] = useState<ProfileEdit>({});
 
@@ -87,6 +86,8 @@ export default function Team() {
       reload();
       return;
     } catch (e: any) {
+      // Dev fallback (no backend): only admins may change roles
+      if (!isAdmin) return toast.error("Only admins can change roles");
       try {
         await apiUpdate("user_roles", `eq__user_id=${uid}`, { role: next as any });
       } catch (err: any) {
@@ -190,8 +191,9 @@ export default function Team() {
         isEmployeeView ? undefined : (
         <div className="flex items-center gap-2">
           <div className="flex items-center rounded border border-border">
-            <button onClick={() => setView("grid")} className={`h-7 px-2 ${view === "grid" ? "bg-muted" : ""}`}><Users className="h-3.5 w-3.5" /></button>
-            <button onClick={() => setView("org")} className={`h-7 px-2 ${view === "org" ? "bg-muted" : ""}`}><Network className="h-3.5 w-3.5" /></button>
+            <button onClick={() => setView("directory")} className={`h-7 px-2 ${view === "directory" ? "bg-muted" : ""}`} title="Directory"><Users className="h-3.5 w-3.5" /></button>
+            <button onClick={() => setView("grid")} className={`h-7 px-2 ${view === "grid" ? "bg-muted" : ""}`} title="Cards"><LayoutGrid className="h-3.5 w-3.5" /></button>
+            <button onClick={() => setView("org")} className={`h-7 px-2 ${view === "org" ? "bg-muted" : ""}`} title="Org chart"><Network className="h-3.5 w-3.5" /></button>
           </div>
           {isAdmin && (
             <Button size="sm" variant="outline" className="h-7 text-[12px] gap-1">
@@ -208,8 +210,8 @@ export default function Team() {
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search employees" className="h-7 pl-7 text-[12px]" />
       </div>
 
-      {isEmployeeView ? (
-        // Employee view: my profile box on the left + everyone else as name+role cards on the right
+      {view === "directory" ? (
+        // Directory view: my employment details on the left + colleagues' working details on the right
         <div className="grid gap-4 lg:grid-cols-[290px_1fr]">
           {/* My profile */}
           {(() => {
@@ -253,7 +255,7 @@ export default function Team() {
 
           {/* Everyone else — name + role cards */}
           <div className="space-y-3">
-            <SectionCard title={`Colleagues · ${filtered.filter((p) => p.user_id !== user?.id).length}`}>
+            <SectionCard title={`Colleagues \u00B7 ${filtered.filter((p) => p.user_id !== user?.id).length}`}>
               {filtered.length === 0 ? (
                 <EmptyState text="No colleagues found." />
               ) : (
@@ -266,14 +268,16 @@ export default function Team() {
                           <AvatarFallback className="text-[11px]">{initials(p.full_name)}</AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
-                          <div className="text-[13px] truncate">{p.full_name || "Unnamed"}</div>
-                          <div className="text-[11px] text-muted-foreground truncate">{p.designation || p.job_title || "—"}</div>
+                          <div className="text-[13px] truncate font-medium">{p.full_name || "Unnamed"}</div>
+                          <Chip tone={roles[p.user_id] === "admin" ? "destructive" : roles[p.user_id] === "manager" ? "warning" : "muted"}>
+                            {roles[p.user_id] || "employee"}
+                          </Chip>
                         </div>
                       </div>
-                      <div className="mt-2.5">
-                        <Chip tone={roles[p.user_id] === "admin" ? "destructive" : roles[p.user_id] === "manager" ? "warning" : "muted"}>
-                          {roles[p.user_id] || "employee"}
-                        </Chip>
+                      <div className="mt-2 space-y-0.5 text-[10px] text-muted-foreground">
+                        <p className="font-mono">{empNumber(p.user_id)}</p>
+                        <p>{p.department || "\u2014"}{p.designation ? ` \u00B7 ${p.designation}` : ""}</p>
+                        <p>Reports to {p.manager_id ? nameOf(p.manager_id) : "\u2014"}</p>
                       </div>
                     </button>
                   ))}

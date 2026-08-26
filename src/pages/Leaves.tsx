@@ -136,6 +136,15 @@ export default function Leaves() {
   const pending = team.filter((r) => r.status === "pending");
   const list = tab === "mine" ? mine : team;
 
+  // Yearly summary stats
+  const year = String(new Date().getFullYear());
+  const wfhDays = mine
+    .filter((r) => r.is_wfh && r.status === "approved" && (r.from_date || "").startsWith(year))
+    .reduce((s, r) => s + daysBetween(r.from_date, r.to_date), 0);
+  const wfhCount = mine.filter((r) => r.is_wfh && r.status === "approved" && (r.from_date || "").startsWith(year)).length;
+  const leaveTaken = balances.reduce((s, b) => s + Number(b.used || 0), 0);
+  const totalQuota = balances.reduce((s, b) => s + Number(b.total || 0), 0);
+
   return (
     <PageShell
       title="Leave & WFH"
@@ -196,20 +205,34 @@ export default function Leaves() {
     >
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         {balances.length === 0 ? (
-          <StatCard label="Leave balance" value="â€”" hint="No balance configured" icon={CalendarDays} />
+          <StatCard label="Leave balance" value={"\u2014"} hint="Balance is created on first apply" icon={CalendarDays} />
         ) : (
           balances.map((b) => (
             <StatCard
               key={b.id}
               label={typeName(b.leave_type_id)}
               value={`${Number(b.total) - Number(b.used)}`}
-              hint={`${b.used} used of ${b.total}`}
+              hint={`${b.used} taken of ${b.total} days`}
               icon={CalendarDays}
               tone={Number(b.total) - Number(b.used) <= 1 ? "warning" : "success"}
               delta={Number(b.total) ? `${Math.round(((Number(b.total) - Number(b.used)) / Number(b.total)) * 100)}% left` : undefined}
             />
           ))
         )}
+        <StatCard
+          label="WFH taken"
+          value={wfhDays}
+          hint={`${wfhCount} approved request${wfhCount === 1 ? "" : "s"} this year`}
+          icon={Laptop}
+          tone="info"
+        />
+        <StatCard
+          label="Leave taken"
+          value={leaveTaken}
+          hint={`of ${totalQuota} quota day${totalQuota === 1 ? "" : "s"} this year`}
+          icon={CalendarDays}
+          tone={leaveTaken >= totalQuota && totalQuota > 0 ? "destructive" : "primary"}
+        />
       </div>
 
       {isManager && (
@@ -234,8 +257,8 @@ export default function Leaves() {
                     <Chip tone={tone(r.status)}>{LEAVE_STATUS_LABELS[r.status]}</Chip>
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    {tab === "approvals" && `${nameOf(r.user_id)} Â· `}
-                    {r.from_date} â†’ {r.to_date} Â· {daysBetween(r.from_date, r.to_date)}d
+                    {tab === "approvals" && `${nameOf(r.user_id)} \u2014`}
+                    {r.from_date} \u2192 {r.to_date} \u00B7 {daysBetween(r.from_date, r.to_date)}d
                   </div>
                   {r.reason && <div className="text-[11px] text-muted-foreground mt-0.5">{r.reason}</div>}
                 </div>
