@@ -18,6 +18,8 @@ export function buildQuery(params: Record<string, string | number | boolean | nu
   return s ? `?${s}` : "";
 }
 
+export async function apiList<T = any>(table: string, query?: string): Promise<T[]>;
+export async function apiList<T = any>(table: string, query: string | undefined, single: true): Promise<T | null>;
 export async function apiList<T = any>(table: string, query = "", single = false): Promise<T[] | T | null> {
   const res = await fetch(`${API}/api/g/${table}${query}`, { headers: authHeaders() });
   if (!res.ok) return single ? null : [];

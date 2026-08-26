@@ -44,6 +44,7 @@ const KIND_STYLE: Record<string, string> = {
   comment: "bg-warning",
   leave: "bg-success",
   meeting: "bg-primary",
+  call: "bg-destructive animate-pulse",
   info: "bg-muted-foreground",
 };
 
@@ -79,23 +80,22 @@ export function AppTopBar() {
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(20);
-      if (data && data.length > 0) {
-        const mapped = data.map((n: any) => ({
-          id: n.id,
-          title: n.title,
-          body: n.body,
-          time: new Date(n.created_at).toLocaleDateString(),
-          unread: !n.is_read,
-          link: n.link,
-          is_read: n.is_read,
-          kind: n.kind,
-        }));
-        setNotifs(mapped);
-      }
+      const rows = (data as any[]) || [];
+      // Always sync local state so unread badge reflects reality (empty => caught up)
+      setNotifs(rows.map((n: any) => ({
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        time: new Date(n.created_at).toLocaleDateString(),
+        unread: !n.is_read,
+        link: n.link,
+        is_read: n.is_read,
+        kind: n.kind,
+      })));
     };
     fetchNotifs();
-    // Poll every 30s for new assignments
-    const iv = setInterval(fetchNotifs, 30000);
+    // Poll every 12s for new events
+    const iv = setInterval(fetchNotifs, 12000);
     return () => clearInterval(iv);
   }, [user]);
 

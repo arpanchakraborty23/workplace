@@ -1,5 +1,5 @@
-import { useEffect, useState, useMemo, useRef } from "react";
-import { useSearchParams, Link } from "react-router-dom";
+import { useEffect, useState, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { LiveKitRoom } from "@livekit/components-react";
 import "@livekit/components-styles";
 import { useAuth } from "@/contexts/AuthContext";
@@ -12,8 +12,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogT
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Calendar } from "@/components/ui/calendar";
-import { apiList, apiCreate, apiUpdate, buildQuery } from "@/lib/api";
-import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye, PhoneOff, PhoneIncoming } from "lucide-react";
+import { apiList, apiCreate, buildQuery } from "@/lib/api";
+import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye } from "lucide-react";
 import { toast } from "sonner";
 import type { Tables } from "@/integrations/supabase/types";
 import MeetingRoom from "@/components/meetings/MeetingRoom";
@@ -39,8 +39,6 @@ export default function Meetings() {
   const initialRoom = searchParams.get("room") || "";
   const [roomName, setRoomName] = useState(initialRoom);
   const [token, setToken] = useState<any | null>(null);
-  const [choices, setChoices] = useState<LocalUserChoices | null>(null);
-  const [inCall, setInCall] = useState(false);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,8 +52,6 @@ export default function Meetings() {
   const [createOpen, setCreateOpen] = useState(false);
   const [directCallee, setDirectCallee] = useState<string>("none");
   const [form, setForm] = useState({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [] as string[] });
-  const [incomingCall, setIncomingCall] = useState<any | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const getAuthHeader = async (): Promise<Record<string, string>> => {
     const t = localStorage.getItem("mk_token");
@@ -117,25 +113,25 @@ export default function Meetings() {
 
   useEffect(() => { loadMeetings(); const iv = setInterval(loadMeetings, 30000); return () => clearInterval(iv); }, []);
 
-  // Poll for incoming direct calls (ringtone like Teams)
-  useEffect(() => {
-    // Removed: Moved to global CallContext.tsx for app-wide ringing
-  }, [user, incomingCall]);
-  
-  const answerCall = async () => {
-    // Removed: Moved to global CallContext.tsx
-  };
-  const declineCall = async () => {
-    // Removed: Moved to global CallContext.tsx
-  };
+  // Incoming-call ringing lives in global CallContext (app-wide ringtone)
 
   useEffect(() => { if (initialRoom) setRoomName(initialRoom); }, [initialRoom]);
+
+  // Auto-join when arriving with ?room= (answered call / notification link)
+  const autoJoined = useRef(false);
+  useEffect(() => {
+    if (initialRoom && !token && !joining && !autoJoined.current) {
+      autoJoined.current = true;
+      startCall(initialRoom);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialRoom]);
 
   const startCall = async (rawName: string) => {
     const room = sanitizeRoom(rawName);
     if (!room) return;
     setSearchParams({ room }, { replace: true });
-    setJoining(true); setError(null); setInCall(false);
+    setJoining(true); setError(null);
     try {
       // Prefer backend LiveKit token (auth-gated, privacy) with fallback to dev token server
       let data: any = null;
@@ -207,20 +203,10 @@ export default function Meetings() {
       setCreateOpen(false);
       setForm({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [] });
       loadMeetings();
-      return;
     } catch (e: any) {
-      // Mock fallback
-      const { error } = await supabase.from("meetings").insert({
-        title: form.title,
-        project_id: form.project_id === "none" ? null : form.project_id,
-        scheduled_at: new Date(form.scheduled_at).toISOString(),
-        duration_minutes: Number(form.duration) || 30,
-        created_by: user?.id,
-      });
-      if (error) return toast.error(error.message);
-      toast.success("Meeting scheduled (mock)");
-      setCreateOpen(false);
-      loadMeetings();
+      // Fallback via generic API (no-op if backend already created it)
+      if (e?.message !== "Failed") return toast.error(e?.message || "Failed to schedule");
+      toast.error("Could not schedule meeting");
     }
   };
 
@@ -231,7 +217,7 @@ export default function Meetings() {
       const mtId = meetings.find((m: any) => m.meeting_link === roomName)?.id;
       if (mtId) await fetch(`${API_URL}/api/meetings/${mtId}/end`, { method: "POST", headers: h });
     } catch {}
-    setInCall(false); setToken(null); setChoices(null); setRoomName(""); setSearchParams({}, { replace: true });
+    setToken(null); setRoomName(""); setSearchParams({}, { replace: true });
   };
 
   const eventsForDate = (d: Date) => {
@@ -254,7 +240,7 @@ export default function Meetings() {
           onDisconnected={leave} 
           style={{ height: "100%", flex: 1 }}
         >
-          <MeetingRoom onLeave={leave} />
+          <MeetingRoom onLeave={leave} roomName={roomName || token.room || ""} />
         </LiveKitRoom>
       </div>
     );
@@ -308,21 +294,7 @@ export default function Meetings() {
         <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={() => { const r = prompt("Room name"); if (r) startCall(r); }}><Video className="h-3.5 w-3.5" /> Join by name</Button>
       </div>
     }>
-       {/* Incoming call ringing — Teams-like */}
-       {false && (
-         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-           <div className="bg-card border rounded-xl p-6 w-80 text-center shadow-xl">
-             <div className="h-16 w-16 rounded-full bg-primary/15 flex items-center justify-center mx-auto mb-3"><PhoneIncoming className="h-8 w-8 text-primary animate-pulse" /></div>
-             <p className="text-[13px] font-medium">{incomingCall?.title}</p>
-             <p className="text-[11px] text-muted-foreground mt-1">{incomingCall?.body}</p>
-             <p className="text-[10px] text-muted-foreground mt-1">Incoming call — ringing...</p>
-             <div className="flex gap-2 mt-4">
-               <Button size="sm" variant="outline" className="flex-1 h-8 gap-1" onClick={declineCall}><PhoneOff className="h-3.5 w-3.5" /> Decline</Button>
-               <Button size="sm" className="flex-1 h-8 gap-1 bg-success hover:bg-success/90" onClick={answerCall}><Phone className="h-3.5 w-3.5" /> Answer</Button>
-             </div>
-           </div>
-         </div>
-       )}
+      {/* Incoming call ringing is rendered globally by CallContext */}
 
       <div className="flex gap-2 mb-3">
         <Input className="h-8 text-[12px] max-w-xs" placeholder="Meeting name to join..." value={roomName} onChange={(e) => setRoomName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && startCall(roomName)} />
@@ -397,7 +369,11 @@ export default function Meetings() {
                     </div>
                     <Users className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="text-[11px] text-muted-foreground">{m.created_by === user?.id ? "Host" : "Attendee"}</span>
-                    <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => toast("Recap coming soon")}><Eye className="h-3 w-3" /> Recap</Button>
+                    {m.recording_url && !m.recording_url.startsWith("egress:") ? (
+                      <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => window.open(m.recording_url, "_blank")}><Eye className="h-3 w-3" /> Recording</Button>
+                    ) : (
+                      <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => toast(m.recording_url ? "Recording is still processing…" : "No recording for this meeting")}><Eye className="h-3 w-3" /> Recap</Button>
+                    )}
                   </div>
                 ))}
               </div>

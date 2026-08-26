@@ -29,6 +29,7 @@ class DirectCallRequest(BaseModel):
     callee_ids: list[str]
     title: str | None = None
     is_video: bool = True
+    room_override: str | None = None  # ring callee into an existing room (in-meeting invite)
 
 # Dict-driven constants — no if/else
 MEETING_KIND: dict[str, str] = {"meeting": "meeting", "call": "call"}
@@ -87,25 +88,41 @@ async def direct_call(payload: DirectCallRequest, db: AsyncSession = Depends(get
     host_id = user["user_id"]
     if not payload.callee_ids:
         raise HTTPException(status_code=400, detail="callee_ids required")
-    # Room for ringing: call:{sortedIds}:{uuid}
-    all_ids = sorted({*payload.callee_ids, host_id})
-    short = uuid.uuid4().hex[:6]
-    room = f"call:{':'.join(all_ids)}:{short}"
-    title = payload.title or f"Call with {', '.join(payload.callee_ids[:2])}"
-    now_iso = now_ist().isoformat()
-    meeting = Meeting(created_by=host_id, title=title, project_id=None, kind="call", status="ringing", scheduled_at=now_iso, duration_minutes=30, meeting_link=room)
-    db.add(meeting)
-    await db.flush()
-    for uid in all_ids:
-        is_host = 1 if uid == host_id else 0
-        db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="ringing" if uid != host_id else "joined", joined_at=now_iso if is_host else None, is_host=is_host))
+    # Room for ringing: call:{sortedIds}:{uuid} — or the existing room being invited into
+    if payload.room_override:
+        room = payload.room_override
+        meeting = (await db.execute(select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+        now_iso = now_ist().isoformat()
+        if not meeting:
+            meeting = Meeting(created_by=host_id, title=payload.title or "Meeting", project_id=None, kind="call", status="ongoing", scheduled_at=now_iso, duration_minutes=30, meeting_link=room)
+            db.add(meeting)
+            await db.flush()
+            for uid in sorted({*payload.callee_ids, host_id}):
+                db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="ringing" if uid != host_id else "joined", joined_at=now_iso if uid == host_id else None, is_host=1 if uid == host_id else 0))
+        else:
+            for uid in payload.callee_ids:
+                exists = (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting.id, MeetingAttendee.user_id == uid))).scalars().first()
+                if not exists:
+                    db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="ringing"))
+    else:
+        all_ids = sorted({*payload.callee_ids, host_id})
+        short = uuid.uuid4().hex[:6]
+        room = f"call:{':'.join(all_ids)}:{short}"
+        title = payload.title or f"Call with {', '.join(payload.callee_ids[:2])}"
+        now_iso = now_ist().isoformat()
+        meeting = Meeting(created_by=host_id, title=title, project_id=None, kind="call", status="ringing", scheduled_at=now_iso, duration_minutes=30, meeting_link=room)
+        db.add(meeting)
+        await db.flush()
+        for uid in all_ids:
+            is_host = 1 if uid == host_id else 0
+            db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="ringing" if uid != host_id else "joined", joined_at=now_iso if is_host else None, is_host=is_host))
     # Ringtone notifications dict
     from app.models.hr import Notification
     for uid in payload.callee_ids:
-        db.add(Notification(user_id=uid, title=f"Incoming call from {user['profile'].full_name}", body=title, kind="call", link=f"/meetings?room={room}"))
+        db.add(Notification(user_id=uid, title=f"Incoming call from {user['profile'].full_name}", body=payload.title or "", kind="call", link=f"/meetings?room={room}"))
     await db.commit()
     await db.refresh(meeting)
-    return {"meeting_id": meeting.id, "room": room, "title": title}
+    return {"meeting_id": meeting.id, "room": room, "title": payload.title or ""}
 
 @router.get("/meetings")
 async def list_meetings(

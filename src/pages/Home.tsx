@@ -39,10 +39,11 @@ export default function Home() {
   const [presentToday, setPresentToday] = useState(0);
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [myAttendance, setMyAttendance] = useState<Tables<"attendance">[]>([]);
+  const [recordings, setRecordings] = useState<Tables<"meetings">[]>([]);
 
   const load = async () => {
     if (!user) return;
-    const [t, m, p, b, a, pr, ah] = await Promise.all([
+    const [t, m, p, b, a, pr, ah, rec] = await Promise.all([
       apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user.id, neq__status: "done", order: "due_date.asc" })),
       apiList<Tables<"meetings">>("meetings", buildQuery({ gte__scheduled_at: new Date().toISOString(), order: "scheduled_at.asc", limit: 5 })),
       apiList<Tables<"leave_requests">>("leave_requests", buildQuery({ eq__status: "pending" })),
@@ -50,6 +51,7 @@ export default function Home() {
       apiList<Tables<"attendance">>("attendance", buildQuery({ eq__work_date: todayISO() })),
       apiList<Tables<"projects">>("projects", buildQuery({ eq__status: "active" })),
       apiList<Tables<"attendance">>("attendance", buildQuery({ eq__user_id: user.id, order: "work_date.desc", limit: 14 })),
+      apiList<Tables<"meetings">>("meetings", buildQuery({ neq__recording_url: "", order: "scheduled_at.desc", limit: 6 })),
     ]);
     setTasks((t as Tables<"tasks">[]) || []);
     setMeetings((m as Tables<"meetings">[]) || []);
@@ -57,6 +59,7 @@ export default function Home() {
     setPresentToday((a as Tables<"attendance">[] | null)?.length || 0);
     setProjects((pr as Tables<"projects">[]) || []);
     setMyAttendance(((ah as Tables<"attendance">[]) || []).reverse());
+    setRecordings((rec as Tables<"meetings">[]) || []);
     // Managers see only their direct reports' requests (+ admin fallback for no-manager reports).
     const allPending = (p as Tables<"leave_requests">[]) || [];
     if (isManager) {
@@ -195,6 +198,36 @@ export default function Home() {
               <Line type="monotone" dataKey="hours" stroke="hsl(var(--primary))" strokeWidth={1.5} dot={{ r: 2 }} />
             </LineChart>
           </ChartContainer>
+        )}
+      </SectionCard>
+
+      {/* Meeting recordings */}
+      <SectionCard
+        title="Meeting Recordings"
+        action={<Link to="/meetings" className="text-[11px] text-primary hover:underline">Meetings</Link>}
+      >
+        {recordings.length === 0 ? (
+          <EmptyState text="No recordings yet — start a recording from inside any meeting." />
+        ) : (
+          <div className="space-y-1">
+            {recordings.map((mt) => {
+              const processing = (mt.recording_url || "").startsWith("egress:");
+              return (
+                <div key={mt.id} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/60">
+                  <Video className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-medium">{mt.title}</p>
+                    <p className="text-[10px] text-muted-foreground">{new Date(mt.scheduled_at).toLocaleString()} · {mt.duration_minutes}m</p>
+                  </div>
+                  {processing ? (
+                    <Chip tone="warning">processing…</Chip>
+                  ) : (
+                    <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => window.open(mt.recording_url, "_blank")}>Play</Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </SectionCard>
 

@@ -1,8 +1,12 @@
 import os
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.schemas.livekit import TokenRequest, TokenResponse
 from app.core.config import settings
 from app.core.security import get_current_user
+from app.core.ist import IST
+from app.db.session import get_db
 
 router = APIRouter(prefix="/api/livekit", tags=["livekit"])
 
@@ -52,3 +56,84 @@ async def get_token(payload: TokenRequest, user=Depends(get_current_user)):
 @router.get("/token", response_model=TokenResponse)
 async def get_token_get(room: str = "default-room", identity: str | None = None, name: str | None = None, user=Depends(get_current_user)):
     return await get_token(TokenRequest(room_name=room, participant_identity=identity, participant_name=name), user)
+
+
+# ---- Recording (RoomCompositeEgress) — dict-driven request models ----
+from pydantic import BaseModel
+
+class RecordingStartRequest(BaseModel):
+    room_name: str
+    layout: str = "grid"
+
+class RecordingStopRequest(BaseModel):
+    egress_id: str
+
+
+def _lk_creds() -> tuple[str, str, str]:
+    return (
+        settings.livekit_url or os.getenv("LIVEKIT_URL", ""),
+        settings.livekit_api_key or os.getenv("LIVEKIT_API_KEY", ""),
+        settings.livekit_api_secret or os.getenv("LIVEKIT_API_SECRET", ""),
+    )
+
+
+def _egress_client():
+    try:
+        from livekit import api as lk_api
+    except ImportError:
+        raise HTTPException(status_code=500, detail="livekit-api not installed")
+    url, key, secret = _lk_creds()
+    if not url or not key or not secret:
+        raise HTTPException(status_code=500, detail="LiveKit not configured")
+    return lk_api, lk_api.EgressClient(url=url, api_key=key, api_secret=secret)
+
+
+@router.post("/recording/start")
+async def start_recording(payload: RecordingStartRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    lk_api, client = _egress_client()
+    room = payload.room_name or "default-room"
+    stamp = int(datetime.now(tz=IST).timestamp())
+    req = lk_api.RoomCompositeEgressRequest(
+        room_name=room,
+        layout=payload.layout or "grid",
+        file_outputs=[lk_api.EncodedFileOutput(
+            file_type=lk_api.EncodedFileType.MP4,
+            filepath=f"recordings/{room}-{stamp}.mp4",
+        )],
+    )
+    try:
+        info = await client.start_room_composite_egress(req)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Egress failed: {e}")
+    # Mark matching scheduled meeting row so dashboard can show it later
+    try:
+        from sqlalchemy import select as sa_select, update as sa_update
+        from app.models.workplace import Meeting
+        await db.execute(sa_update(Meeting).where(Meeting.meeting_link == room).values(recording_url=f"egress:{info.egress_id}"))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+    return {"egress_id": info.egress_id, "room": room}
+
+
+@router.post("/recording/stop")
+async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    lk_api, client = _egress_client()
+    try:
+        info = await client.stop_egress(payload.egress_id)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Stop failed: {e}")
+    files = getattr(info, "file_results", []) or []
+    url = ""
+    if files:
+        f = files[0]
+        url = getattr(f, "location", "") or getattr(f, "filename", "") or ""
+    # Persist final recording url on any meeting row pointing at this egress
+    try:
+        from sqlalchemy import update as sa_update
+        from app.models.workplace import Meeting
+        await db.execute(sa_update(Meeting).where(Meeting.recording_url == f"egress:{payload.egress_id}").values(recording_url=url))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+    return {"status": getattr(info, "status", ""), "url": url}
