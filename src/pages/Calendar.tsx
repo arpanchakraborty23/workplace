@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveCall } from "@/contexts/LiveCallContext";
 import { PageShell, SectionCard, EmptyState } from "@/components/workplace/PageShell";
@@ -104,7 +104,7 @@ export default function CalendarPage() {
         map.set(key, arr);
       };
       (mtgs as any[]).forEach((m) =>
-        push(m.scheduled_at, { kind: "meeting", title: m.title, sub: `${new Date(m.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} Â· ${m.duration_minutes}m`, tone: "primary", meeting_link: m.meeting_link, created_by: m.created_by, ref_id: m.id }),
+        push(m.scheduled_at, { kind: "meeting", title: m.title, sub: `${new Date(m.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${m.duration_minutes}m`, tone: "primary", meeting_link: m.meeting_link, created_by: m.created_by, ref_id: m.id }),
       );
       ((evts as any[]) || []).forEach((e) =>
         push(`${e.event_date}T${e.time || "00:00"}`, { kind: "event", title: e.title, sub: e.time ? e.time : e.notes?.slice(0, 40) || "reminder", tone: "destructive", ref_id: e.id }),
@@ -113,7 +113,7 @@ export default function CalendarPage() {
         push(t.due_date, {
           kind: "task",
           title: t.title,
-          sub: `${t.priority} Â· ${t.status.replace("_", " ")}`,
+          sub: `${t.priority} · ${t.status.replace("_", " ")}`,
           tone: t.status === "done" ? "muted" : t.due_date && t.due_date < todayISO() ? "destructive" : "warning",
         }),
       );
@@ -121,7 +121,7 @@ export default function CalendarPage() {
         push(a.work_date, {
           kind: "attendance",
           title: a.status.charAt(0).toUpperCase() + a.status.slice(1),
-          sub: [a.check_in ? `In ${a.check_in.slice(11, 16)}` : "", a.check_out ? `Out ${a.check_out.slice(11, 16)}` : ""].filter(Boolean).join(" Â· ") || a.work_mode,
+          sub: [a.check_in ? `In ${a.check_in.slice(11, 16)}` : "", a.check_out ? `Out ${a.check_out.slice(11, 16)}` : ""].filter(Boolean).join(" · ") || a.work_mode,
           tone: a.status === "present" ? "success" : "info",
         }),
       );
@@ -130,7 +130,7 @@ export default function CalendarPage() {
         try {
           const s = new Date(l.from_date), e = new Date(l.to_date);
           for (let d = new Date(s); d <= e && (e.getTime() - d.getTime()) / 86400000 < 30; d.setDate(d.getDate() + 1)) {
-            push(d.toISOString().slice(0, 10), { kind: "leave", title: l.is_wfh ? "WFH" : "Leave", sub: `${l.status} Â· ${l.reason?.slice(0, 32) || ""}`.trim(), tone: "destructive" });
+            push(d.toISOString().slice(0, 10), { kind: "leave", title: l.is_wfh ? "WFH" : "Leave", sub: `${l.status} · ${l.reason?.slice(0, 32) || ""}`.trim(), tone: "destructive" });
           }
         } catch {}
       });
@@ -252,7 +252,7 @@ export default function CalendarPage() {
             <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight /></Button>
           </div>
           <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-[11px]" onClick={() => live.session && live.minimized && live.restore()}>
-            {live.session ? (live.minimized ? "Return to call" : "In callâ€¦") : ""}
+            {live.session ? (live.minimized ? "Return to call" : "In call?") : ""}
           </Button>
           <Button variant="outline" size="sm" className="h-7 gap-1 text-[11px]" onClick={() => openCreate("meeting")}><Plus className="h-3 w-3" /> Meeting</Button>
           <Button size="sm" className="h-7 gap-1 text-[11px]" onClick={() => openCreate("event")}><Plus className="h-3 w-3" /> Event</Button>
@@ -261,9 +261,9 @@ export default function CalendarPage() {
     >
       <div className="grid gap-4 lg:grid-cols-[1fr_330px]">
         {/* Month grid */}
-        <SectionCard title={`${monthLabel(month)} â€” my meetings, tasks, attendance & logs`} action={<LinkLegend />}>
+        <SectionCard title={`${monthLabel(month)} ?" my meetings, tasks, attendance & logs`} action={<LinkLegend />}>
           {loading ? (
-            <p className="py-16 text-center text-[12px] text-muted-foreground">Loading your monthâ€¦</p>
+            <p className="py-16 text-center text-[12px] text-muted-foreground">Loading your month…</p>
           ) : (
             <>
               <div className="mb-1 grid grid-cols-7 gap-px">
@@ -313,7 +313,7 @@ export default function CalendarPage() {
         <SectionCard
           title={
             new Date(`${selected}T00:00:00`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }) +
-            ` Â· ${dayEvents.length} item${dayEvents.length === 1 ? "" : "s"}`
+            ` · ${dayEvents.length} item${dayEvents.length === 1 ? "" : "s"}`
           }
         >
           {dayEvents.length === 0 ? (
@@ -326,7 +326,7 @@ export default function CalendarPage() {
                   <div key={k}>
                     <p className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                       <span className={cn("h-1.5 w-1.5 rounded-full", DOT[k])} />
-                      {KIND_LABEL[k]} Â· {kindCount(k, dayEvents)}
+                      {KIND_LABEL[k]} · {kindCount(k, dayEvents)}
                     </p>
                     <div className="space-y-1">
                       {dayEvents.filter((e) => e.kind === k).map((e, i) => {
@@ -374,7 +374,7 @@ export default function CalendarPage() {
       {/* Create meeting dialog */}
       <Dialog open={createOpen === "meeting"} onOpenChange={(v) => !v && setCreateOpen(null)}>
         <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle className="text-[14px]">Schedule meeting â€” host is you</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle className="text-[14px]">Schedule meeting ?" host is you</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div><Label className="text-[11px]">Title *</Label>
               <Input className="h-8 text-[12px]" value={mForm.title} onChange={(e) => setMForm({ ...mForm, title: e.target.value })} placeholder="Client sync" />
@@ -395,7 +395,7 @@ export default function CalendarPage() {
             </div>
             <p className="text-[10px] text-muted-foreground">Invite teammates & guests from the Meetings page after scheduling.</p>
           </div>
-          <Button className="mt-1 h-8 w-full text-[12px]" disabled={saving || !mForm.title.trim()} onClick={createMeeting}>{saving ? "Schedulingâ€¦" : "Schedule"}</Button>
+          <Button className="mt-1 h-8 w-full text-[12px]" disabled={saving || !mForm.title.trim()} onClick={createMeeting}>{saving ? "Scheduling…" : "Schedule"}</Button>
         </DialogContent>
       </Dialog>
 
@@ -416,7 +416,7 @@ export default function CalendarPage() {
               </div>
             </div>
           </div>
-          <Button className="mt-1 h-8 w-full text-[12px]" disabled={saving || !eForm.title.trim() || !eForm.date} onClick={createEvent}>{saving ? "Addingâ€¦" : "Add event"}</Button>
+          <Button className="mt-1 h-8 w-full text-[12px]" disabled={saving || !eForm.title.trim() || !eForm.date} onClick={createEvent}>{saving ? "Adding…" : "Add event"}</Button>
         </DialogContent>
       </Dialog>
     </PageShell>

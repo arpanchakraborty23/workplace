@@ -33,7 +33,7 @@ export default function Team() {
     loadLastActive();
   }, [people]);
 
-  // Dict-driven backend fetch �?" no direct DB from UI for security
+  // Dict-driven backend fetch ?" no direct DB from UI for security
   const getAuthHeader = async (): Promise<Record<string, string>> => {
     const token = getToken();
     return token ? { Authorization: `Bearer ${token}` } : {};

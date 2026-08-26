@@ -16,7 +16,7 @@ import {
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus
 } from "lucide-react";
-import { apiList, apiUpdate, apiDelete, buildQuery, getToken } from "@/lib/api";
+import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
 
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
@@ -57,14 +57,17 @@ function ProfileTab() {
 
     setUploadingAvatar(true);
     const filePath = `${user.id}/avatar.${fileExt}`;
-    const { error: uploadError } = await supabase.storage.from("avatars").upload(filePath, file, { upsert: true });
-    if (uploadError) { toast({ title: "Upload failed", description: uploadError.message, variant: "destructive" }); setUploadingAvatar(false); return; }
-    const { data: urlData } = supabase.storage.from("avatars").getPublicUrl(filePath);
-    const avatarUrl = `${urlData.publicUrl}?t=${Date.now()}`;
-    const { error: updateError } = await supabase.from("profiles").update({ avatar_url: avatarUrl }).eq("user_id", user.id);
+    try {
+      await apiUpload("avatars", file, filePath);
+      // Store the storage path; images render as initial-fallbacks until a
+      // public-URL endpoint exists (signed URLs need auth headers on <img>).
+      await apiUpdate("profiles", `eq__user_id=${user.id}`, { avatar_url: filePath });
+      toast({ title: "Avatar updated" });
+      await refreshProfile();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Upload failed", variant: "destructive" });
+    }
     setUploadingAvatar(false);
-    if (updateError) toast({ title: "Error", description: updateError.message, variant: "destructive" });
-    else { toast({ title: "Avatar updated" }); await refreshProfile(); }
   };
 
   useEffect(() => {
@@ -76,10 +79,14 @@ function ProfileTab() {
   const handleSaveProfile = async () => {
     if (!user) return;
     setSaving(true);
-    const { error } = await supabase.from("profiles").update({ full_name: fullName, job_title: jobTitle }).eq("user_id", user.id);
+    try {
+      await apiUpdate("profiles", `eq__user_id=${user.id}`, { full_name: fullName, job_title: jobTitle });
+      toast({ title: "Profile updated" });
+      await refreshProfile();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Update failed", variant: "destructive" });
+    }
     setSaving(false);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: "Profile updated" }); await refreshProfile(); }
   };
 
   const handleChangePassword = async () => {
@@ -88,8 +95,7 @@ function ProfileTab() {
     // Prefer backend reset (Resend) if available â€” dict-driven fallback
     const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
     try {
-      const sess = await supabase.auth.getSession();
-      const token = sess.data?.session?.access_token;
+      const token = getToken();
       if (token && user?.email) {
         const res = await fetch(`${apiUrl}/api/auth/reset-password`, {
           method: "POST",
@@ -99,16 +105,21 @@ function ProfileTab() {
         const data = await res.json();
         if (res.ok) {
           setChangingPassword(false);
-          toast({ title: "Password updated â€” reset email sent via Resend" });
+          toast({ title: "Password updated \u2014 reset email sent via Resend" });
           setNewPassword("");
           return;
         }
       }
     } catch {}
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    // No client-side fallback — password changes go through the backend only
     setChangingPassword(false);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: "Password updated" }); setNewPassword(""); }
+    try {
+      await apiUpdatePassword(newPassword);
+      toast({ title: "Password updated" });
+      setNewPassword("");
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Password update failed", variant: "destructive" });
+    }
   };
 
   return (
@@ -248,12 +259,13 @@ function TeamTab() {
   const [designation, setDesignation] = useState("");
 
   const fetchData = async () => {
-    const [teamRes, invitationsRes] = await Promise.all([
-      supabase.rpc("get_team_members"),
-      supabase.from("invitations").select("*").eq("status", "pending"),
-    ]);
-    setMembers(teamRes.data || []);
-    setInvitations(invitationsRes.data || []);
+    const { data } = await apiRpc<any>("get_team_members");
+    setMembers(data || []);
+    try {
+      const t = getToken();
+      const res = await fetch(`${API}/api/auth/invitations`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+      setInvitations(res.ok ? await res.json() : []);
+    } catch { setInvitations([]); }
     setLoading(false);
   };
 
@@ -266,7 +278,7 @@ function TeamTab() {
     setSending(true);
     // Dict-driven: prefer backend invite (Resend) with fallback to mock
     const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
-    const token = (supabase as any).auth?.getSession ? (await supabase.auth.getSession()).data?.session?.access_token : null;
+    const token = getToken();
     // Try backend invite (new path) â€” sends Resend email
     try {
       const res = await fetch(`${apiUrl}/api/auth/invite`, {
@@ -283,42 +295,46 @@ function TeamTab() {
       fetchData();
       return;
     } catch (e: any) {
-      // Fallback to mock flow for dev without backend
-      const { error: upErr } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
-      if (upErr) { setSending(false); return toast({ title: "Error", description: upErr.message, variant: "destructive" }); }
-      const { data: rows } = await supabase.from("profiles").select("*").eq("email", email);
-      const created = rows && rows.length ? rows[0] : undefined;
-      if (created) {
-        await supabase.from("profiles").update({ department: department || null, designation: designation || null, manager_id: managerId === "none" || !managerId ? null : managerId }).eq("user_id", created.user_id);
-        await supabase.from("user_roles").delete().eq("user_id", created.user_id);
-        await supabase.from("user_roles").insert({ user_id: created.user_id, role: role as any });
-      }
       setSending(false);
-      toast({ title: "Account created", description: `${fullName} (${role}) added (mock â€” no email sent). Set VITE_API_URL + RESEND_API_KEY for real email.` });
-      resetForm();
-      await reload();
-      fetchData();
+      toast({ title: "Error", description: e?.message || "Account creation failed", variant: "destructive" });
     }
   };
 
   const resetForm = () => {
-    setFullName(""); setEmail(""); setPassword(""); setRole("user");
+    setFullName(""); setEmail(""); setPassword(""); setRole("employee");
     setManagerId(""); setDepartment(""); setDesignation("");
   };
 
   const handleInvite = async () => {
     if (!user || !inviteEmail) return;
     setSending(true);
-    const { error } = await supabase.from("invitations").insert({ email: inviteEmail, role: inviteRole as any, invited_by: user.id });
+    try {
+      const t = getToken();
+      const res = await fetch(`${API}/api/auth/invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Invite failed");
+      toast({ title: "Invitation sent", description: `Invited ${inviteEmail}` });
+      setInviteEmail("");
+      fetchData();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Invite failed", variant: "destructive" });
+    }
     setSending(false);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: "Invitation sent", description: `Invited ${inviteEmail}` }); setInviteEmail(""); fetchData(); }
   };
 
   const handleRevoke = async (id: string) => {
-    const { error } = await supabase.from("invitations").delete().eq("id", id);
-    if (error) toast({ title: "Error", description: error.message, variant: "destructive" });
-    else { toast({ title: "Invitation revoked" }); fetchData(); }
+    try {
+      const t = getToken();
+      const res = await fetch(`${API}/api/auth/invitations/${id}`, { method: "DELETE", headers: t ? { Authorization: `Bearer ${t}` } : {} });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Revoke failed");
+      toast({ title: "Invitation revoked" });
+      fetchData();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Revoke failed", variant: "destructive" });
+    }
   };
 
   if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
@@ -428,21 +444,30 @@ function EmailTab() {
 
   useEffect(() => {
     if (!user) return;
-    supabase.from("notification_preferences").select("*").eq("user_id", user.id).maybeSingle().then(({ data }) => {
+    apiList<any>("notification_preferences", buildQuery({ eq__user_id: user.id }), true).then((data: any) => {
       if (data) { setPrefs({ email_on_new_bug: data.email_on_new_bug, email_on_assignment: data.email_on_assignment, email_on_status_change: data.email_on_status_change, email_on_comment: data.email_on_comment, email_on_sla_breach: data.email_on_sla_breach, daily_digest: data.daily_digest }); setExistingId(data.id); }
       setLoading(false);
-    });
+    }).catch(() => setLoading(false));
   }, [user]);
 
   const handleSave = async () => {
     if (!user) return;
     setSaving(true);
     if (existingId) {
-      const { error } = await supabase.from("notification_preferences").update(prefs).eq("id", existingId);
-      if (error) toast({ title: "Error", description: error.message, variant: "destructive" }); else toast({ title: "Preferences saved" });
+      try {
+        await apiUpdate("notification_preferences", `eq__id=${existingId}`, prefs);
+        toast({ title: "Preferences saved" });
+      } catch (e: any) {
+        toast({ title: "Error", description: e?.message || "Save failed", variant: "destructive" });
+      }
     } else {
-      const { data, error } = await supabase.from("notification_preferences").insert({ ...prefs, user_id: user.id }).select().single();
-      if (error) toast({ title: "Error", description: error.message, variant: "destructive" }); else { setExistingId(data.id); toast({ title: "Preferences saved" }); }
+      try {
+        const created = await apiCreate("notification_preferences", { ...prefs, user_id: user.id });
+        setExistingId(created?.id || null);
+        toast({ title: "Preferences saved" });
+      } catch (e: any) {
+        toast({ title: "Error", description: e?.message || "Save failed", variant: "destructive" });
+      }
     }
     setSaving(false);
   };

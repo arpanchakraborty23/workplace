@@ -1,6 +1,6 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { apiList, apiCreate, buildQuery } from "@/lib/api";
+import { apiList, apiCreate, buildQuery, authHeaders } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveCall } from "@/contexts/LiveCallContext";
@@ -100,15 +100,14 @@ export default function Chat() {
 
   const startCall = async () => {
     if (!activeId || !selfId) return;
-    // DM channel id format: dm:<sortedIds> â€” resolve peer for ringing
+    // DM channel id format: dm:<sortedIds> —" resolve peer for ringing
     const peerId = activeKind === "dm"
       ? activeId.replace(/^dm:/, "").split(":").find((id: string) => id !== selfId)
       : null;
     try {
       if (!peerId) throw new Error("no-peer");
-      const h = await (await import("@/integrations/supabase/client")).supabase.auth.getSession();
-      const authHeader = h.data.session ? { Authorization: `Bearer ${h.data.session.access_token}` } : {};
-      // Trigger backend ringing â€” returns the shared room both sides join.
+      const authHeader = authHeaders();
+      // Trigger backend ringing —" returns the shared room both sides join.
       // The call opens as a full-screen layer / mini-widget; you stay in chat.
       const r = await fetch(`${(import.meta.env.VITE_API_URL as string) || "http://localhost:8000"}/api/calls/direct`, {
         method: "POST",

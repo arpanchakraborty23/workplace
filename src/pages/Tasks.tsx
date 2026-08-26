@@ -1,5 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, PRIORITIES } from "@/hooks/use-workplace";
 import { useTasksBundle } from "@/hooks/use-tasks-bundle";
@@ -66,11 +65,10 @@ export default function Tasks() {
   const [form, setForm] = useState(EMPTY_FORM);
 
   useEffect(() => {
-    const channel = supabase
-      .channel("tasks-realtime")
-      .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, () => reload())
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    // No frontend-to-database realtime. Poll the backend tasks endpoint so edits
+    // from other users/tabs show up; every local mutation also calls reload().
+    const id = setInterval(() => reload(), 15000);
+    return () => clearInterval(id);
   }, [reload]);
 
   const filtered = useMemo(
@@ -348,7 +346,7 @@ export default function Tasks() {
       ) : effectiveScope === "mine" && filterProject === "all" && view === "list" ? (
         <div className="space-y-6">
           <div>
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">My Tasks â€” Personal</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">My Tasks — Personal</h3>
             {myPersonalTasks.length === 0 ? <div className="text-[12px] text-muted-foreground border border-dashed rounded p-4 text-center">No personal tasks</div> : <ListView bundle={personalBundle} callbacks={taskHandlers} activeTaskId={activeId} />}
           </div>
           <div>
