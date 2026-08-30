@@ -5,12 +5,15 @@ import { useDirectory } from "@/hooks/use-workplace";
 import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, Download, Upload, Search, Trash2, FileText } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Eye, Download, Upload, Search, Trash2, FileText, Loader2, X, CloudUpload } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
 
 type FileRow = Tables<"workplace_files">;
+
+type StagedFile = { id: number; file: File };
 
 export default function Files() {
   const { user } = useAuth();
@@ -20,6 +23,7 @@ export default function Files() {
   const [q, setQ] = useState("");
   const [project, setProject] = useState("all");
   const [uploadTo, setUploadTo] = useState("none");
+  const [staged, setStaged] = useState<StagedFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileRow | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -35,29 +39,52 @@ export default function Files() {
 
   useEffect(() => { load(); }, []);
 
-  const upload = async (file: File) => {
-    if (!user) return;
+  const stage = (list: FileList | null) => {
+    if (!list) return;
+    const next = Array.from(list).map((file) => ({ id: Date.now() + Math.random(), file }));
+    setStaged((prev) => [...prev, ...next]);
+  };
+
+  const unstage = (id: number) => setStaged((prev) => prev.filter((s) => s.id !== id));
+
+  const uploadAll = async () => {
+    if (!user || staged.length === 0) return;
     setUploading(true);
-    const path = `${user.id}/${Date.now()}-${file.name}`;
-    try {
-      await apiUpload("workplace-files", file, path);
-    } catch (err: any) {
-      setUploading(false);
-      return toast.error(err?.message || "Upload failed");
+    let failed = 0;
+    for (const s of staged) {
+      const file = s.file;
+      const path = `${user.id}/${Date.now()}-${file.name}`;
+      try {
+        await apiUpload("workplace-files", file, path);
+      } catch (err: any) {
+        failed++;
+        continue;
+      }
+      const version = files.filter((f) => f.file_name === file.name).length + 1;
+      try {
+        await apiCreate("workplace_files", {
+          uploaded_by: user.id,
+          project_id: uploadTo === "none" ? null : uploadTo,
+          file_name: file.name,
+          file_path: path,
+          file_size: file.size,
+          mime_type: file.type,
+          version,
+          visibility: "private",
+        });
+      } catch {
+        failed++;
+      }
     }
-    const version = files.filter((f) => f.file_name === file.name).length + 1;
-    await apiCreate("workplace_files", {
-      uploaded_by: user.id,
-      project_id: uploadTo === "none" ? null : uploadTo,
-      file_name: file.name,
-      file_path: path,
-      file_size: file.size,
-      mime_type: file.type,
-      version,
-      visibility: "private",
-    });
     setUploading(false);
-    toast.success("File uploaded (private â€” only you can see it until shared)");
+    setStaged([]);
+    if (failed === 0) {
+      toast.success(`${staged.length} file(s) uploaded`);
+    } else if (failed === staged.length) {
+      toast.error("Upload failed");
+    } else {
+      toast.success(`${staged.length - failed} uploaded, ${failed} failed`);
+    }
     load();
   };
 
@@ -96,8 +123,8 @@ export default function Files() {
             </SelectContent>
           </Select>
           <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded bg-primary text-primary-foreground text-[12px] cursor-pointer">
-            <Upload className="h-3.5 w-3.5" /> {uploading ? "Uploading..." : "Upload"}
-            <input type="file" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+            <Upload className="h-3.5 w-3.5" /> Select files
+            <input type="file" multiple className="hidden" onChange={(e) => { stage(e.target.files); e.currentTarget.value = ""; }} />
           </label>
         </div>
       }
@@ -115,6 +142,30 @@ export default function Files() {
           </SelectContent>
         </Select>
       </div>
+
+      {staged.length > 0 && (
+        <SectionCard title={`Ready to upload (${staged.length})`}>
+          <div className="space-y-1.5">
+            {staged.map((s) => (
+              <div key={s.id} className="flex items-center gap-2 rounded border border-border px-2.5 py-2">
+                <FileText className="h-4 w-4 text-primary shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12px] truncate">{s.file.name}</div>
+                  <div className="text-[10px] text-muted-foreground">{(s.file.size / 1024).toFixed(0)} KB</div>
+                </div>
+                <button onClick={() => unstage(s.id)} disabled={uploading} className="text-muted-foreground hover:text-destructive disabled:opacity-40" title="Remove"><X className="h-3.5 w-3.5" /></button>
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" className="h-7 gap-1.5 text-[12px]" onClick={uploadAll} disabled={uploading}>
+              {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudUpload className="h-3.5 w-3.5" />}
+              {uploading ? "Uploading..." : `Upload ${staged.length} file(s)`}
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 text-[12px]" onClick={() => setStaged([])} disabled={uploading}>Cancel</Button>
+          </div>
+        </SectionCard>
+      )}
 
       <SectionCard title={`${filtered.length} file(s)`}>
         {filtered.length === 0 ? (

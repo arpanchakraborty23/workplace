@@ -139,9 +139,15 @@ export async function apiRpc<T = any>(name: string, payload: any = {}): Promise<
   return { data: j.data ?? null, error: j.error ?? null };
 }
 
-// Storage object delete is best-effort: the DB row is removed by the caller;
-// the physical file is left on disk (backend has no hard-delete endpoint yet).
-export async function apiStorageRemove(_bucket: string, _paths: string[]): Promise<{ error: any }> {
+export async function apiStorageRemove(bucket: string, paths: string[]): Promise<{ error: any }> {
+  if (!paths.length) return { error: null };
+  const q = paths.map((p) => `paths=${encodeURIComponent(p)}`).join("&");
+  const res = await fetch(`${API}/api/storage/${bucket}?${q}`, { method: "DELETE", headers: authHeaders() });
+  if (!res.ok) {
+    let detail = "Delete failed";
+    try { detail = (await res.json()).detail || detail; } catch {}
+    return { error: detail };
+  }
   return { error: null };
 }
 

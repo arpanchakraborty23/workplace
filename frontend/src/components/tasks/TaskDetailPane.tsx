@@ -5,9 +5,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { Plus, Paperclip, MessageSquare, Trash2, Code2, Download } from "lucide-react";
+import { Plus, Paperclip, MessageSquare, Trash2, Code2, Download, Eye } from "lucide-react";
 import { AvatarStack, PriorityBadge } from "./primitives";
 import { TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, PRIORITY_LABELS, todayISO, TASK_TYPES, TASK_TYPE_LABELS } from "@/hooks/use-workplace";
+import { FilePreview } from "@/components/FilePreview";
 import type { Tables } from "@/lib/db-types";
 import type { Task, TaskBundle, ChecklistItem, TaskUpdate, TaskCodeSnippet } from "./types";
 
@@ -49,6 +50,8 @@ export function TaskDetailPane({
   const [snippetLang, setSnippetLang] = useState("text");
   const [snippetCode, setSnippetCode] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
+  const [previewFile, setPreviewFile] = useState<Tables<"workplace_files"> | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   useEffect(() => {
     if (task) {
@@ -315,6 +318,9 @@ export function TaskDetailPane({
                     <Paperclip className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{f.file_name}</span>
                     <span className="text-[10px] text-muted-foreground">{(f.file_size / 1024).toFixed(0)} KB</span>
+                    <button type="button" className="text-muted-foreground hover:text-primary" onClick={() => { setPreviewFile(f); setPreviewOpen(true); }} title="View in app">
+                      <Eye className="h-3.5 w-3.5" />
+                    </button>
                     {callbacks.onDownloadFile && (
                       <button type="button" className="text-muted-foreground hover:text-primary" onClick={() => callbacks.onDownloadFile?.(f)} title="Download">
                         <Download className="h-3.5 w-3.5" />
@@ -496,6 +502,7 @@ export function TaskDetailPane({
           </div>
         )}
       </SheetContent>
+      <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
     </Sheet>
   );
 }

@@ -6,8 +6,8 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-32-chars-min"
     jwt_expiry: int = 864000  # 10 days, in seconds
     gcp_project_id: str = ""
-    gcp_bucket_avatars: str = "markom-avatars"
-    gcp_bucket_files: str = "markom-workplace-files"
+    gcp_bucket_avatars: str = "markom-workplace"
+    gcp_bucket_files: str = "markom-workplace"
     google_application_credentials: str = "./gcp-key.json"
     cors_origins: str = "http://localhost:8080,http://localhost:8081"
     livekit_url: str = ""

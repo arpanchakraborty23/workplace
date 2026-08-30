@@ -1,17 +1,24 @@
 import os
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Form
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Form, Query
 from app.core.security import get_current_user
 from app.core.config import settings
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
-# Dict-driven bucket config — no if/else
+# Dict-driven bucket config — no if/else. Multiple bucket keys map to the same
+# physical GCS bucket; a per-key path prefix keeps namespaces separate.
 BUCKET_MAP: dict[str, str] = {
     "avatars": settings.gcp_bucket_avatars,
     "workplace-files": settings.gcp_bucket_files,
     "workplace_files": settings.gcp_bucket_files,
+}
+
+PREFIX_MAP: dict[str, str] = {
+    "avatars": "avatars",
+    "workplace-files": "files",
+    "workplace_files": "files",
 }
 
 LOCAL_FALLBACK = Path(__file__).resolve().parents[2] / "uploads"
@@ -30,10 +37,17 @@ def _get_gcs_bucket(bucket_key: str):
         LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
         return LOCAL_FALLBACK, bucket_name, "local"
 
+def _prefix(bucket_key: str) -> str:
+    return PREFIX_MAP.get(bucket_key, "files")
+
 @router.post("/{bucket}/upload")
 async def upload(bucket: str, file: UploadFile = File(...), path: str | None = Form(None), user=Depends(get_current_user)):
     backend, _, mode = _get_gcs_bucket(bucket)
+    prefix = _prefix(bucket)
     dest_path = path or f"{user['user_id']}/{uuid.uuid4().hex}-{file.filename}"
+    # Namespace within the shared bucket so avatars and files stay separate
+    if not dest_path.startswith(prefix + "/"):
+        dest_path = f"{prefix}/{dest_path}"
     data = await file.read()
     if mode == "gcs":
         blob = backend.blob(dest_path)
@@ -57,11 +71,14 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
         return {"signedUrl": f"/media/{path}", "publicUrl": f"/media/{path}"}
 
 @router.delete("/{bucket}")
-async def remove(bucket: str, paths: list[str], user=Depends(get_current_user)):
+async def remove(bucket: str, paths: list[str] = Query(...), user=Depends(get_current_user)):
     backend, _, mode = _get_gcs_bucket(bucket)
     for p in paths:
         if mode == "gcs":
-            backend.blob(p).delete()
+            try:
+                backend.blob(p).delete()
+            except Exception:
+                pass
         else:
             fp = Path(backend) / p
             if fp.exists():
