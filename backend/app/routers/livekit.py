@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.security import get_current_user
 from app.core.ist import IST
 from app.db.session import get_db
+from app.routers.storage import store_recording_from_url
 
 router = APIRouter(prefix="/api/livekit", tags=["livekit"])
 
@@ -88,18 +89,52 @@ def _egress_client():
     return lk_api, lk_api.EgressClient(url=url, api_key=key, api_secret=secret)
 
 
+def _gcp_credentials_json() -> str | None:
+    """Return the service-account JSON (string) used for egress GCS uploads, or
+    None if no credentials file is configured. Same file the storage layer uses."""
+    path = settings.google_application_credentials or os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+    if not path:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read().strip()
+        if not content.startswith("{"):
+            return None
+        return content
+    except Exception:
+        return None
+
+
 @router.post("/recording/start")
 async def start_recording(payload: RecordingStartRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     lk_api, client = _egress_client()
     room = payload.room_name or "default-room"
     stamp = int(datetime.now(tz=IST).timestamp())
+    file_output = lk_api.EncodedFileOutput(
+        file_type=lk_api.EncodedFileType.MP4,
+        filepath=f"recordings/{room}-{stamp}.mp4",
+    )
+    # Send the recording straight to the shared markom-workplace bucket so it
+    # lives alongside avatars + files (single-bucket policy). gcp= drives the
+    # egress upload; credentials come from the same service-account JSON the
+    # app already uses for storage.
+    gcp_creds = _gcp_credentials_json()
+    if gcp_creds:
+        try:
+            file_output = lk_api.EncodedFileOutput(
+                file_type=lk_api.EncodedFileType.MP4,
+                filepath=f"recordings/{room}-{stamp}.mp4",
+                gcp=lk_api.GCPUpload(
+                    credentials=gcp_creds,
+                    bucket=settings.gcp_bucket_files or "markom-workplace",
+                ),
+            )
+        except Exception:
+            pass  # if the SDK rejects gcp=, fall back to the default egress target
     req = lk_api.RoomCompositeEgressRequest(
         room_name=room,
         layout=payload.layout or "grid",
-        file_outputs=[lk_api.EncodedFileOutput(
-            file_type=lk_api.EncodedFileType.MP4,
-            filepath=f"recordings/{room}-{stamp}.mp4",
-        )],
+        file_outputs=[file_output],
     )
     try:
         info = await client.start_room_composite_egress(req)
@@ -125,9 +160,25 @@ async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depen
         raise HTTPException(status_code=502, detail=f"Stop failed: {e}")
     files = getattr(info, "file_results", []) or []
     url = ""
+    stored_path = ""
     if files:
         f = files[0]
-        url = getattr(f, "location", "") or getattr(f, "filename", "") or ""
+        src = getattr(f, "location", "") or getattr(f, "filename", "") or ""
+        if src and not src.startswith("egress:"):
+            if src.startswith("recordings/") or src.startswith("files/"):
+                # Egress wrote straight into our bucket — the path IS the recording.
+                url = src
+                stored_path = src
+            else:
+                # Recording lives on the egress target (HTTPS): move it into the
+                # shared bucket so recordings stay alongside avatars + files.
+                try:
+                    room = payload.room_name or (getattr(info, "room_name", "") or "meeting")
+                    res = store_recording_from_url(src, room)
+                    url = res["path"]
+                    stored_path = res["path"]
+                except Exception:
+                    url = src  # fall back to the egress-hosted URL if move fails
     # Persist final recording url on any meeting row pointing at this egress
     try:
         from sqlalchemy import update as sa_update
@@ -136,7 +187,7 @@ async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depen
         await db.commit()
     except Exception:
         await db.rollback()
-    return {"status": getattr(info, "status", ""), "url": url}
+    return {"status": getattr(info, "status", ""), "url": url, "stored_path": stored_path}
 
 
 # ---- Guest ask-to-join lobby — public endpoints (no auth) ----

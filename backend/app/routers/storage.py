@@ -13,12 +13,14 @@ BUCKET_MAP: dict[str, str] = {
     "avatars": settings.gcp_bucket_avatars,
     "workplace-files": settings.gcp_bucket_files,
     "workplace_files": settings.gcp_bucket_files,
+    "recordings": settings.gcp_bucket_files,
 }
 
 PREFIX_MAP: dict[str, str] = {
     "avatars": "avatars",
     "workplace-files": "files",
     "workplace_files": "files",
+    "recordings": "recordings",
 }
 
 LOCAL_FALLBACK = Path(__file__).resolve().parents[2] / "uploads"
@@ -84,3 +86,32 @@ async def remove(bucket: str, paths: list[str] = Query(...), user=Depends(get_cu
             if fp.exists():
                 fp.unlink()
     return {"ok": True}
+
+
+# ---- Meeting-recordings: land in the single shared bucket (recordings/...) ----
+import urllib.request as _urllib
+
+def store_recording_from_url(src_url: str, room: str) -> dict:
+    """Download a finished egress recording and persist it into the shared bucket
+    (or local fallback dir) under recordings/, mirroring other workplace files.
+
+    Returns {path, mode, kind, size}. The caller stores the object path in the
+    meeting row; the frontend resolves it to a signed/media URL exactly like
+    avatars and files."""
+    import ssl as _ssl
+    backend, _, mode = _get_gcs_bucket("recordings")
+    stamp = int(uuid.uuid4().hex[:8], 16)
+    from datetime import datetime as _dt
+    safe_room = "".join(c if c.isalnum() or c in "-_" else "_" for c in room) or "meeting"
+    dest = f"recordings/{safe_room}-{_dt.now().strftime('%Y%m%d-%H%M%S')}-{stamp}.mp4"
+    ctx = _ssl.create_default_context()
+    data = _urllib.urlopen(src_url, context=ctx, timeout=300).read()
+    if mode == "gcs":
+        blob = backend.blob(dest)
+        blob.upload_from_string(data, content_type="video/mp4")
+    else:
+        p = Path(backend) / dest
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    return {"path": dest, "mode": mode, "size": len(data)}
+
