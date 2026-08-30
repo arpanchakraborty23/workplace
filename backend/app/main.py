@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
             await conn.execute(_text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"))
             await conn.execute(_text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
             await conn.execute(_text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
-        logger.info("startup: database tables ready (30 tables incl. audit_logs)")
+        logger.info("startup: database tables ready (incl. audit_logs)")
         # Idempotent default leave types — Casual 12 / Sick 12 per year (admin-editable in Settings)
         try:
             from sqlalchemy import select as _select, func as _func
@@ -51,6 +51,21 @@ async def lifespan(app: FastAPI):
                     logger.info("startup: seeded default leave types (Casual 12, Sick 12)")
         except Exception as se:
             logger.warning(f"leave type seed skipped: {se}")
+        # Idempotent default role_permissions — full default matrix (admin-editable in Settings)
+        try:
+            from sqlalchemy import select as _select, func as _func
+            from app.core.roles import ROLES as _ROLES, PAGE_KEYS as _PAGE_KEYS, DEFAULT_PERMISSIONS as _DEFAULTS
+            from app.models.user import RolePermission as _RolePermission
+            async with async_session() as s:
+                n = (await s.execute(_select(_func.count()).select_from(_RolePermission))).scalar() or 0
+                if n == 0:
+                    for role in _ROLES:
+                        for pk in _PAGE_KEYS:
+                            s.add(_RolePermission(role=role, page_key=pk, granted=_DEFAULTS[role].get(pk, False)))
+                    await s.commit()
+                    logger.info("startup: seeded default role_permissions matrix (%d roles x %d pages)", len(_ROLES), len(_PAGE_KEYS))
+        except Exception as se:
+            logger.warning(f"role_permissions seed skipped: {se}")
     except Exception as e:
         ce = CustomException(e, sys)
         logger.error(f"startup: failed to create tables — {ce}")

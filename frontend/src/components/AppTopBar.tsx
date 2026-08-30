@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { navGroups, navItems } from "./AppSidebar";
+import { navGroups, navItems, filterNavGroups } from "./AppSidebar";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,7 +53,7 @@ const KIND_STYLE: Record<string, string> = {
 export function AppTopBar() {
   const { group, page } = useBreadcrumbs();
   const navigate = useNavigate();
-  const { profile, signOut, user } = useAuth();
+  const { profile, signOut, user, permissions } = useAuth();
   const [focus, setFocus] = useState(false);
   const [query, setQuery] = useState("");
   const [notifs, setNotifs] = useState<typeof FALLBACK_NOTIFICATIONS>(FALLBACK_NOTIFICATIONS);
@@ -61,16 +61,18 @@ export function AppTopBar() {
   const unread = notifs.filter((n) => n.unread).length;
   const { play: playNotifSound } = useNotificationSound();
 
+  const visibleGroups = useMemo(() => filterNavGroups(navGroups, permissions), [permissions]);
+
   const results = useMemo(
     () =>
       query.trim()
-        ? navGroups.flatMap((g) =>
+        ? visibleGroups.flatMap((g) =>
             g.items
               .filter((i) => i.label.toLowerCase().includes(query.toLowerCase()))
               .map((i) => ({ icon: i.icon, label: i.label, path: i.path, group: g.label })),
           )
-        : navGroups.flatMap((g) => g.items.map((i) => ({ icon: i.icon, label: i.label, path: i.path, group: g.label }))),
-    [query],
+        : visibleGroups.flatMap((g) => g.items.map((i) => ({ icon: i.icon, label: i.label, path: i.path, group: g.label }))),
+    [query, visibleGroups],
   );
 
   // Fetch real notifications — dict-driven, Pydantic-like shape
@@ -176,9 +178,11 @@ export function AppTopBar() {
         </div>
 
         {/* Call */}
-        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Start a call" onClick={() => navigate("/meetings")}>
-          <Video className="h-4 w-4" />
-        </Button>
+        {permissions.meetings !== false && (
+          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Start a call" onClick={() => navigate("/meetings")}>
+            <Video className="h-4 w-4" />
+          </Button>
+        )}
 
         {/* Notifications */}
         <Popover>
@@ -259,9 +263,11 @@ export function AppTopBar() {
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-[12px] gap-2" onSelect={() => navigate("/settings")}>
-              Settings
-            </DropdownMenuItem>
+            {permissions.settings !== false && (
+              <DropdownMenuItem className="text-[12px] gap-2" onSelect={() => navigate("/settings")}>
+                Settings
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem className="text-[12px] gap-2 text-destructive" onSelect={signOut}>
               <LogOut className="h-3.5 w-3.5" /> Sign out
             </DropdownMenuItem>

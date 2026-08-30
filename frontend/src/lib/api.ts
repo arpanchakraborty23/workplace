@@ -29,6 +29,22 @@ export async function apiList<T = any>(table: string, query = "", single = false
   return arr as T[];
 }
 
+export async function apiGet<T = any>(path: string): Promise<T> {
+  const res = await fetch(`${API}${path}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Request failed");
+  return res.json();
+}
+
+export async function apiPut<T = any>(path: string, payload: any): Promise<T> {
+  const res = await fetch(`${API}${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Request failed");
+  return res.json();
+}
+
 export async function apiCreate(table: string, payload: any) {
   const res = await fetch(`${API}/api/g/${table}`, {
     method: "POST",

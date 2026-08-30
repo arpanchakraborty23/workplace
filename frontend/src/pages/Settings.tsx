@@ -15,10 +15,11 @@ import {
   User, Users, Bell, Settings as SettingsIcon,
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
-  Globe, Moon, Sun, Lock, Eye, EyeOff,
+  Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck,
 } from "lucide-react";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
+import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
 
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
@@ -796,6 +797,11 @@ export default function Settings() {
                     <Users className="h-3.5 w-3.5" /> Team
                   </TabsTrigger>
                 )}
+                {isAdmin && (
+                  <TabsTrigger value="permissions" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <ShieldCheck className="h-3.5 w-3.5" /> Permissions
+                  </TabsTrigger>
+                )}
                 <TabsTrigger value="notifications" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <Bell className="h-3.5 w-3.5" /> Notifications
                 </TabsTrigger>
@@ -813,6 +819,7 @@ export default function Settings() {
             <div className="flex-1 min-w-0">
               <TabsContent value="profile" className="m-0"><ProfileTab /></TabsContent>
               {isAdmin && <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>}
+              {isAdmin && <TabsContent value="permissions" className="m-0"><PermissionsAdminTab /></TabsContent>}
               <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
               <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
               {isAdmin && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}

@@ -46,23 +46,23 @@ const App = () => (
                 <Route path="/auth" element={<Auth />} />
                 <Route path="/" element={<Index />} />
                 <Route path="/meet/:room" element={<GuestJoin />} />
-                <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
-                <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
-                <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
-                <Route path="/projects/:id/report" element={<ProtectedRoute><ProjectReport /></ProtectedRoute>} />
-                <Route path="/projects/:id" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
-                <Route path="/team" element={<ProtectedRoute><Team /></ProtectedRoute>} />
-                <Route path="/attendance" element={<ProtectedRoute><Attendance /></ProtectedRoute>} />
-                <Route path="/leaves" element={<ProtectedRoute><Leaves /></ProtectedRoute>} />
-                <Route path="/logs" element={<ProtectedRoute><DailyLogs /></ProtectedRoute>} />
-                <Route path="/clients" element={<ProtectedRoute><Clients /></ProtectedRoute>} />
-                <Route path="/clients/:id" element={<ProtectedRoute><ClientDetail /></ProtectedRoute>} />
-                <Route path="/chat" element={<ProtectedRoute><Chat /></ProtectedRoute>} />
-                <Route path="/files" element={<ProtectedRoute><Files /></ProtectedRoute>} />
-                <Route path="/meetings" element={<ProtectedRoute><Meetings /></ProtectedRoute>} />
-                <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
-                <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
-                <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
+                <Route path="/home" element={<ProtectedRoute permission="home"><Home /></ProtectedRoute>} />
+                <Route path="/tasks" element={<ProtectedRoute permission="tasks"><Tasks /></ProtectedRoute>} />
+                <Route path="/projects" element={<ProtectedRoute permission="projects"><Projects /></ProtectedRoute>} />
+                <Route path="/projects/:id/report" element={<ProtectedRoute permission="projects"><ProjectReport /></ProtectedRoute>} />
+                <Route path="/projects/:id" element={<ProtectedRoute permission="projects"><ProjectDetail /></ProtectedRoute>} />
+                <Route path="/team" element={<ProtectedRoute permission="team"><Team /></ProtectedRoute>} />
+                <Route path="/attendance" element={<ProtectedRoute permission="attendance"><Attendance /></ProtectedRoute>} />
+                <Route path="/leaves" element={<ProtectedRoute permission="leaves"><Leaves /></ProtectedRoute>} />
+                <Route path="/logs" element={<ProtectedRoute permission="worksheet"><DailyLogs /></ProtectedRoute>} />
+                <Route path="/clients" element={<ProtectedRoute permission="clients"><Clients /></ProtectedRoute>} />
+                <Route path="/clients/:id" element={<ProtectedRoute permission="clients"><ClientDetail /></ProtectedRoute>} />
+                <Route path="/chat" element={<ProtectedRoute permission="chat"><Chat /></ProtectedRoute>} />
+                <Route path="/files" element={<ProtectedRoute permission="files"><Files /></ProtectedRoute>} />
+                <Route path="/meetings" element={<ProtectedRoute permission="meetings"><Meetings /></ProtectedRoute>} />
+                <Route path="/calendar" element={<ProtectedRoute permission="calendar"><CalendarPage /></ProtectedRoute>} />
+                <Route path="/analytics" element={<ProtectedRoute permission="analytics"><Analytics /></ProtectedRoute>} />
+                <Route path="/settings" element={<ProtectedRoute permission="settings"><Settings /></ProtectedRoute>} />
                 <Route path="*" element={<NotFound />} />
                 </Routes>
               </CallProvider>

@@ -1166,6 +1166,48 @@ export type Database = {
         }
         Relationships: []
       }
+      role_permissions: {
+        Row: {
+          granted: boolean
+          id: string
+          page_key: string
+          role: Database["public"]["Enums"]["app_role"]
+        }
+        Insert: {
+          granted?: boolean
+          id?: string
+          page_key: string
+          role?: Database["public"]["Enums"]["app_role"]
+        }
+        Update: {
+          granted?: boolean
+          id?: string
+          page_key?: string
+          role?: Database["public"]["Enums"]["app_role"]
+        }
+        Relationships: []
+      }
+      user_permissions: {
+        Row: {
+          granted: boolean
+          id: string
+          page_key: string
+          user_id: string
+        }
+        Insert: {
+          granted?: boolean
+          id?: string
+          page_key: string
+          user_id: string
+        }
+        Update: {
+          granted?: boolean
+          id?: string
+          page_key?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       workplace_files: {
         Row: {
           client_id: string | null
@@ -1261,7 +1303,7 @@ export type Database = {
       }
     }
     Enums: {
-      app_role: "admin" | "moderator" | "user" | "manager"
+      app_role: "admin" | "manager" | "team_lead" | "employee"
       bug_severity: "critical" | "high" | "medium" | "low"
       bug_status:
         | "new"
@@ -1400,7 +1442,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["admin", "moderator", "user", "manager"],
+      app_role: ["admin", "manager", "team_lead", "employee"],
       bug_severity: ["critical", "high", "medium", "low"],
       bug_status: [
         "new",

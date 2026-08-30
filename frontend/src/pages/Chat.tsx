@@ -175,7 +175,7 @@ export default function Chat() {
 
         {/* Conversation */}
         <section className={`flex min-w-0 flex-1 flex-col ${activeId ? "flex" : "hidden md:flex"}`}>
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3 bg-card/70 backdrop-blur-sm">
             <div className="flex items-center gap-2 min-w-0">
               {activeKind === "dm" ? (
                 <Avatar className="h-5 w-5">
@@ -204,7 +204,7 @@ export default function Chat() {
             </div>
           ) : (
             <>
-              <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+              <div className="chat-bg flex-1 overflow-y-auto px-3 py-3 space-y-3 dark:chat-bg-dark chat-bg-light">
                 {messages.length === 0 && (
                   <div className="pt-10 text-center text-[12px] text-muted-foreground">
                     No messages yet. Say hello to <span className="text-foreground">{activeTitle}</span>!
@@ -237,7 +237,7 @@ export default function Chat() {
                 <div ref={endRef} />
               </div>
 
-              <div className="shrink-0 border-t border-border p-2.5">
+              <div className="shrink-0 border-t border-border p-2.5 bg-card/50 backdrop-blur-sm">
                 <div className="flex gap-2">
                   <Input
                     className="h-8 text-[12px]"

@@ -173,6 +173,28 @@ nav::-webkit-scrollbar-thumb:hover,
   background: hsl(240 4% 45%);
 }
 
+/* ── Chat workspace background ─────────────────────────────
+   Subtle radial brand gradients + a faint dot grid, layered
+   over the page background. Light and dark aware. */
+.chat-bg {
+  background-color: hsl(var(--bg, 240 6% 6%));
+  background-image:
+    radial-gradient(ellipse 90% 60% at 12% -10%, hsl(var(--primary) / 0.14), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 100% 0%, hsl(var(--info) / 0.10), transparent 55%),
+    radial-gradient(ellipse 80% 70% at 50% 115%, hsl(var(--primary) / 0.08), transparent 60%),
+    radial-gradient(circle at 1px 1px, hsl(var(--border)) 1px, transparent 1.4px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+  background-attachment: fixed, fixed, fixed, scroll;
+}
+
+.chat-bg-light {
+  --bg: 0 0% 98%;
+}
+
+.chat-bg-dark {
+  --bg: 240 7% 4%;
+}
+
 /* Firefox scrollbar */
 nav, .aside-scroll {
   scrollbar-width: thin;

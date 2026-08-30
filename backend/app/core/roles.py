@@ -28,6 +28,82 @@ ADMIN_ONLY_WRITE_TABLES = {"leave_types", "company_holidays"}
 # Tables blocked for team_lead (clients are manager/admin only)
 TEAM_LEAD_BLOCKED_TABLES = {"clients"}
 
+# ---------------------------------------------------------------
+# Page-level permissions (frontend navigation + route gating)
+# ---------------------------------------------------------------
+# All pages that can be permission-gated. Admin is special: it always
+# has full access regardless of role_permissions rows (admin can only
+# lose access to a page via an explicit user_permissions.granted=false).
+PAGE_KEYS = (
+    "home", "analytics", "tasks", "worksheet", "calendar",
+    "projects", "clients",
+    "chat", "meetings", "files",
+    "team", "attendance", "leaves",
+    "settings",
+)
+
+# Fallback defaults used when no role_permissions row is stored for a role+page.
+# Admin-row paths (home/tasks/worksheet/calendar/chat/meetings/files) map here —
+# these are always granted via the `admin` override in resolve_permissions,
+# but listing them keeps the matrix complete.
+DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
+    "admin":     {k: True for k in PAGE_KEYS},
+    "manager":   {k: True for k in PAGE_KEYS},
+    "team_lead": {
+        "home": True, "analytics": True, "tasks": True, "worksheet": True, "calendar": True,
+        "projects": True, "clients": False,
+        "chat": True, "meetings": True, "files": True,
+        "team": True, "attendance": True, "leaves": True,
+        "settings": True,
+    },
+    "employee": {
+        "home": True, "analytics": False, "tasks": True, "worksheet": True, "calendar": True,
+        "projects": False, "clients": False,
+        "chat": True, "meetings": True, "files": True,
+        "team": False, "attendance": False, "leaves": False,
+        "settings": True,
+    },
+}
+
+
+def resolve_permissions(
+    roles: list[str],
+    role_rows: list[tuple[str, str, bool]],   # (role, page_key, granted) from role_permissions
+    user_rows: list[tuple[str, str, bool]],   # (user_id, page_key, granted) from user_permissions
+    user_id: str = "",
+) -> dict[str, bool]:
+    """Compute the effective page permissions for a user.
+
+    Precedence (highest wins):
+      1. user_permissions override for this user (grant OR deny — works for admins too)
+      2. admin: always True (admins can only be restricted via a user override)
+      3. role_permissions row for the user's primary role
+      4. DEFAULT_PERMISSIONS fallback for that role
+    """
+    role_map = {(r, pk): g for r, pk, g in role_rows}
+    user_map = {pk: g for uid, pk, g in user_rows if uid == user_id}
+
+    # Pick the highest-ranking role the user holds
+    role = max((normalize_role(r) for r in roles), key=lambda r: ROLE_RANK.get(r, 0), default="employee")
+
+    result: dict[str, bool] = {}
+    for pk in PAGE_KEYS:
+        # 1. explicit per-user override (grant or deny)
+        if pk in user_map:
+            result[pk] = user_map[pk]
+            continue
+        # 2. admin always has access unless explicitly denied above
+        if role == "admin":
+            result[pk] = True
+            continue
+        # 3. role_permissions override
+        if (role, pk) in role_map:
+            result[pk] = role_map[(role, pk)]
+            continue
+        # 4. default
+        result[pk] = DEFAULT_PERMISSIONS.get(role, {}).get(pk, False)
+    return result
+
 
 def normalize_role(role: str | None) -> str:
     """Map legacy role names to current ones."""

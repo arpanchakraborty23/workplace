@@ -36,10 +36,11 @@ __pycache__/
 venv/
 backend/.env
 backend/uploads/
-backend/gcp-key.json
+backend/markom-realestate-b3146a063e62.json
 backend/dev.db
 .pytest_cache/
 alembic/__pycache__/
 .playwright-mcp
 .lovable
 .agents
+markom-realestate-b3146a063e62.json

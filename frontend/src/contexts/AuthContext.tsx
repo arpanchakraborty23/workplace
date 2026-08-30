@@ -1,5 +1,6 @@
 ﻿import React, { createContext, useContext, useEffect, useState } from "react";
 import type { Tables } from "@/lib/db-types";
+import { resolveFallbackPermissions } from "@/lib/permissions";
 
 type Profile = Tables<"profiles">;
 
@@ -21,6 +22,7 @@ interface AuthContextType {
   session: MockAuthSession | null;
   profile: Profile | null;
   roles: string[];
+  permissions: Record<string, boolean>;
   isAdmin: boolean;
   isManager: boolean;
   isTeamLead: boolean;
@@ -30,6 +32,7 @@ interface AuthContextType {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  refreshPermissions: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -58,11 +61,23 @@ function readStored(): { token: string | null; user: any | null; roles: string[]
   }
 }
 
+async function fetchPermissions(token: string): Promise<Record<string, boolean>> {
+  try {
+    const res = await fetch(`${API}/api/permissions`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error("failed");
+    const data = await res.json();
+    return (data.effective || {}) as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<MockAuthUser | null>(null);
   const [session, setSession] = useState<MockAuthSession | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
+  const [permissions, setPermissions] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
 
   // Clear old mock demo data so app starts truly empty (real DB is empty)
@@ -106,6 +121,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSession(mockSession);
     setRoles(backendRoles);
     setProfile(mockProfile);
+    setPermissions(resolveFallbackPermissions(backendRoles));
+  };
+
+  const refreshPermissions = async () => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    const effective = await fetchPermissions(token);
+    const fallback = resolveFallbackPermissions(roles);
+    setPermissions(Object.keys(effective).length > 0 ? effective : fallback);
   };
 
   const fetchMe = async (token: string) => {
@@ -134,6 +158,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     init();
   }, []);
+
+  useEffect(() => {
+    if (user) refreshPermissions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   const signUp = async (email: string, password: string, fullName: string) => {
     const res = await fetch(`${API}/api/auth/signup`, {
@@ -170,6 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSession(null);
     setProfile(null);
     setRoles([]);
+    setPermissions({});
   };
 
   const refreshProfile = async () => {
@@ -182,7 +212,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, session, profile, roles, isAdmin: roles.includes("admin"), isManager: roles.includes("admin") || roles.includes("manager"), isTeamLead: roles.includes("team_lead"), isEmployee: !roles.includes("admin") && !roles.includes("manager") && !roles.includes("team_lead"), loading, signUp, signIn, signOut, refreshProfile }}>
+    <AuthContext.Provider value={{ user, session, profile, roles, permissions, isAdmin: roles.includes("admin"), isManager: roles.includes("admin") || roles.includes("manager"), isTeamLead: roles.includes("team_lead"), isEmployee: !roles.includes("admin") && !roles.includes("manager") && !roles.includes("team_lead"), loading, signUp, signIn, signOut, refreshProfile, refreshPermissions }}>
       {children}
     </AuthContext.Provider>
   );

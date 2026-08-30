@@ -17,9 +17,10 @@ import {
 } from "lucide-react";
 import { MarkomLogo } from "./MarkomLogo";
 import { Link, useLocation } from "react-router-dom";
-import { useState, type ComponentType } from "react";
+import { useMemo, type ComponentType } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
+import type { PageKey } from "@/lib/permissions";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -28,68 +29,73 @@ type NavItem = {
   icon: ComponentType<{ className?: string }>;
   label: string;
   path: string;
-  roles?: string[];
+  permission: PageKey;
 };
 
 type NavGroup = {
   label: string;
   items: NavItem[];
-  roles?: string[];
 };
 
 export const navGroups: NavGroup[] = [
   {
     label: "Workspace",
     items: [
-      { icon: Home, label: "Home", path: "/home" },
-      { icon: BarChart3, label: "Analytics", path: "/analytics" },
-      { icon: CheckSquare, label: "My Tasks", path: "/tasks" },
-      { icon: NotebookPen, label: "Worksheet", path: "/logs" },
-      { icon: CalendarRange, label: "Calendar", path: "/calendar" },
+      { icon: Home, label: "Home", path: "/home", permission: "home" },
+      { icon: BarChart3, label: "Analytics", path: "/analytics", permission: "analytics" },
+      { icon: CheckSquare, label: "My Tasks", path: "/tasks", permission: "tasks" },
+      { icon: NotebookPen, label: "Worksheet", path: "/logs", permission: "worksheet" },
+      { icon: CalendarRange, label: "Calendar", path: "/calendar", permission: "calendar" },
     ],
   },
   {
     label: "Projects",
     items: [
-      { icon: FolderKanban, label: "Projects", path: "/projects" },
-      { icon: Building2, label: "Clients", path: "/clients", roles: ["admin", "manager"] },
+      { icon: FolderKanban, label: "Projects", path: "/projects", permission: "projects" },
+      { icon: Building2, label: "Clients", path: "/clients", permission: "clients" },
     ],
   },
   {
     label: "Collaboration",
     items: [
-      { icon: MessageSquare, label: "Chat", path: "/chat" },
-      { icon: Video, label: "Meetings", path: "/meetings" },
-      { icon: FileText, label: "Files", path: "/files" },
+      { icon: MessageSquare, label: "Chat", path: "/chat", permission: "chat" },
+      { icon: Video, label: "Meetings", path: "/meetings", permission: "meetings" },
+      { icon: FileText, label: "Files", path: "/files", permission: "files" },
     ],
   },
   {
     label: "People",
     items: [
-      { icon: Users, label: "Employees", path: "/team" },
-      { icon: CalendarCheck, label: "Attendance", path: "/attendance" },
-      { icon: CalendarDays, label: "Leave & WFH", path: "/leaves" },
+      { icon: Users, label: "Employees", path: "/team", permission: "team" },
+      { icon: CalendarCheck, label: "Attendance", path: "/attendance", permission: "attendance" },
+      { icon: CalendarDays, label: "Leave & WFH", path: "/leaves", permission: "leaves" },
     ],
   },
   {
     label: "System",
-    items: [{ icon: Settings, label: "Settings", path: "/settings" }],
+    items: [{ icon: Settings, label: "Settings", path: "/settings", permission: "settings" }],
   },
 ];
 
 export const navItems = navGroups.flatMap((g) => g.items);
 
+/** Whether a nav item should be visible given the current permission map. */
+export function canSeeItem(item: Pick<NavItem, "permission">, permissions: Record<string, boolean>): boolean {
+  return permissions[item.permission] !== false;
+}
+
+export function filterNavGroups(groups: NavGroup[], permissions: Record<string, boolean>): NavGroup[] {
+  return groups
+    .map((g) => ({ ...g, items: g.items.filter((i) => canSeeItem(i, permissions)) }))
+    .filter((g) => g.items.length > 0);
+}
+
 
 export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const location = useLocation();
-  const { profile, roles, signOut } = useAuth();
+  const { profile, permissions, signOut } = useAuth();
 
-  const canSee = (needs: string[] | undefined) => !needs || needs.some((r) => roles.includes(r));
-
-  const visibleGroups = navGroups
-    .filter((g) => canSee(g.roles))
-    .map((g) => ({ ...g, items: g.items.filter((i) => canSee(i.roles)) }))
-    .filter((g) => g.items.length > 0);
+  const visibleGroups = useMemo(() => filterNavGroups(navGroups, permissions), [permissions]);
 
   const initials = profile?.full_name
     ? profile.full_name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2)
@@ -102,7 +108,7 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
         <MarkomLogo size={20} />
         {!collapsed && (
           <span className="font-bold uppercase tracking-[0.08em] text-[14px] text-sidebar-accent-foreground">
-            Markom Workplace
+            Workplace
           </span>
         )}
       </div>

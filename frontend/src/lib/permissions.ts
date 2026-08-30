@@ -1,0 +1,76 @@
+// Page-level permission keys + default matrix. Mirrors backend/app/core/roles.py.
+
+export const PAGE_KEYS = [
+  "home",
+  "analytics",
+  "tasks",
+  "worksheet",
+  "calendar",
+  "projects",
+  "clients",
+  "chat",
+  "meetings",
+  "files",
+  "team",
+  "attendance",
+  "leaves",
+  "settings",
+] as const;
+
+export type PageKey = (typeof PAGE_KEYS)[number];
+
+export const PAGE_LABELS: Record<PageKey, string> = {
+  home: "Home",
+  analytics: "Analytics",
+  tasks: "My Tasks",
+  worksheet: "Worksheet",
+  calendar: "Calendar",
+  projects: "Projects",
+  clients: "Clients",
+  chat: "Chat",
+  meetings: "Meetings",
+  files: "Files",
+  team: "Employees",
+  attendance: "Attendance",
+  leaves: "Leave & WFH",
+  settings: "Settings",
+};
+
+export const ROLE_LABELS: Record<string, string> = {
+  admin: "Admin",
+  manager: "Manager",
+  team_lead: "Team Lead",
+  employee: "Employee",
+};
+
+const allTrue = Object.fromEntries(PAGE_KEYS.map((k) => [k, true])) as Record<PageKey, boolean>;
+
+export const DEFAULT_PERMISSIONS: Record<string, Record<PageKey, boolean>> = {
+  admin: allTrue,
+  manager: allTrue,
+  team_lead: {
+    home: true, analytics: true, tasks: true, worksheet: true, calendar: true,
+    projects: true, clients: false,
+    chat: true, meetings: true, files: true,
+    team: true, attendance: true, leaves: true,
+    settings: false,
+  },
+  employee: {
+    home: true, analytics: false, tasks: true, worksheet: true, calendar: true,
+    projects: false, clients: false,
+    chat: true, meetings: true, files: true,
+    team: false, attendance: false, leaves: false,
+    settings: false,
+  },
+};
+
+const ROLE_RANK: Record<string, number> = { employee: 1, team_lead: 2, manager: 3, admin: 4 };
+
+// Fallback used when the backend /api/permissions call is unavailable (stale
+// backend or transient error) so users are never locked out of their defaults.
+export function resolveFallbackPermissions(roles: string[]): Record<string, boolean> {
+  const role = roles
+    .slice()
+    .sort((a, b) => (ROLE_RANK[b] ?? 0) - (ROLE_RANK[a] ?? 0))[0] ?? "employee";
+  return { ...(DEFAULT_PERMISSIONS[role] ?? DEFAULT_PERMISSIONS.employee) };
+}
