@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogT
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Calendar } from "@/components/ui/calendar";
-import { apiList, apiCreate, buildQuery } from "@/lib/api";
+import { apiList, apiCreate, buildQuery, apiSignedUrl } from "@/lib/api";
 import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye } from "lucide-react";
 import { toast } from "sonner";
 import type { Tables } from "@/lib/db-types";
@@ -47,6 +47,19 @@ export default function Meetings() {
   const getAuthHeader = async (): Promise<Record<string, string>> => {
     const t = localStorage.getItem("mk_token");
     return t ? { Authorization: `Bearer ${t}` } : {};
+  };
+
+  const openRecording = async (m: any) => {
+    // Bucket object path (e.g. recordings/... or files/...) → resolve a private
+    // signed/media URL like other workplace files; direct URL → open as-is.
+    const raw = m.recording_url;
+    if (!raw) return void toast("No recording for this meeting");
+    if (raw.startsWith("recordings/") || raw.startsWith("files/")) {
+      const { signedUrl } = await apiSignedUrl("workplace-files", raw, 3600);
+      if (!signedUrl) return void toast("Recording could not be opened");
+      return void window.open(signedUrl, "_blank");
+    }
+    return void window.open(raw, "_blank");
   };
 
   // Fetch meetings + calendar + history â€” dict-driven
@@ -344,7 +357,7 @@ export default function Meetings() {
                     <Users className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="text-[11px] text-muted-foreground">{m.created_by === user?.id ? "Host" : "Attendee"}</span>
                     {m.recording_url && !m.recording_url.startsWith("egress:") ? (
-                      <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => window.open(m.recording_url, "_blank")}><Eye className="h-3 w-3" /> Recording</Button>
+                      <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Recording</Button>
                     ) : (
                       <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => toast(m.recording_url ? "Recording is still processingâ€¦" : "No recording for this meeting")}><Eye className="h-3 w-3" /> Recap</Button>
                     )}
