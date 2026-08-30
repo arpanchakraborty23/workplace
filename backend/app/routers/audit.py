@@ -4,10 +4,28 @@ from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_roles
 from app.models.audit import AuditLog
 
 router = APIRouter(prefix="/api", tags=["audit"])
+
+@router.get("/admin/activity-logs")
+async def admin_activity_logs(
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    action: str | None = Query(None),
+    entity_type: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(require_roles("admin")),
+):
+    """Admin-only feed of corporate activity (incl. policy publish/update) for Settings."""
+    stmt = select(AuditLog).order_by(desc(AuditLog.created_at)).offset(offset).limit(limit)
+    if action:
+        stmt = stmt.where(AuditLog.action == action)
+    if entity_type:
+        stmt = stmt.where(AuditLog.entity_type == entity_type)
+    res = await db.execute(stmt)
+    return res.scalars().all()
 
 @router.get("/audit-logs")
 async def list_audit_logs(

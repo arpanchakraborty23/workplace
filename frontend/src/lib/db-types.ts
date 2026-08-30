@@ -264,6 +264,51 @@ export type Database = {
           },
         ]
       }
+      policies: {
+        Row: {
+          id: string
+          slug: string
+          title: string
+          body: string
+          file_name: string | null
+          file_path: string | null
+          file_size: number
+          published: boolean
+          published_at: string | null
+          updated_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          slug?: string
+          title: string
+          body?: string
+          file_name?: string | null
+          file_path?: string | null
+          file_size?: number
+          published?: boolean
+          published_at?: string | null
+          updated_by?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          slug?: string
+          title?: string
+          body?: string
+          file_name?: string | null
+          file_path?: string | null
+          file_size?: number
+          published?: boolean
+          published_at?: string | null
+          updated_by?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       channel_members: {
         Row: {
           channel_id: string
@@ -882,6 +927,45 @@ export type Database = {
           link?: string
           title?: string
           user_id?: string
+        }
+        Relationships: []
+      }
+      audit_logs: {
+        Row: {
+          id: string
+          user_id: string
+          user_email: string | null
+          user_name: string | null
+          action: string
+          entity_type: string
+          entity_id: string | null
+          details: string | null
+          ip_address: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          user_email?: string | null
+          user_name?: string | null
+          action: string
+          entity_type: string
+          entity_id?: string | null
+          details?: string | null
+          ip_address?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          user_email?: string | null
+          user_name?: string | null
+          action?: string
+          entity_type?: string
+          entity_id?: string | null
+          details?: string | null
+          ip_address?: string | null
+          created_at?: string
         }
         Relationships: []
       }

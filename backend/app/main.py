@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 
 from app.core.config import settings
-from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings, audit, leaves
+from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings, audit, leaves, policies
 from app.db.base import Base
 from app.db.session import engine, async_session
 from app.core.exceptions import CustomException
@@ -125,10 +125,20 @@ ROUTERS: dict[str, object] = {
     "leaves": leaves.router,
     "generic": generic.router,
     "audit": audit.router,
+    "policies": policies.router,
 }
 
 for r in ROUTERS.values():
     app.include_router(r)
+
+# Serve local-fallback uploaded files (avatars, workplace files, policy PDFs)
+# under /media/<path> — matches the signed-url publicUrl for LOCAL_FALLBACK mode.
+try:
+    _uploads_dir = Path(__file__).resolve().parents[1] / "uploads"
+    _uploads_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/media", StaticFiles(directory=str(_uploads_dir)), name="media")
+except Exception as me:
+    logger.warning(f"media mount skipped: {me}")
 
 # Global single handler — CustomException handles all at once (no multiple exception classes)
 @app.exception_handler(Exception)

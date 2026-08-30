@@ -45,6 +45,25 @@ class Message(Base):
     file_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
+class Policy(Base):
+    """Admin-published policy/announcement channel (HR, Attendance, etc.).
+
+    Rendered as a read-only announcement in the Chat section; admins author +
+    publish from Settings. Everyone authenticated can read."""
+    __tablename__ = "policies"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    slug: Mapped[str] = mapped_column(String, unique=True, index=True)  # hr-policy, attendance-policy, ... (drives channel id)
+    title: Mapped[str] = mapped_column(String)
+    body: Mapped[str] = mapped_column(Text, default="")   # markdown/rich text content
+    file_name: Mapped[str | None] = mapped_column(String, nullable=True)   # optional PDF attachment
+    file_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    published: Mapped[bool] = mapped_column(Integer, default=0)   # 0=draft, 1=published (visible to all)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_by: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
+
 class DailyLog(Base):
     __tablename__ = "daily_logs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
