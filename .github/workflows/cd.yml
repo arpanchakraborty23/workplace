@@ -7,6 +7,11 @@ on:
     types:
       - completed
 
+env:
+  REGION: asia-south1
+  REPOSITORY: cloud-run
+  IMAGE_NAME: my-api
+
 jobs:
   build:
     name: Build & Security
@@ -18,6 +23,7 @@ jobs:
 
     permissions:
       contents: read
+      id-token: write
 
     steps:
       - name: Checkout
@@ -35,10 +41,9 @@ jobs:
 
       - name: Check image size
         run: |
-          SIZE=$(docker image inspect \
-            my-api:${{ github.event.workflow_run.head_sha }} \
-            --format='{{.Size}}')
+          IMAGE="my-api:${{ github.event.workflow_run.head_sha }}"
 
+          SIZE=$(docker image inspect "$IMAGE" --format='{{.Size}}')
           SIZE_MB=$((SIZE / 1024 / 1024))
 
           echo "Image size: ${SIZE_MB} MB"
@@ -51,7 +56,7 @@ jobs:
           fi
 
       - name: Scan image
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@<PINNED_VERSION>
         with:
           image-ref: my-api:${{ github.event.workflow_run.head_sha }}
           format: table
@@ -59,9 +64,25 @@ jobs:
           ignore-unfixed: true
           exit-code: 1
 
-      - name: Docker Scout
-        if: false
-        uses: docker/scout-action@v1
-        with:
-          command: cves
-          image: my-api:${{ github.event.workflow_run.head_sha }}
+      # GCP authentication goes here
+      # Workload Identity Federation
+
+      - name: Configure Docker
+        run: |
+          gcloud auth configure-docker \
+            ${{ env.REGION }}-docker.pkg.dev \
+            --quiet
+
+      - name: Tag image
+        run: |
+          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ github.event.workflow_run.head_sha }}"
+
+          docker tag \
+            my-api:${{ github.event.workflow_run.head_sha }} \
+            "$IMAGE"
+
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Push image
+        run: |
+          docker push "$IMAGE"
