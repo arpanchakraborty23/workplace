@@ -30,7 +30,6 @@ jobs:
         uses: astral-sh/setup-uv@v4
         with:
           version: latest
-          enable-cache: true
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -65,7 +64,9 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
 
       - name: Setup gcloud
         uses: google-github-actions/setup-gcloud@v3
@@ -138,6 +139,16 @@ jobs:
           else
             echo "Within threshold ($TOTAL <= $MAX_VULNS), continuing..."
           fi
+      - name: Validate GCP configuration
+        run: |
+          set -euo pipefail
+
+          if [ -z "${{ vars.GCP_PROJECT_ID }}" ]; then
+            echo "::error::GCP_PROJECT_ID GitHub variable is missing"
+            exit 1
+          fi
+
+          echo "GCP project ID is configured"
 
       - name: Tag & push image
         run: |
