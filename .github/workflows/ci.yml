@@ -30,8 +30,36 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
+<<<<<<< HEAD
           python-version: "3.13"
+=======
+          python-version: "3.11"
+>>>>>>> f070c41692fc541ff152c63e265f36d439cd3fd8
 
       - name: Run CI
         run: |
+<<<<<<< HEAD
           bash scripts/ci.sh
+=======
+          uv sync --frozen
+
+      - name: Ruff lint
+        working-directory: backend
+        run: |
+          uv run ruff check .
+
+      - name: Ruff format check
+        working-directory: backend
+        run: |
+          uv run ruff format --check .
+
+      - name: Type check
+        working-directory: backend
+        run: |
+          uv run mypy app
+
+      - name: Run tests
+        working-directory: backend
+        run: |
+          uv run pytest -v
+>>>>>>> f070c41692fc541ff152c63e265f36d439cd3fd8

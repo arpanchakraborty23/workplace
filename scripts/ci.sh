@@ -14,11 +14,11 @@ uv sync \
 
 echo ""
 echo "==> Code quality"
-./backend/scripts/quality.sh
+./scripts/quality.sh
 
 echo ""
 echo "==> Tests"
-./backend/scripts/test.sh
+./scripts/test.sh
 
 echo ""
 echo "======================================"
