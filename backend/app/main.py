@@ -4,13 +4,13 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-import app.models
+from app import models as _models  # noqa: F401 — ensure all models register with Base.metadata
 from app.core.config import settings
 from app.core.exceptions import CustomException
 from app.db.base import Base
@@ -172,7 +172,7 @@ app.add_middleware(
 )
 
 # Dict-driven router registration — dict not if/else
-ROUTERS: dict[str, object] = {
+ROUTERS: dict[str, APIRouter] = {
     "auth": auth.router,
     "profiles": profiles.router,
     "employees": employees.router,

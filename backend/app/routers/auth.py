@@ -40,9 +40,10 @@ def _send_email(to: str, kind: str, vars: dict[str, str]) -> dict:
         import resend
 
         resend.api_key = settings.resend_api_key
-        return resend.Emails.send(
+        resp = resend.Emails.send(
             {"from": settings.resend_from_email, "to": [to], "subject": subject, "html": html}
         )
+        return {"id": getattr(resp, "id", None), "to": to, "subject": subject}
     except Exception as e:
         print(f"[email error] {e}")
         return {"error": str(e), "to": to}

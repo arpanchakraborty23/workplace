@@ -3,7 +3,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
@@ -245,7 +245,7 @@ async def list_meetings(
         .all()
     )
     stmt = select(Meeting).where(
-        or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else False)
+        or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else false())
     )
     if project_id:
         stmt = stmt.where(Meeting.project_id == project_id)
@@ -285,7 +285,9 @@ async def calendar_events(
             await db.execute(
                 select(Meeting).where(
                     and_(Meeting.scheduled_at >= start, Meeting.scheduled_at < end),
-                    or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else False),
+                    or_(
+                        Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else false()
+                    ),
                 )
             )
         )

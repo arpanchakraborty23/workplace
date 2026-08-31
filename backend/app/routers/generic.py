@@ -214,9 +214,9 @@ async def generic_list(
                 .scalars()
                 .all()
             )
-            assignee_task_ids = []
+            assignee_task_ids: list[str] = []
             try:
-                assignee_task_ids = (
+                assignee_task_ids = list(
                     (
                         await db.execute(
                             select(TaskAssignee.task_id).where(TaskAssignee.user_id == uid)
@@ -227,10 +227,10 @@ async def generic_list(
                 )
             except Exception:
                 assignee_task_ids = []
-            task_proj_ids = []
+            task_proj_ids: list[str | None] = []
             if assignee_task_ids:
                 try:
-                    task_proj_ids = (
+                    task_proj_ids = list(
                         (
                             await db.execute(
                                 select(Task.project_id).where(Task.id.in_(assignee_task_ids))

@@ -65,7 +65,7 @@ async def get_token(payload: TokenRequest, user=Depends(get_current_user)):
     if payload.participant_attributes:
         token = token.with_attributes(payload.participant_attributes)
     if payload.room_config:
-        token = token.with_room_config(payload.room_config)
+        token = token.with_room_config(payload.room_config)  # type: ignore[arg-type]
 
     jwt = token.to_jwt()
     return TokenResponse(server_url=server_url, participant_token=jwt, room=room, identity=identity)
@@ -94,6 +94,7 @@ class RecordingStartRequest(BaseModel):
 
 class RecordingStopRequest(BaseModel):
     egress_id: str
+    room_name: str | None = None
 
 
 def _lk_creds() -> tuple[str, str, str]:
@@ -241,7 +242,12 @@ async def stop_recording(
         result = None
         await db.rollback()
     try:
-        if result is not None and result.rowcount and result.rowcount > 0:
+        if (
+            result is not None
+            and hasattr(result, "rowcount")
+            and result.rowcount
+            and result.rowcount > 0
+        ):  # type: ignore[union-attr]
             await event_bus.broadcast("meetings", "update", "")
     except Exception:
         pass

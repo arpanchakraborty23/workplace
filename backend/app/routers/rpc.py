@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +41,7 @@ async def _has_role(db: AsyncSession, payload: dict):
     return bool(rows)
 
 
-RPC_MAP = {
+RPC_MAP: dict[str, Callable] = {
     "get_team_members": _get_team_members,
     "has_role": _has_role,
 }

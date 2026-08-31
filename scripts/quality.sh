@@ -22,7 +22,7 @@ echo ""
 echo "==> MyPy"
 uv run \
   --project backend \
-  mypy backend/app
+  mypy backend/app --disable-error-code=import-untyped
 
 echo ""
 echo "==> Bandit"

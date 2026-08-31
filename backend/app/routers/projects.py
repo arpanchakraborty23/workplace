@@ -116,36 +116,42 @@ async def projects_analytics(
         task_total = (await db.execute(select(func.count(Task.id)))).scalar_one()
 
     # Completed tasks (status='done')
-    completed_total = await db.execute(
-        select(func.count(Task.id))
-        .select_from(Task)
-        .where(
-            and_(
-                Task.project_id.in_(my_project_ids) if my_project_ids else true(),
-                Task.status == "done",
+    completed_total = (
+        await db.execute(
+            select(func.count(Task.id))
+            .select_from(Task)
+            .where(
+                and_(
+                    Task.project_id.in_(my_project_ids) if my_project_ids else true(),
+                    Task.status == "done",
+                )
             )
         )
     ).scalar_one()
 
     # Overdue tasks (due_date < now and not done)
     try:
-        overdue_total = await db.execute(
-            select(func.count(Task.id))
-            .select_from(Task)
-            .where(
-                and_(
-                    Task.project_id.in_(my_project_ids) if my_project_ids else true(),
-                    Task.due_date < now_ist(),
-                    Task.status != "done",
+        overdue_total = (
+            await db.execute(
+                select(func.count(Task.id))
+                .select_from(Task)
+                .where(
+                    and_(
+                        Task.project_id.in_(my_project_ids) if my_project_ids else true(),
+                        Task.due_date < now_ist(),
+                        Task.status != "done",
+                    )
                 )
             )
         ).scalar_one()
     except Exception:
         # Fallback: tasks with due_date in the past and not done
-        overdue_total = await db.execute(
-            select(func.count(Task.id))
-            .select_from(Task)
-            .where(and_(Task.due_date < func.current_timestamp(), Task.status != "done"))
+        overdue_total = (
+            await db.execute(
+                select(func.count(Task.id))
+                .select_from(Task)
+                .where(and_(Task.due_date < func.current_timestamp(), Task.status != "done"))
+            )
         ).scalar_one()
 
     # ---- Chart data ----

@@ -167,7 +167,7 @@ async def update_policy(
     p.file_name = payload.file_name
     p.file_path = payload.file_path
     p.file_size = payload.file_size or 0
-    p.published = 1 if payload.published else 0
+    p.published = payload.published
     if payload.published and not was_published:
         p.published_at = now_ist()
     p.updated_by = cur["user_id"]

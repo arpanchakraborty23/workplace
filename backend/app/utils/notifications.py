@@ -67,7 +67,7 @@ def _send_resend_email(to: str, subject: str, html: str) -> dict:
         import resend
 
         resend.api_key = settings.resend_api_key
-        return resend.Emails.send(
+        resp = resend.Emails.send(
             {
                 "from": settings.resend_from_email,
                 "to": [to],
@@ -75,6 +75,7 @@ def _send_resend_email(to: str, subject: str, html: str) -> dict:
                 "html": html,
             }
         )
+        return {"id": getattr(resp, "id", None), "to": to}
     except Exception as e:
         logger.warning(f"Resend email failed: {e}")
         return {"error": str(e)}

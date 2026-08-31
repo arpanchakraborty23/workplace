@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
@@ -16,7 +17,7 @@ async def sse_events():
     React Query cache for that table. Kept open indefinitely; we send comment
     keepalives so proxies don't drop the idle connection."""
 
-    async def _stream(sid: str, queue: asyncio.Queue) -> None:
+    async def _stream(sid: str, queue: asyncio.Queue) -> AsyncGenerator[str]:
         try:
             yield f"data: {json.dumps({'type': 'connected', 'subscriber': sid})}\n\n"
             while True:
