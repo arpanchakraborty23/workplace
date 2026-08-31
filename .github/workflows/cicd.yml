@@ -160,7 +160,7 @@ jobs:
         id: deploy
         run: |
           IMAGE_TAG="${{ github.sha }}"
-          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
           gcloud run deploy "${{ env.SERVICE_NAME }}" \
             --image="$REGISTRY_IMAGE" \
             --region="${{ env.REGION }}" \
@@ -176,7 +176,7 @@ jobs:
         run: |
           IMAGE_TAG="${{ github.sha }}"
           LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
           IMAGE_SIZE="${{ steps.size.outputs.size_mb || 'N/A' }}"
           SERVICE_URL="${{ steps.deploy.outputs.url || 'N/A' }}"
           CRITICAL="${{ steps.scan.outputs.critical || '0' }}"
