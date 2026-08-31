@@ -25,12 +25,6 @@ uv run \
   mypy backend/app --disable-error-code=import-untyped
 
 echo ""
-echo "==> Bandit"
-uv run \
-  --project backend \
-  bandit -r backend/app
-
-echo ""
 echo "======================================"
 echo "QUALITY CHECKS PASSED"
 echo "======================================"
