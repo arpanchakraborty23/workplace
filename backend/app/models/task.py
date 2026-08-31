@@ -24,22 +24,22 @@ class Task(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
-    assignees: Mapped[list["TaskAssignee"]] = relationship(
+    assignees: Mapped[list[TaskAssignee]] = relationship(
         "TaskAssignee", back_populates="task", cascade="all, delete-orphan"
     )
-    checklist_items: Mapped[list["TaskChecklist"]] = relationship(
+    checklist_items: Mapped[list[TaskChecklist]] = relationship(
         "TaskChecklist", back_populates="task", cascade="all, delete-orphan"
     )
-    comments: Mapped[list["TaskComment"]] = relationship(
+    comments: Mapped[list[TaskComment]] = relationship(
         "TaskComment", back_populates="task", cascade="all, delete-orphan"
     )
-    updates: Mapped[list["TaskUpdate"]] = relationship(
+    updates: Mapped[list[TaskUpdate]] = relationship(
         "TaskUpdate", back_populates="task", cascade="all, delete-orphan"
     )
-    code_snippets: Mapped[list["TaskCodeSnippet"]] = relationship(
+    code_snippets: Mapped[list[TaskCodeSnippet]] = relationship(
         "TaskCodeSnippet", back_populates="task", cascade="all, delete-orphan"
     )
-    files: Mapped[list["TaskFile"]] = relationship(
+    files: Mapped[list[TaskFile]] = relationship(
         "TaskFile", back_populates="task", cascade="all, delete-orphan"
     )
 
@@ -53,7 +53,7 @@ class TaskAssignee(Base):
     user_id: Mapped[str] = mapped_column(String, index=True)
     assigned_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
-    task: Mapped["Task"] = relationship("Task", back_populates="assignees")
+    task: Mapped[Task] = relationship("Task", back_populates="assignees")
 
 
 class TaskChecklist(Base):
@@ -66,7 +66,7 @@ class TaskChecklist(Base):
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
-    task: Mapped["Task"] = relationship("Task", back_populates="checklist_items")
+    task: Mapped[Task] = relationship("Task", back_populates="checklist_items")
 
 
 class TaskComment(Base):
@@ -80,7 +80,7 @@ class TaskComment(Base):
     file_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
-    task: Mapped["Task"] = relationship("Task", back_populates="comments")
+    task: Mapped[Task] = relationship("Task", back_populates="comments")
 
 
 class TaskUpdate(Base):
@@ -100,7 +100,7 @@ class TaskUpdate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
-    task: Mapped["Task"] = relationship("Task", back_populates="updates")
+    task: Mapped[Task] = relationship("Task", back_populates="updates")
 
 
 class TaskCodeSnippet(Base):
@@ -117,7 +117,7 @@ class TaskCodeSnippet(Base):
     code: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
-    task: Mapped["Task"] = relationship("Task", back_populates="code_snippets")
+    task: Mapped[Task] = relationship("Task", back_populates="code_snippets")
 
 
 class TaskFile(Base):
@@ -135,4 +135,4 @@ class TaskFile(Base):
     mime_type: Mapped[str] = mapped_column(String, default="application/octet-stream")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
-    task: Mapped["Task"] = relationship("Task", back_populates="files")
+    task: Mapped[Task] = relationship("Task", back_populates="files")

@@ -168,7 +168,6 @@ def _apply_filters(stmt, model, params: dict):
     return stmt
 
 
-from fastapi import Request
 
 
 @router.get("/g/{table}")
