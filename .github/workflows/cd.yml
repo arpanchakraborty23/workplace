@@ -49,7 +49,7 @@ jobs:
             --quiet
 
       - name: Install Trivy
-        uses: aquasecurity/setup-trivy@v0.2.3
+        uses: aquasecurity/setup-trivy@v0.2.6
 
       - name: Run CD
         env:
