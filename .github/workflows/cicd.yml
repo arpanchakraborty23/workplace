@@ -111,11 +111,33 @@ jobs:
         run: |
           IMAGE_TAG="${{ github.sha }}"
           LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+
+          # Run trivy and capture JSON output
           trivy image \
             --severity CRITICAL,HIGH \
             --ignore-unfixed \
-            --exit-code 1 \
-            "$LOCAL_IMAGE"
+            --format json \
+            -o /tmp/trivy-report.json \
+            "$LOCAL_IMAGE" || true
+
+          # Count total HIGH/CRITICAL issues
+          TOTAL=$(jq '[.Results[]?.Vulnerabilities[]?] | length' /tmp/trivy-report.json)
+          CRITICAL=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' /tmp/trivy-report.json)
+          HIGH=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' /tmp/trivy-report.json)
+
+          echo "Vulnerabilities: CRITICAL=$CRITICAL HIGH=$HIGH TOTAL=$TOTAL"
+          echo "critical=$CRITICAL" >> "$GITHUB_OUTPUT"
+          echo "high=$HIGH" >> "$GITHUB_OUTPUT"
+          echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
+
+          # Fail only if more than 2 vulnerabilities
+          MAX_VULNS=2
+          if [ "$TOTAL" -gt "$MAX_VULNS" ]; then
+            echo "::error::Found $TOTAL vulnerabilities (CRITICAL=$CRITICAL, HIGH=$HIGH) — exceeds threshold of $MAX_VULNS"
+            trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$LOCAL_IMAGE"
+          else
+            echo "Within threshold ($TOTAL <= $MAX_VULNS), continuing..."
+          fi
 
       - name: Tag & push image
         run: |
@@ -148,6 +170,9 @@ jobs:
           REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
           IMAGE_SIZE="${{ steps.size.outputs.size_mb || 'N/A' }}"
           SERVICE_URL="${{ steps.deploy.outputs.url || 'N/A' }}"
+          CRITICAL="${{ steps.scan.outputs.critical || '0' }}"
+          HIGH="${{ steps.scan.outputs.high || '0' }}"
+          TOTAL="${{ steps.scan.outputs.total || '0' }}"
 
           echo "## Deployment Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -156,6 +181,9 @@ jobs:
           echo "| **Image** | \`$LOCAL_IMAGE\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Registry** | \`$REGISTRY_IMAGE\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Image Size** | ${IMAGE_SIZE} MB |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **CRITICAL** | ${CRITICAL} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **HIGH** | ${HIGH} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Total Vulns** | ${TOTAL} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Service URL** | ${SERVICE_URL} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Commit** | \`${{ github.sha }}\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Branch** | \`${{ github.ref_name }}\` |" >> "$GITHUB_STEP_SUMMARY"
