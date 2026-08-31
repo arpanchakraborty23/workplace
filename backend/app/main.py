@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-import app.models  # noqa: ensure all models registered on Base.metadata
+import app.models
 from app.core.config import settings
 from app.core.exceptions import CustomException
 from app.db.base import Base

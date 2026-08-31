@@ -63,7 +63,7 @@ async def upload(bucket: str, file: UploadFile = File(...), path: str | None = F
 
 @router.get("/{bucket}/signed-url")
 async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get_current_user)):
-    backend, bucket_name, mode = _get_gcs_bucket(bucket)
+    backend, _bucket_name, mode = _get_gcs_bucket(bucket)
     if mode == "gcs":
         from google.cloud import storage  # noqa
         blob = backend.blob(path)

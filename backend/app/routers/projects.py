@@ -5,7 +5,7 @@ GET /api/projects/analytics  — KPI + chart data for dashboard (manager/team_le
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, desc, func, select, true
+from sqlalchemy import and_, desc, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ist import now_ist

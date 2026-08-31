@@ -3,16 +3,17 @@
 set -euo pipefail
 
 echo "======================================"
-echo "Running Tests"
+echo "TESTS"
 echo "======================================"
 
-cd "$(dirname "$0")/../backend"
-
 echo ""
-echo "==> Running pytest"
-uv run pytest -v
+echo "==> Pytest"
+
+uv run \
+  --project backend \
+  pytest backend/tests -v
 
 echo ""
 echo "======================================"
-echo "Tests passed"
+echo "TESTS PASSED"
 echo "======================================"

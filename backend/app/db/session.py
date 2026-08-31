@@ -24,7 +24,7 @@ def _normalize_url(url: str) -> str:
         "sqlite": lambda u: "sqlite+aiosqlite:///./dev.db" if "ep-xxx" in u or "user:pass" in u else u,
         "postgres": _pg,
     }
-    key = "sqlite" if "ep-xxx" in url or "user:pass" in url else "postgres" if url.startswith("postgresql") else "postgres"
+    key = "sqlite" if "ep-xxx" in url or "user:pass" in url else "postgres"
     return handlers[key](url)
 
 _normalized = _normalize_url(settings.database_url)

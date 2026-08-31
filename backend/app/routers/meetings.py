@@ -157,7 +157,7 @@ async def list_meetings(
     scope_filter: dict[str, Any] = {
         "upcoming": lambda m: m.scheduled_at >= now and m.status in ("scheduled", "ringing", "ongoing"),
         "history": lambda m: m.status == "ended" or m.scheduled_at < now,
-        "all": lambda m: True,
+        "all": lambda _m: True,
     }
     # Privacy: host or attendee or project member
     uid = user["user_id"]
@@ -235,7 +235,7 @@ async def end_meeting(meeting_id: str, db: AsyncSession = Depends(get_db), user=
                 j = datetime.fromisoformat(at.joined_at.replace("Z", "").replace("+05:30", "+05:30"))
                 l = datetime.fromisoformat(now.replace("Z", ""))
                 at.duration_secs = int((l - j).total_seconds())
-            except:
+            except Exception:
                 pass
     await db.commit()
     await event_bus.broadcast("meetings", "update", meeting_id)

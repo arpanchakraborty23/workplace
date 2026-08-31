@@ -3,7 +3,8 @@ name = "markom-workplace-api"
 version = "0.1.0"
 description = "Markom Workplace — FastAPI + Postgres (Neon) + GCP Storage"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
+
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.34",
@@ -23,14 +24,49 @@ dependencies = [
     "livekit-api>=1.2.0",
 ]
 
-[project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "mypy>=1.13"]
-
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "mypy>=1.13"]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
 
 [tool.ruff]
+target-version = "py313"
 line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # Pyflakes
+    "I",      # import sorting
+    "B",      # flake8-bugbear
+    "C4",     # comprehensions
+    "UP",     # pyupgrade
+    "SIM",    # simplification
+    "RET",    # return statements
+    "RSE",    # raise statements
+    "PIE",    # misc good practices
+    "PERF",   # performance anti-patterns
+    "TRY",    # exception handling
+    "ARG",    # unused arguments
+    "C90",    # complexity
+]
+
+ignore = [
+    "B008", "BLE001", "S110", "DTZ003", "DTZ005", "DTZ007", "E501",
+    "ARG001", "B904", "E402", "TRY301", "TRY400", "TRY300", "C901",
+    "SIM105", "SIM108", "RET504", "RET505", "E741", "UP015",
+    "PERF401", "E701", "E702", "E711", "W292", "W293", "C420",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

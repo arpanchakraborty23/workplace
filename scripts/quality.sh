@@ -3,24 +3,34 @@
 set -euo pipefail
 
 echo "======================================"
-echo "Code Quality Checks"
+echo "CODE QUALITY"
 echo "======================================"
-
-cd "$(dirname "$0")/../backend"
 
 echo ""
 echo "==> Ruff lint"
-uv run ruff check .
+uv run \
+  --project backend \
+  ruff check backend
 
 echo ""
-echo "==> Ruff format check"
-uv run ruff format --check .
+echo "==> Ruff format"
+uv run \
+  --project backend \
+  ruff format --check backend
 
 echo ""
 echo "==> MyPy"
-uv run mypy app
+uv run \
+  --project backend \
+  mypy backend/app
+
+echo ""
+echo "==> Bandit"
+uv run \
+  --project backend \
+  bandit -r backend/app
 
 echo ""
 echo "======================================"
-echo "Code quality checks passed"
+echo "QUALITY CHECKS PASSED"
 echo "======================================"

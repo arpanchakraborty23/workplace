@@ -5,7 +5,7 @@ import logging
 import sys
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import asc, desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,7 +63,7 @@ def _audit(request: Request, user: dict, action: str, entity_type: str, entity_i
     import json
     try:
         ip = request.client.host if request.client else None
-    except:
+    except Exception:
         ip = None
     return AuditLog(
         user_id=user.get("user_id", "unknown"),
@@ -318,8 +318,6 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
                 protected_fields = {"priority", "assigned_to", "description", "task_type"}
                 payload = {k: v for k, v in payload.items() if k not in protected_fields}
         # Backend enforcement: role-gated table access
-        employee = normalize_role(user.get("role")) == "employee"
-        team_lead = normalize_role(user.get("role")) == "team_lead"
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
         if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
             raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
@@ -367,8 +365,6 @@ async def generic_delete(table: str, request: Request, db: AsyncSession = Depend
         if table == "audit_logs":
             raise HTTPException(status_code=403, detail="Cannot delete audit_logs")
         # Backend enforcement: role-gated table access
-        employee = normalize_role(user.get("role")) == "employee"
-        team_lead = normalize_role(user.get("role")) == "team_lead"
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
         if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
             raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")

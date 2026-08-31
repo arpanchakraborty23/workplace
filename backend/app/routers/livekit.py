@@ -162,7 +162,7 @@ async def start_recording(payload: RecordingStartRequest, db: AsyncSession = Dep
 
 @router.post("/recording/stop")
 async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    lk_api, client = _egress_client()
+    _lk_api, client = _egress_client()
     try:
         info = await client.stop_egress(payload.egress_id)
     except Exception as e:
@@ -174,7 +174,7 @@ async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depen
         f = files[0]
         src = getattr(f, "location", "") or getattr(f, "filename", "") or ""
         if src and not src.startswith("egress:"):
-            if src.startswith("recordings/") or src.startswith("files/"):
+            if src.startswith(("recordings/", "files/")):
                 # Egress wrote straight into our bucket — the path IS the recording.
                 url = src
                 stored_path = src

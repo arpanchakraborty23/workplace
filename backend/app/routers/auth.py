@@ -132,7 +132,7 @@ async def reset_password(payload: ResetRequest, db: AsyncSession = Depends(get_d
     try:
         self_email = cur["profile"].email
         is_self = self_email == target_email
-    except: pass
+    except Exception: pass
     is_admin = "admin" in cur["roles"]
     if not (is_self or is_admin):
         raise HTTPException(status_code=403, detail="Forbidden")

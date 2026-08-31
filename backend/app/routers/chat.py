@@ -32,7 +32,6 @@ async def _is_member(db: AsyncSession, channel_id: str, user_id: str) -> bool:
 @router.get("/channels")
 async def list_channels(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     uid = user["user_id"]
-    roles = user["roles"]
     # Company channels visible to all authenticated; others only if member — dict drives filter
     all_channels = (await db.execute(select(Channel))).scalars().all()
     # Filter via dict: membership check

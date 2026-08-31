@@ -24,6 +24,7 @@ async def seed(db):
     from app.models.project import Client, Project
     from app.models.task import Task, TaskAssignee
     from app.models.user import Profile, UserAccount, UserRole
+    from app.models.workplace import Channel, ChannelMember
 
     # Guard
     existing = await db.execute(select(Profile))

@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.events import event_bus
 from app.core.roles import (
     DEFAULT_PERMISSIONS,
     PAGE_KEYS,
