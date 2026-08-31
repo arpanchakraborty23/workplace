@@ -1,0 +1,135 @@
+name: CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  REGION: asia-south1
+  REPOSITORY: cloud-run
+  SERVICE_NAME: my-api
+
+jobs:
+  ci:
+    name: Lint, Typecheck & Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: latest
+          enable-cache: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Sync dependencies
+        run: uv sync --project backend --frozen
+
+      - name: Ruff lint
+        run: uv run --project backend ruff check backend
+
+      - name: Ruff format
+        run: uv run --project backend ruff format --check backend
+
+      - name: MyPy
+        run: uv run --project backend mypy backend/app --disable-error-code=import-untyped
+
+      - name: Tests
+        run: uv run --project backend pytest backend/tests -v
+
+  cd:
+    name: Build & Deploy
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure Docker
+        run: |
+          gcloud auth configure-docker \
+            ${{ env.REGION }}-docker.pkg.dev \
+            --quiet
+
+      - name: Build Docker image
+        run: |
+          IMAGE_TAG="${{ github.sha }}"
+          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          docker build \
+            --pull \
+            -f backend/Dockerfile \
+            -t "$LOCAL_IMAGE" \
+            backend
+
+      - name: Check image size
+        run: |
+          IMAGE_TAG="${{ github.sha }}"
+          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          SIZE=$(docker image inspect "$LOCAL_IMAGE" --format='{{.Size}}')
+          SIZE_MB=$((SIZE / 1024 / 1024))
+          echo "Image size: ${SIZE_MB} MB"
+          MAX_SIZE_MB=1000
+          if [ "$SIZE_MB" -gt "$MAX_SIZE_MB" ]; then
+            echo "::error::Image size ${SIZE_MB} MB exceeds ${MAX_SIZE_MB} MB"
+            exit 1
+          fi
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.6
+
+      - name: Scan Docker image
+        run: |
+          IMAGE_TAG="${{ github.sha }}"
+          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          trivy image \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed \
+            --exit-code 1 \
+            "$LOCAL_IMAGE"
+
+      - name: Tag & push image
+        run: |
+          IMAGE_TAG="${{ github.sha }}"
+          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          docker tag "$LOCAL_IMAGE" "$REGISTRY_IMAGE"
+          docker push "$REGISTRY_IMAGE"
+
+      - name: Deploy to Cloud Run
+        run: |
+          IMAGE_TAG="${{ github.sha }}"
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          gcloud run deploy "${{ env.SERVICE_NAME }}" \
+            --image="$REGISTRY_IMAGE" \
+            --region="${{ env.REGION }}" \
+            --platform=managed \
+            --quiet
+          echo "Service URL:"
+          gcloud run services describe "${{ env.SERVICE_NAME }}" \
+            --region="${{ env.REGION }}" \
+            --format="value(status.url)"
