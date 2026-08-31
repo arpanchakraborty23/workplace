@@ -77,6 +77,7 @@ jobs:
             --quiet
 
       - name: Build Docker image
+        id: build
         run: |
           IMAGE_TAG="${{ github.sha }}"
           LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
@@ -85,14 +86,17 @@ jobs:
             -f backend/Dockerfile \
             -t "$LOCAL_IMAGE" \
             backend
+          echo "local_image=$LOCAL_IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Check image size
+        id: size
         run: |
           IMAGE_TAG="${{ github.sha }}"
           LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
           SIZE=$(docker image inspect "$LOCAL_IMAGE" --format='{{.Size}}')
           SIZE_MB=$((SIZE / 1024 / 1024))
           echo "Image size: ${SIZE_MB} MB"
+          echo "size_mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
           MAX_SIZE_MB=1000
           if [ "$SIZE_MB" -gt "$MAX_SIZE_MB" ]; then
             echo "::error::Image size ${SIZE_MB} MB exceeds ${MAX_SIZE_MB} MB"
@@ -103,6 +107,7 @@ jobs:
         uses: aquasecurity/setup-trivy@v0.2.6
 
       - name: Scan Docker image
+        id: scan
         run: |
           IMAGE_TAG="${{ github.sha }}"
           LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
@@ -121,6 +126,7 @@ jobs:
           docker push "$REGISTRY_IMAGE"
 
       - name: Deploy to Cloud Run
+        id: deploy
         run: |
           IMAGE_TAG="${{ github.sha }}"
           REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
@@ -129,7 +135,27 @@ jobs:
             --region="${{ env.REGION }}" \
             --platform=managed \
             --quiet
-          echo "Service URL:"
-          gcloud run services describe "${{ env.SERVICE_NAME }}" \
+          SERVICE_URL=$(gcloud run services describe "${{ env.SERVICE_NAME }}" \
             --region="${{ env.REGION }}" \
-            --format="value(status.url)"
+            --format="value(status.url)")
+          echo "url=$SERVICE_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        run: |
+          IMAGE_TAG="${{ github.sha }}"
+          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          IMAGE_SIZE="${{ steps.size.outputs.size_mb || 'N/A' }}"
+          SERVICE_URL="${{ steps.deploy.outputs.url || 'N/A' }}"
+
+          echo "## Deployment Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Item | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Image** | \`$LOCAL_IMAGE\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Registry** | \`$REGISTRY_IMAGE\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Image Size** | ${IMAGE_SIZE} MB |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Service URL** | ${SERVICE_URL} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Commit** | \`${{ github.sha }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Branch** | \`${{ github.ref_name }}\` |" >> "$GITHUB_STEP_SUMMARY"
