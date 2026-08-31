@@ -141,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ -z "${{ vars.GCP_PROJECT_ID }}" ]; then
+          if [ -z "${{ secrets.GCP_PROJECT_ID }}" ]; then
             echo "::error::GCP_PROJECT_ID GitHub variable is missing"
             exit 1
           fi
