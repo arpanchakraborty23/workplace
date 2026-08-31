@@ -152,7 +152,7 @@ jobs:
         run: |
           IMAGE_TAG="${{ github.sha }}"
           LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
           docker tag "$LOCAL_IMAGE" "$REGISTRY_IMAGE"
           docker push "$REGISTRY_IMAGE"
 
