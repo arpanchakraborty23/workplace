@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { PageShell, Chip, EmptyState, StatCard, KpiStrip } from "@/components/workplace/PageShell";
 import { FolderKanban, ExternalLink } from "lucide-react";
@@ -16,24 +17,26 @@ const statusTone = (s: string) => STATUS_TONE[s] ?? "muted";
 export default function Projects() {
   const { isEmployee } = useAuth();
   const navigate = useNavigate();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [clients, setClients] = useState<ClientRow[]>([]);
-  const [loading, setLoading] = useState(true);
+
+  const { data: projects = [] } = useQuery<Project[]>({
+    queryKey: ["projects"],
+    queryFn: async () => {
+      const p = await apiList<Project>("projects", "?order=created_at.desc");
+      return p || [];
+    },
+  });
+
+  const { data: clients = [] } = useQuery<ClientRow[]>({
+    queryKey: ["clients"],
+    queryFn: async () => {
+      const c = await apiList<ClientRow>("clients", "?order=name.asc");
+      return c || [];
+    },
+  });
 
   const { data: analytics } = useAnalytics();
 
-  const load = async () => {
-    setLoading(true);
-    const [p, c] = await Promise.all([
-      apiList<Project>("projects", "?order=created_at.desc"),
-      apiList<ClientRow>("clients", "?order=name.asc"),
-    ]);
-    setProjects(p || []);
-    setClients(c || []);
-    setLoading(false);
-  };
-
-  useEffect(() => { load(); }, []);
+  const loading = false;
 
   const clientMap = Object.fromEntries(clients.map((cl) => [cl.id, cl]));
 

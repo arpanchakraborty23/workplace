@@ -1,4 +1,5 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDirectory } from "@/hooks/use-workplace";
 import type { Tables } from "@/lib/db-types";
 import type { Task, TaskBundle } from "@/components/tasks/types";
@@ -19,43 +20,54 @@ async function fetchList<T>(table: string, query: string = ""): Promise<T[]> {
   }
 }
 
+interface BundleRows {
+  tasks: Task[];
+  checklist: Tables<"task_checklist">[];
+  comments: Tables<"task_comments">[];
+  files: Tables<"workplace_files">[];
+  projects: Tables<"projects">[];
+}
+
+const EMPTY_ROWS: BundleRows = { tasks: [], checklist: [], comments: [], files: [], projects: [] };
+
 /**
  * Loads tasks (optionally scoped to one project) plus checklist, comments
  * and files via real backend /api/g/* (IST). Employees only see own/assigned
  * tasks due to backend enforcement in generic.py.
+ *
+ * Uses a shared ["tasks", projectId ?? "all"] query key so the realtime SSE
+ * bridge invalidates it on any task/checklist/comment/file/project change.
  */
 export function useTasksBundle(projectId?: string | null) {
   const { nameOf } = useDirectory();
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [checklist, setChecklist] = useState<Tables<"task_checklist">[]>([]);
-  const [comments, setComments] = useState<Tables<"task_comments">[]>([]);
-  const [files, setFiles] = useState<Tables<"workplace_files">[]>([]);
-  const [projects, setProjects] = useState<Tables<"projects">[]>([]);
-  const [loading, setLoading] = useState(true);
-  const loadedRef = useRef(false);
+  const queryClient = useQueryClient();
+  const key = projectId ?? "all";
 
-  const reload = useCallback(async () => {
-    if (!loadedRef.current) setLoading(true);
-    const taskQuery = projectId ? `?project_id=${projectId}&order=created_at.desc` : `?order=created_at.desc`;
-    const [t, c, cm, f, p] = await Promise.all([
-      fetchList<Task>("tasks", taskQuery),
-      fetchList<Tables<"task_checklist">>("task_checklist", "?order=created_at.asc"),
-      fetchList<Tables<"task_comments">>("task_comments", "?order=created_at.desc"),
-      fetchList<Tables<"workplace_files">>("workplace_files", ""),
-      fetchList<Tables<"projects">>("projects", "?order=name.asc"),
-    ]);
-    setTasks(t as Task[]);
-    setChecklist(c);
-    setComments(cm);
-    setFiles(f);
-    setProjects(p);
-    loadedRef.current = true;
-    setLoading(false);
-  }, [projectId]);
+  const { data: bundleData, isLoading } = useQuery<BundleRows>({
+    queryKey: ["tasks", key],
+    queryFn: async (): Promise<BundleRows> => {
+      const taskQuery = projectId ? `?project_id=${projectId}&order=created_at.desc` : `?order=created_at.desc`;
+      const [t, c, cm, f, p] = await Promise.all([
+        fetchList<Task>("tasks", taskQuery),
+        fetchList<Tables<"task_checklist">>("task_checklist", "?order=created_at.asc"),
+        fetchList<Tables<"task_comments">>("task_comments", "?order=created_at.desc"),
+        fetchList<Tables<"workplace_files">>("workplace_files", ""),
+        fetchList<Tables<"projects">>("projects", "?order=name.asc"),
+      ]);
+      return { tasks: t as Task[], checklist: c, comments: cm, files: f, projects: p };
+    },
+  });
 
-  useEffect(() => {
-    reload();
-  }, [reload]);
+  const reload = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["tasks", key], exact: false });
+  }, [queryClient, key]);
+
+  const rows = bundleData ?? EMPTY_ROWS;
+  const tasks = rows.tasks;
+  const checklist = rows.checklist;
+  const comments = rows.comments;
+  const files = rows.files;
+  const projects = rows.projects;
 
   const bundle = useMemo<TaskBundle>(() => {
     const checklistByTask: Record<string, typeof checklist> = {};
@@ -80,5 +92,5 @@ export function useTasksBundle(projectId?: string | null) {
     } as unknown as TaskBundle;
   }, [tasks, checklist, comments, files, projects, nameOf]);
 
-  return { bundle, loading, reload, projects };
+  return { bundle, loading: isLoading, reload, projects };
 }

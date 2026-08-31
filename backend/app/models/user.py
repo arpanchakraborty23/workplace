@@ -1,9 +1,12 @@
 import uuid
 from datetime import datetime
+
+from sqlalchemy import DateTime, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import String, DateTime, UniqueConstraint
-from app.db.base import Base
+
 from app.core.ist import now_ist
+from app.db.base import Base
+
 
 class Profile(Base):
     __tablename__ = "profiles"

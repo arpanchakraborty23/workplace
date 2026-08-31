@@ -11,21 +11,18 @@ Writes: admin only.
 import json
 import logging
 import re
-import sys
-from datetime import datetime
-from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select, desc
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
-from app.core.security import get_current_user, require_roles
+from app.core.events import event_bus
 from app.core.ist import now_ist
-from app.models.workplace import Policy
+from app.core.security import get_current_user, require_roles
+from app.db.session import get_db
 from app.models.audit import AuditLog
-from app.core.exceptions import CustomException
+from app.models.workplace import Policy
 
 logger = logging.getLogger("markom")
 
@@ -112,6 +109,7 @@ async def create_policy(payload: PolicyPayload, db: AsyncSession = Depends(get_d
     _audit(db, cur, "create", p.id, {"title": p.title, "published": bool(p.published)})
     await db.commit()
     await db.refresh(p)
+    await event_bus.broadcast("policies", "insert", str(p.id) or "")
     return {"id": p.id, "slug": p.slug, "title": p.title, "body": p.body,
             "file_name": p.file_name, "file_path": p.file_path, "file_size": p.file_size,
             "published": bool(p.published), "published_at": p.published_at,
@@ -136,6 +134,7 @@ async def update_policy(policy_id: str, payload: PolicyPayload, db: AsyncSession
     _audit(db, cur, "update", p.id, {"title": p.title, "published": bool(p.published)})
     await db.commit()
     await db.refresh(p)
+    await event_bus.broadcast("policies", "update", str(p.id) or "")
     return {"id": p.id, "slug": p.slug, "title": p.title, "body": p.body,
             "file_name": p.file_name, "file_path": p.file_path, "file_size": p.file_size,
             "published": bool(p.published), "published_at": p.published_at,
@@ -150,4 +149,5 @@ async def delete_policy(policy_id: str, db: AsyncSession = Depends(get_db), cur=
     _audit(db, cur, "delete", p.id, {"title": p.title})
     await db.delete(p)
     await db.commit()
+    await event_bus.broadcast("policies", "delete", str(policy_id) or "")
     return {"ok": True}

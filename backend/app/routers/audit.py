@@ -1,10 +1,10 @@
 """Audit log read API — admin/manager only."""
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import select, desc
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
 from app.core.security import get_current_user, require_roles
+from app.db.session import get_db
 from app.models.audit import AuditLog
 
 router = APIRouter(prefix="/api", tags=["audit"])

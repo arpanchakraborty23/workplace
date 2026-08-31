@@ -1,9 +1,12 @@
 import uuid
 from datetime import datetime
+
+from sqlalchemy import DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import String, DateTime, Text
-from app.db.base import Base
+
 from app.core.ist import now_ist
+from app.db.base import Base
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

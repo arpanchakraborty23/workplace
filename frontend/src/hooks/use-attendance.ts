@@ -1,7 +1,8 @@
-﻿import { useCallback, useEffect, useState } from "react";
+﻿import { useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import type { Tables } from "@/lib/db-types";
-import { todayISO, nowIST } from "./use-workplace";
+import { todayISO } from "./use-workplace";
 import { toast } from "sonner";
 
 export type AttendanceRow = Tables<"attendance">;
@@ -16,27 +17,24 @@ function authHeaders(): Record<string, string> {
 
 export function useAttendance() {
   const { user } = useAuth();
-  const [today, setToday] = useState<AttendanceRow | null>(null);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
-  const load = useCallback(async () => {
-    if (!user) return;
-    try {
+  const { data: today = null, isLoading } = useQuery<AttendanceRow | null>({
+    queryKey: ["attendance", user?.id ?? "none", todayISO()],
+    queryFn: async () => {
+      if (!user) return null;
       const res = await fetch(`${API}/api/g/attendance?user_id=${user.id}&work_date=${todayISO()}`, { headers: authHeaders() });
       if (!res.ok) throw new Error("Failed to load attendance");
       const data = (await res.json()) as AttendanceRow[];
-      setToday((data && data[0]) || null);
-    } catch (e: any) {
-      // keep empty
-      setToday(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [user]);
+      return (data && data[0]) || null;
+    },
+    enabled: !!user,
+  });
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reload = useCallback(() => {
+    if (!user) return;
+    queryClient.invalidateQueries({ queryKey: ["attendance"], exact: false });
+  }, [queryClient, user]);
 
   const checkIn = async (workMode: string = "office") => {
     if (!user) return;
@@ -48,7 +46,7 @@ export function useAttendance() {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
           work_date: todayISO(),
-          check_in: nowIST(),
+          check_in: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(" ", "T") + "+05:30",
           status,
           work_mode: workMode,
         }),
@@ -58,7 +56,7 @@ export function useAttendance() {
     } catch (e: any) {
       toast.error(e.message);
     }
-    load();
+    reload();
   };
 
   const checkOut = async () => {
@@ -67,17 +65,17 @@ export function useAttendance() {
       const res = await fetch(`${API}/api/g/attendance?id=${today.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ check_out: nowIST() }),
+        body: JSON.stringify({ check_out: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).replace(" ", "T") + "+05:30" }),
       });
       if (!res.ok) throw new Error((await res.json()).detail || "Check-out failed");
       toast.success("Checked out");
     } catch (e: any) {
       toast.error(e.message);
     }
-    load();
+    reload();
   };
 
-  return { today, loading, checkIn, checkOut, reload: load };
+  return { today, loading: isLoading, checkIn, checkOut, reload };
 }
 
 export { LATE_HOUR };

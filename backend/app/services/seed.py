@@ -1,6 +1,6 @@
 """Seed demo data — port of client.ts seedDemoData + seedWorksheet using dict-driven configs."""
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 
 colleagues = [
     {"full_name": "Priya Patel", "email": "priya@markom.app", "role": "manager", "department": "Engineering", "designation": "Engineering Manager"},
@@ -18,11 +18,12 @@ seed_days = [
 
 async def seed(db):
     from sqlalchemy import select
-    from app.models.user import Profile, UserRole, UserAccount
-    from app.models.project import Client, Project, ProjectMember
-    from app.models.task import Task, TaskChecklist, TaskAssignee
-    from app.models.hr import LeaveType, LeaveBalance, LeaveRequest, Attendance
+
     from app.core.security import hash_password
+    from app.models.hr import LeaveBalance, LeaveType
+    from app.models.project import Client, Project
+    from app.models.task import Task, TaskAssignee
+    from app.models.user import Profile, UserAccount, UserRole
 
     # Guard
     existing = await db.execute(select(Profile))
@@ -107,5 +108,6 @@ async def seed(db):
 
 if __name__ == "__main__":
     import asyncio
+
     from app.db.session import async_session
     asyncio.run(seed(async_session()))

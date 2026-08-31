@@ -1,9 +1,12 @@
 import uuid
 from datetime import datetime
-from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import String, DateTime, Text, Integer, Float, ForeignKey
-from app.db.base import Base
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
 from app.core.ist import now_ist
+from app.db.base import Base
+
 
 class WorkplaceFile(Base):
     __tablename__ = "workplace_files"

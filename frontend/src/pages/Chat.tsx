@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiGet, buildQuery, authHeaders, openSignedFile } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
@@ -26,15 +27,42 @@ export default function Chat() {
   const { user } = useAuth();
   const live = useLiveCall();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { people, byId, loading } = useDirectory();
-  const [channels, setChannels] = useState<Channel[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [policies, setPolicies] = useState<Policy[]>([]);
   const [activePolicyId, setActivePolicyId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  const { data: channels = [] } = useQuery<Channel[]>({
+    queryKey: ["channels"],
+    queryFn: async () => {
+      const data = await apiList<Channel>("channels", buildQuery({ order: "name.asc" }));
+      return data || [];
+    },
+  });
+
+  const { data: policies = [] } = useQuery<Policy[]>({
+    queryKey: ["policies"],
+    queryFn: async () => {
+      try {
+        return (await apiGet<Policy[]>("/api/policies")) || [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const { data: messages = [] } = useQuery<Message[]>({
+    queryKey: ["messages", activeId ?? "none"],
+    queryFn: async () => {
+      if (!activeId) return [];
+      const data = await apiList<Message>("messages", buildQuery({ eq__channel_id: activeId, order: "created_at.asc" }));
+      return data || [];
+    },
+    enabled: !!activeId,
+  });
 
   const selfId = user?.id;
   const selfName = user?.user_metadata?.full_name || user?.email || "You";
@@ -42,41 +70,20 @@ export default function Chat() {
   // Everyone except the current user is a DM target.
   const peers = useMemo(() => people.filter((p) => p.user_id !== selfId), [people, selfId]);
 
-  const loadChannels = async () => {
-    const data = await apiList<Channel>("channels", buildQuery({ order: "name.asc" }));
-    setChannels(data || []);
-  };
-
-  const loadMessages = async (channelId: string) => {
-    const data = await apiList<Message>("messages", buildQuery({ eq__channel_id: channelId, order: "created_at.asc" }));
-    setMessages(data || []);
-  };
-
-  useEffect(() => {
-    loadChannels();
-    apiGet<Policy[]>("/api/policies")
-      .then((data) => setPolicies(data || []))
-      .catch(() => setPolicies([]));
-  }, []);
-
   // Seed an initial channel selection once the directory + channels are ready.
   useEffect(() => {
     if (loading || channels.length === 0 || activeId) return;
     const company = channels.find((c) => c.type === "company");
-    if (company) {
-      setActiveId(company.id);
-      loadMessages(company.id);
-    }
+    if (company) setActiveId(company.id);
   }, [loading, channels, activeId]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const openChannel = async (id: string) => {
+  const openChannel = (id: string) => {
     setActivePolicyId(null);
     setActiveId(id);
-    await loadMessages(id);
   };
 
   const openPolicy = (id: string) => {
@@ -92,15 +99,14 @@ export default function Chat() {
     await apiCreate("channels", channel);
     await apiCreate("channel_members", { channel_id: dmId, user_id: selfId });
     await apiCreate("channel_members", { channel_id: dmId, user_id: peerId });
+    queryClient.invalidateQueries({ queryKey: ["channels"], exact: false });
     return channel;
   };
 
   const openDm = async (peerId: string) => {
     const peer = byId[peerId];
     const channel = await getOrCreateDm(peerId, peer?.full_name || "Contact");
-    await loadChannels();
     setActiveId(channel.id);
-    await loadMessages(channel.id);
   };
 
   const activeChannel = channels.find((c) => c.id === activeId);
@@ -114,7 +120,7 @@ export default function Chat() {
     const text = draft.trim();
     await apiCreate("messages", { channel_id: activeId, sender_id: selfId, content: text, file_id: null });
     setDraft("");
-    await loadMessages(activeId);
+    queryClient.invalidateQueries({ queryKey: ["messages"], exact: false });
     setSending(false);
   };
 

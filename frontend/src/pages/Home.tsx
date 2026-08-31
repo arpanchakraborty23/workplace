@@ -1,5 +1,6 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useMemo } from "react";
 import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
@@ -32,50 +33,85 @@ export default function Home() {
   const { user, profile, isManager, isAdmin } = useAuth();
   const { today, checkIn, checkOut } = useAttendance();
   const { nameOf, people } = useDirectory();
+  const queryClient = useQueryClient();
 
-  const [tasks, setTasks] = useState<Tables<"tasks">[]>([]);
-  const [meetings, setMeetings] = useState<Tables<"meetings">[]>([]);
-  const [pending, setPending] = useState<Tables<"leave_requests">[]>([]);
-  const [balances, setBalances] = useState<Tables<"leave_balances">[]>([]);
-  const [presentToday, setPresentToday] = useState(0);
-  const [projects, setProjects] = useState<Tables<"projects">[]>([]);
-  const [myAttendance, setMyAttendance] = useState<Tables<"attendance">[]>([]);
-  const [recordings, setRecordings] = useState<Tables<"meetings">[]>([]);
+  const { data: tasks = [] } = useQuery<Tables<"tasks">[]>({
+    queryKey: ["tasks", "home"],
+    queryFn: async () => {
+      if (!user) return [];
+      const t = await apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user.id, neq__status: "done", order: "due_date.asc" }));
+      return (t as Tables<"tasks">[]) || [];
+    },
+    enabled: !!user,
+  });
 
-  const load = async () => {
-    if (!user) return;
-    const [t, m, p, b, a, pr, ah, rec] = await Promise.all([
-      apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user.id, neq__status: "done", order: "due_date.asc" })),
-      apiList<Tables<"meetings">>("meetings", buildQuery({ gte__scheduled_at: new Date().toISOString(), order: "scheduled_at.asc", limit: 5 })),
-      apiList<Tables<"leave_requests">>("leave_requests", buildQuery({ eq__status: "pending" })),
-      apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: user.id })),
-      apiList<Tables<"attendance">>("attendance", buildQuery({ eq__work_date: todayISO() })),
-      apiList<Tables<"projects">>("projects", buildQuery({ eq__status: "active" })),
-      apiList<Tables<"attendance">>("attendance", buildQuery({ eq__user_id: user.id, order: "work_date.desc", limit: 14 })),
-      apiList<Tables<"meetings">>("meetings", buildQuery({ neq__recording_url: "", order: "scheduled_at.desc", limit: 6 })),
-    ]);
-    setTasks((t as Tables<"tasks">[]) || []);
-    setMeetings((m as Tables<"meetings">[]) || []);
-    setBalances((b as Tables<"leave_balances">[]) || []);
-    setPresentToday((a as Tables<"attendance">[] | null)?.length || 0);
-    setProjects((pr as Tables<"projects">[]) || []);
-    setMyAttendance(((ah as Tables<"attendance">[]) || []).reverse());
-    setRecordings((rec as Tables<"meetings">[]) || []);
-    // Managers see only their direct reports' requests (+ admin fallback for no-manager reports).
-    const allPending = (p as Tables<"leave_requests">[]) || [];
-    if (isManager) {
+  const { data: meetings = [] } = useQuery<Tables<"meetings">[]>({
+    queryKey: ["meetings", "home-upcoming"],
+    queryFn: async () => {
+      const m = await apiList<Tables<"meetings">>("meetings", buildQuery({ gte__scheduled_at: new Date().toISOString(), order: "scheduled_at.asc", limit: 5 }));
+      return (m as Tables<"meetings">[]) || [];
+    },
+  });
+
+  const { data: allPending = [] } = useQuery<Tables<"leave_requests">[]>({
+    queryKey: ["leave_requests", "pending"],
+    queryFn: async () => {
+      const p = await apiList<Tables<"leave_requests">>("leave_requests", buildQuery({ eq__status: "pending" }));
+      return (p as Tables<"leave_requests">[]) || [];
+    },
+  });
+
+  const { data: balances = [] } = useQuery<Tables<"leave_balances">[]>({
+    queryKey: ["leave_balances", "mine"],
+    queryFn: async () => {
+      if (!user) return [];
+      const b = await apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: user.id }));
+      return (b as Tables<"leave_balances">[]) || [];
+    },
+    enabled: !!user,
+  });
+
+  const { data: presentToday = 0 } = useQuery<number>({
+    queryKey: ["attendance", "today-count"],
+    queryFn: async () => {
+      const a = await apiList<Tables<"attendance">>("attendance", buildQuery({ eq__work_date: todayISO() }));
+      return (a as Tables<"attendance">[] | null)?.length || 0;
+    },
+  });
+
+  const { data: projects = [] } = useQuery<Tables<"projects">[]>({
+    queryKey: ["projects", "home-active"],
+    queryFn: async () => {
+      const pr = await apiList<Tables<"projects">>("projects", buildQuery({ eq__status: "active" }));
+      return (pr as Tables<"projects">[]) || [];
+    },
+  });
+
+  const { data: myAttendance = [] } = useQuery<Tables<"attendance">[]>({
+    queryKey: ["attendance", "mine"],
+    queryFn: async () => {
+      if (!user) return [];
+      const ah = await apiList<Tables<"attendance">>("attendance", buildQuery({ eq__user_id: user.id, order: "work_date.desc", limit: 14 }));
+      return ((ah as Tables<"attendance">[]) || []).reverse();
+    },
+    enabled: !!user,
+  });
+
+  const { data: recordings = [] } = useQuery<Tables<"meetings">[]>({
+    queryKey: ["meetings", "recordings"],
+    queryFn: async () => {
+      const rec = await apiList<Tables<"meetings">>("meetings", buildQuery({ neq__recording_url: "", order: "scheduled_at.desc", limit: 6 }));
+      return (rec as Tables<"meetings">[]) || [];
+    },
+  });
+
+  const pending = useMemo(() => {
+    if (isManager && user) {
       const direct = new Set(people.filter((pe) => pe.manager_id === user.id).map((pe) => pe.user_id));
-      setPending(allPending.filter((r) => direct.has(r.user_id) || !people.find((pe) => pe.user_id === r.user_id)?.manager_id));
-    } else {
-      setPending(allPending);
+      return allPending.filter((r) => direct.has(r.user_id) || !people.find((pe) => pe.user_id === r.user_id)?.manager_id);
     }
-  };
-
-  useEffect(() => {
-    if (!user) return;
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+    return allPending;
+  }, [allPending, isManager, user, people]);
 
   const decide = async (r: Tables<"leave_requests">, status: "approved" | "rejected") => {
     if (!user || !isManager) return;
@@ -90,7 +126,8 @@ export default function Home() {
       return toast.error(err?.message || "Failed to update request");
     }
     toast.success(`Request ${status}`);
-    load();
+    queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
+    queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
   };
 
   const canApproveHome = (r: Tables<"leave_requests">) => {

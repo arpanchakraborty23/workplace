@@ -3,17 +3,17 @@
 Approval routing stays reporting-based: requests are approved by the requester's
 direct manager_id (team_lead/manager) with admin fallback for top-of-org.
 """
-import uuid
 from datetime import datetime
-from pydantic import BaseModel
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, and_
+from pydantic import BaseModel
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
+from app.core.events import event_bus
 from app.core.security import get_current_user
-from app.core.ist import now_ist
-from app.models.hr import LeaveRequest, LeaveType, LeaveBalance
+from app.db.session import get_db
+from app.models.hr import LeaveBalance, LeaveRequest, LeaveType
 
 router = APIRouter(prefix="/api/leaves", tags=["leaves"])
 
@@ -50,6 +50,7 @@ async def apply_leave(payload: ApplyPayload, db: AsyncSession = Depends(get_db),
         db.add(req)
         await db.commit()
         await db.refresh(req)
+        await event_bus.broadcast("leave_requests", "insert", str(req.id) or "")
         return req
 
     if not payload.leave_type_id:
@@ -93,10 +94,12 @@ async def apply_leave(payload: ApplyPayload, db: AsyncSession = Depends(get_db),
     db.add(req)
     await db.commit()
     await db.refresh(req)
+    await event_bus.broadcast("leave_requests", "insert", str(req.id) or "")
 
     # Notify the reporting person so they see it in approvals
     try:
         from sqlalchemy import select as sa_select
+
         from app.models.user import Profile
         from app.utils.notifications import create_notification
         me_prof = (await db.execute(sa_select(Profile).where(Profile.user_id == uid))).scalars().first()

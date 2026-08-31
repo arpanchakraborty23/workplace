@@ -1,13 +1,14 @@
 """Shared notification helper — pushes in-app + optional Resend email."""
 from __future__ import annotations
+
 import logging
-from typing import Optional
+
 from sqlalchemy import select as sa_select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.hr import Notification, NotificationPreference
 from app.models.user import Profile
-from app.core.config import settings
 
 logger = logging.getLogger("markom.notifications")
 

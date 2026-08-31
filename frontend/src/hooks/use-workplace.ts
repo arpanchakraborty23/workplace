@@ -1,24 +1,28 @@
-﻿import { useEffect, useState, useCallback } from "react";
+﻿import { useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, buildQuery } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
 
 export type Profile = Tables<"profiles">;
 
-/** Directory of all employee profiles + a lookup map by user_id. */
+/** Directory of all employee profiles + a lookup map by user_id. Shared
+ *  ["profiles"] query key means every consumer shares one cache entry that the
+ *  realtime SSE bridge invalidates when a profile changes. */
 export function useDirectory() {
-  const [people, setPeople] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const { data: people = [], isLoading } = useQuery<Profile[]>({
+    queryKey: ["profiles"],
+    queryFn: async () => {
+      const data = await apiList<Profile>("profiles", buildQuery({ order: "full_name.asc" }));
+      // Filter out blocked users — nobody should see them
+      return (data || []).filter((p: any) => !p.is_blocked);
+    },
+    staleTime: 10 * 60 * 1000,
+  });
 
-  const load = useCallback(async () => {
-    const data = await apiList<Profile>("profiles", buildQuery({ order: "full_name.asc" }));
-    // Filter out blocked users — nobody should see them
-    setPeople((data || []).filter((p: any) => !p.is_blocked));
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["profiles"], exact: false });
+  }, [queryClient]);
 
   const byId: Record<string, Profile> = Object.fromEntries(
     people.map((p) => [p.user_id, p])
@@ -27,7 +31,7 @@ export function useDirectory() {
   const nameOf = (id?: string | null) =>
     (id && byId[id]?.full_name) || (id ? "Unknown" : "Unassigned");
 
-  return { people, byId, nameOf, loading, reload: load };
+  return { people, byId, nameOf, loading: isLoading, reload: load };
 }
 
 export function initials(name?: string | null) {

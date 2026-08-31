@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
 
+from app.core.events import event_bus
+from app.core.security import get_current_user
 from app.db.session import get_db
-from app.core.security import get_current_user, require_roles
 from app.models.workplace import Channel, ChannelMember, Message
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -38,9 +39,7 @@ async def list_channels(db: AsyncSession = Depends(get_db), user=Depends(get_cur
     visible: list[Channel] = []
     for ch in all_channels:
         policy = VISIBILITY.get(ch.type, "member_only")
-        if policy == "all_authenticated":
-            visible.append(ch)
-        elif await _is_member(db, ch.id, uid):
+        if policy == "all_authenticated" or await _is_member(db, ch.id, uid):
             visible.append(ch)
         # admin does NOT bypass — privacy enforced (no role check here)
     return visible
@@ -60,6 +59,7 @@ async def create_channel(payload: CreateChannelRequest, db: AsyncSession = Depen
         for mid in ids:
             db.add(ChannelMember(channel_id=dm_id, user_id=mid))
         await db.commit()
+        await event_bus.broadcast("channels", "insert", str(ch.id) or "")
         return ch
     # Project/company channels — creator must be member; admin still must be member
     ch_id = f"{payload.type}:{payload.name}:{uid}" if payload.type != "company" else payload.name or "General"
@@ -70,6 +70,7 @@ async def create_channel(payload: CreateChannelRequest, db: AsyncSession = Depen
         if mid != uid:
             db.add(ChannelMember(channel_id=ch_id, user_id=mid))
     await db.commit()
+    await event_bus.broadcast("channels", "insert", str(ch.id) or "")
     return ch
 
 @router.get("/channels/{channel_id}/messages")
@@ -92,6 +93,7 @@ async def send_message(payload: SendMessageRequest, db: AsyncSession = Depends(g
     db.add(msg)
     await db.commit()
     await db.refresh(msg)
+    await event_bus.broadcast("messages", "insert", str(msg.id) or "", {"channel_id": payload.channel_id})
     return msg
 
 @router.post("/channels/{channel_id}/members")
@@ -102,4 +104,5 @@ async def add_member(channel_id: str, user_id: str, db: AsyncSession = Depends(g
         return {"ok": True}
     db.add(ChannelMember(channel_id=channel_id, user_id=user_id))
     await db.commit()
+    await event_bus.broadcast("channels", "insert", channel_id)
     return {"ok": True}

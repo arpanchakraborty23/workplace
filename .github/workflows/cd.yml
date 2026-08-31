@@ -10,11 +10,12 @@ on:
 env:
   REGION: asia-south1
   REPOSITORY: cloud-run
-  IMAGE_NAME: my-api
+  SERVICE_NAME: my-api
 
 jobs:
   build:
     name: Build & Security
+
     if: >
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push'
@@ -31,41 +32,15 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
-      - name: Build Docker image
-        run: |
-          docker build \
-            --pull \
-            -f backend/Dockerfile \
-            -t my-api:${{ github.event.workflow_run.head_sha }} \
-            backend
-
-      - name: Check image size
-        run: |
-          IMAGE="my-api:${{ github.event.workflow_run.head_sha }}"
-
-          SIZE=$(docker image inspect "$IMAGE" --format='{{.Size}}')
-          SIZE_MB=$((SIZE / 1024 / 1024))
-
-          echo "Image size: ${SIZE_MB} MB"
-
-          MAX_SIZE_MB=1000
-
-          if [ "$SIZE_MB" -gt "$MAX_SIZE_MB" ]; then
-            echo "::error::Image size ${SIZE_MB} MB exceeds ${MAX_SIZE_MB} MB"
-            exit 1
-          fi
-
-      - name: Scan image
-        uses: aquasecurity/trivy-action@<PINNED_VERSION>
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
         with:
-          image-ref: my-api:${{ github.event.workflow_run.head_sha }}
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: 1
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
 
-      # GCP authentication goes here
-      # Workload Identity Federation
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v3
 
       - name: Configure Docker
         run: |
@@ -73,16 +48,12 @@ jobs:
             ${{ env.REGION }}-docker.pkg.dev \
             --quiet
 
-      - name: Tag image
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.3
+
+      - name: Run CD
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
         run: |
-          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ github.event.workflow_run.head_sha }}"
-
-          docker tag \
-            my-api:${{ github.event.workflow_run.head_sha }} \
-            "$IMAGE"
-
-          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
-
-      - name: Push image
-        run: |
-          docker push "$IMAGE"
+          bash scripts/cd.sh

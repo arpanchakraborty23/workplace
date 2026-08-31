@@ -1,17 +1,18 @@
 import uuid
-from datetime import datetime, timedelta
-from pydantic import BaseModel
-from app.core.ist import now_ist, IST
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, and_, or_
+from pydantic import BaseModel
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
+from app.core.events import event_bus
+from app.core.ist import now_ist
 from app.core.security import get_current_user
-from app.models.workplace import Meeting, MeetingAttendee
-from app.models.hr import LeaveRequest, Attendance
+from app.db.session import get_db
+from app.models.hr import Attendance, LeaveRequest
 from app.models.project import Project
-from app.models.hr import LeaveType
+from app.models.workplace import Meeting, MeetingAttendee
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
@@ -89,6 +90,7 @@ async def create_meeting(payload: MeetingCreate, db: AsyncSession = Depends(get_
         )
     await db.commit()
     await db.refresh(meeting)
+    await event_bus.broadcast("meetings", "insert", str(meeting.id) or "")
     return meeting
 
 @router.post("/calls/direct", status_code=201)
@@ -139,6 +141,7 @@ async def direct_call(payload: DirectCallRequest, db: AsyncSession = Depends(get
         )
     await db.commit()
     await db.refresh(meeting)
+    await event_bus.broadcast("meetings", "insert", str(meeting.id) or "")
     return {"meeting_id": meeting.id, "room": room, "title": payload.title or ""}
 
 @router.get("/meetings")
@@ -235,6 +238,7 @@ async def end_meeting(meeting_id: str, db: AsyncSession = Depends(get_db), user=
             except:
                 pass
     await db.commit()
+    await event_bus.broadcast("meetings", "update", meeting_id)
     return {"ok": True, "meeting_id": meeting_id}
 
 @router.get("/meetings/{meeting_id}/attendance")
@@ -251,13 +255,15 @@ async def attendance_report(meeting_id: str, db: AsyncSession = Depends(get_db),
 # ---- Guest ask-to-join lobby — host side ----
 from pydantic import BaseModel as _BM
 
+
 class KnockDecision(_BM):
     decision: str  # admitted | denied
 
 @router.get("/meetings/{room}/knocks")
 async def list_knocks(room: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    from app.models.workplace import MeetingKnock
     from datetime import datetime
+
+    from app.models.workplace import MeetingKnock
     # Lazy-expire stale pendings so the host never sees ghosts
     rows = (await db.execute(select(MeetingKnock).where(MeetingKnock.meeting_link == room, MeetingKnock.status == "pending"))).scalars().all()
     now = datetime.utcnow()
@@ -273,8 +279,8 @@ async def list_knocks(room: str, db: AsyncSession = Depends(get_db), user=Depend
 
 @router.post("/knocks/{knock_id}/decide")
 async def decide_knock(knock_id: str, payload: KnockDecision, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    from app.models.workplace import MeetingKnock
     from app.core.ist import now_ist
+    from app.models.workplace import MeetingKnock
     k = (await db.execute(select(MeetingKnock).where(MeetingKnock.id == knock_id))).scalars().first()
     if not k:
         raise HTTPException(status_code=404, detail="Unknown knock")
@@ -331,6 +337,7 @@ async def create_event(payload: EventCreate, db: AsyncSession = Depends(get_db),
     db.add(ev)
     await db.commit()
     await db.refresh(ev)
+    await event_bus.broadcast("calendar_events", "insert", str(ev.id) or "")
     return {"id": ev.id, "title": ev.title, "event_date": ev.event_date, "time": ev.time, "notes": ev.notes}
 
 
@@ -344,6 +351,7 @@ async def delete_event(event_id: str, db: AsyncSession = Depends(get_db), user=D
         raise HTTPException(status_code=403, detail="Only the owner can delete this event")
     await db.delete(ev)
     await db.commit()
+    await event_bus.broadcast("calendar_events", "delete", str(event_id) or "")
     return {"ok": True}
 
 
@@ -361,6 +369,7 @@ async def delete_meeting(meeting_id: str, db: AsyncSession = Depends(get_db), us
         await db.delete(k)
     await db.delete(mt)
     await db.commit()
+    await event_bus.broadcast("meetings", "delete", str(meeting_id) or "")
     return {"ok": True}
 
 from typing import Any

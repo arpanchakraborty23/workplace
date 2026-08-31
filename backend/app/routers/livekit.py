@@ -1,13 +1,16 @@
 import os
 from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.schemas.livekit import TokenRequest, TokenResponse
+
 from app.core.config import settings
-from app.core.security import get_current_user
+from app.core.events import event_bus
 from app.core.ist import IST
+from app.core.security import get_current_user
 from app.db.session import get_db
 from app.routers.storage import store_recording_from_url
+from app.schemas.livekit import TokenRequest, TokenResponse
 
 router = APIRouter(prefix="/api/livekit", tags=["livekit"])
 
@@ -61,6 +64,7 @@ async def get_token_get(room: str = "default-room", identity: str | None = None,
 
 # ---- Recording (RoomCompositeEgress) — dict-driven request models ----
 from pydantic import BaseModel
+
 
 class RecordingStartRequest(BaseModel):
     room_name: str
@@ -142,12 +146,17 @@ async def start_recording(payload: RecordingStartRequest, db: AsyncSession = Dep
         raise HTTPException(status_code=502, detail=f"Egress failed: {e}")
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
-        from sqlalchemy import select as sa_select, update as sa_update
+        from sqlalchemy import update as sa_update
+
         from app.models.workplace import Meeting
         await db.execute(sa_update(Meeting).where(Meeting.meeting_link == room).values(recording_url=f"egress:{info.egress_id}"))
         await db.commit()
     except Exception:
         await db.rollback()
+    try:
+        await event_bus.broadcast("meetings", "update", "")
+    except Exception:
+        pass
     return {"egress_id": info.egress_id, "room": room}
 
 
@@ -182,17 +191,24 @@ async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depen
     # Persist final recording url on any meeting row pointing at this egress
     try:
         from sqlalchemy import update as sa_update
+
         from app.models.workplace import Meeting
-        await db.execute(sa_update(Meeting).where(Meeting.recording_url == f"egress:{payload.egress_id}").values(recording_url=url))
+        result = await db.execute(sa_update(Meeting).where(Meeting.recording_url == f"egress:{payload.egress_id}").values(recording_url=url))
         await db.commit()
     except Exception:
+        result = None
         await db.rollback()
+    try:
+        if result is not None and result.rowcount and result.rowcount > 0:
+            await event_bus.broadcast("meetings", "update", "")
+    except Exception:
+        pass
     return {"status": getattr(info, "status", ""), "url": url, "stored_path": stored_path}
 
 
 # ---- Guest ask-to-join lobby — public endpoints (no auth) ----
 import re as _re
-from datetime import timedelta
+
 from fastapi import Request
 
 KNOCK_TTL_SEC = 300  # pending knock expires after 5 minutes
@@ -250,6 +266,7 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
     from sqlalchemy import select as sa_select
+
     from app.models.workplace import Meeting
     mt = (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
     if not mt or mt.status == "ended":
@@ -267,9 +284,8 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/guest/knock/{knock_id}")
 async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
-    from datetime import datetime as _dt
-    from app.core.ist import now_ist as _now
     from sqlalchemy import select as sa_select
+
     from app.models.workplace import MeetingKnock
     k = (await db.execute(sa_select(MeetingKnock).where(MeetingKnock.id == knock_id))).scalars().first()
     if not k:

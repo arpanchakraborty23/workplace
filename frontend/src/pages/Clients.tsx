@@ -1,5 +1,6 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { PageShell, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
@@ -19,33 +20,45 @@ type Client = Tables<"clients">;
 
 export default function Clients() {
   const { isManager } = useAuth();
-  const [clients, setClients] = useState<Client[]>([]);
-  const [counts, setCounts] = useState<Record<string, { total: number; active: number }>>({});
-  const [projectsByClient, setProjectsByClient] = useState<Record<string, { id: string; name: string; status: string }[]>>({});
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", contact_person: "", contact_email: "", phone: "", industry: "", address: "", status: "active", notes: "", logo_url: "" });
 
-  const load = async () => {
-    const [c, p] = await Promise.all([
-      apiList<Client>("clients", buildQuery({ order: "name.asc" })),
-      apiList<Tables<"projects">>("projects"),
-    ]);
-    setClients(c || []);
+  const { data: clients = [] } = useQuery<Client[]>({
+    queryKey: ["clients"],
+    queryFn: async () => {
+      const c = await apiList<Client>("clients", buildQuery({ order: "name.asc" }));
+      return c || [];
+    },
+  });
+
+  const { data: allProjects = [] } = useQuery<Tables<"projects">[]>({
+    queryKey: ["projects"],
+    queryFn: async () => {
+      return (await apiList<Tables<"projects">>("projects")) || [];
+    },
+  });
+
+  const counts = useMemo(() => {
     const m: Record<string, { total: number; active: number }> = {};
-    const byClient: Record<string, { id: string; name: string; status: string }[]> = {};
-    (p || []).forEach((row) => {
+    allProjects.forEach((row) => {
       if (!row.client_id) return;
       m[row.client_id] = m[row.client_id] || { total: 0, active: 0 };
       m[row.client_id].total += 1;
       if (row.status === "active") m[row.client_id].active += 1;
+    });
+    return m;
+  }, [allProjects]);
+
+  const projectsByClient = useMemo(() => {
+    const byClient: Record<string, { id: string; name: string; status: string }[]> = {};
+    allProjects.forEach((row) => {
+      if (!row.client_id) return;
       (byClient[row.client_id] = byClient[row.client_id] || []).push({ id: row.id, name: row.name, status: row.status });
     });
-    setCounts(m);
-    setProjectsByClient(byClient);
-  };
-
-  useEffect(() => { load(); }, []);
+    return byClient;
+  }, [allProjects]);
 
   const onLogoFile = (file: File | undefined) => {
     if (!file) return;
@@ -70,7 +83,7 @@ export default function Clients() {
     toast.success("Client added");
     setOpen(false);
     setForm({ name: "", contact_person: "", contact_email: "", phone: "", industry: "", address: "", status: "active", notes: "", logo_url: "" });
-    load();
+    queryClient.invalidateQueries({ queryKey: ["clients"], exact: false });
   };
 
   const filtered = useMemo(() => {

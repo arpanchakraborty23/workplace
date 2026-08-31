@@ -1,12 +1,14 @@
 from typing import Any
-from pydantic import BaseModel
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
-from app.core.security import get_current_user
+from app.core.events import event_bus
 from app.core.roles import ROLES, normalize_role
+from app.core.security import get_current_user
+from app.db.session import get_db
 from app.models.user import Profile, UserRole
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
@@ -129,6 +131,7 @@ async def update_employee(user_id: str, payload: EmployeeUpdate, db: AsyncSessio
 
     await db.commit()
     await db.refresh(p)
+    await event_bus.broadcast("profiles", "update", str(user_id) or "")
     r_final = (await db.execute(select(UserRole).where(UserRole.user_id == user_id))).scalars().first()
     return {
         "user_id": p.user_id,

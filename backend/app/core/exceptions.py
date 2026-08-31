@@ -1,4 +1,3 @@
-import sys
 from typing import Any
 
 
@@ -7,9 +6,7 @@ def error_message_detail(error, error_detail: Any):
 
     file_name = exc_tb.tb_frame.f_code.co_filename
 
-    error_message = "Error occurred python script name [{0}] line number [{1}] error message [{2}]".format(
-        file_name, exc_tb.tb_lineno, str(error)
-    )
+    error_message = f"Error occurred python script name [{file_name}] line number [{exc_tb.tb_lineno}] error message [{error!s}]"
 
     return error_message
 

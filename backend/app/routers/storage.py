@@ -1,9 +1,10 @@
-import os
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Form, Query
-from app.core.security import get_current_user
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+
 from app.core.config import settings
+from app.core.security import get_current_user
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
@@ -90,6 +91,7 @@ async def remove(bucket: str, paths: list[str] = Query(...), user=Depends(get_cu
 
 # ---- Meeting-recordings: land in the single shared bucket (recordings/...) ----
 import urllib.request as _urllib
+
 
 def store_recording_from_url(src_url: str, room: str) -> dict:
     """Download a finished egress recording and persist it into the shared bucket

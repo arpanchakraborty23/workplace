@@ -1,10 +1,9 @@
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
-from jose import jwt, JWTError
-from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jose import JWTError, jwt
+from passlib.context import CryptContext
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -22,17 +21,17 @@ def verify_password(plain: str, hashed: str) -> bool:
     return pwd_ctx.verify(plain, hashed)
 
 def create_access_token(sub: str, role: str = "user") -> str:
-    exp = datetime.now(timezone.utc) + timedelta(seconds=settings.jwt_expiry)
+    exp = datetime.now(UTC) + timedelta(seconds=settings.jwt_expiry)
     return jwt.encode({"sub": sub, "role": role, "exp": exp}, settings.jwt_secret, algorithm=ALGO)
 
-def decode_token(token: str) -> Optional[dict]:
+def decode_token(token: str) -> dict | None:
     try:
         return jwt.decode(token, settings.jwt_secret, algorithms=[ALGO])
     except JWTError:
         return None
 
 async def get_current_user(
-    cred: Optional[HTTPAuthorizationCredentials] = Depends(bearer),
+    cred: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: AsyncSession = Depends(get_db),
 ):
     if not cred or not cred.credentials:
@@ -44,6 +43,7 @@ async def get_current_user(
 
     # Lazy import to avoid circular
     from sqlalchemy import select
+
     from app.models.user import Profile, UserRole
 
     res = await db.execute(select(Profile).where(Profile.user_id == user_id))

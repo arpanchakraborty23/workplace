@@ -1,12 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, delete
-from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
+from app.core.roles import (
+    DEFAULT_PERMISSIONS,
+    PAGE_KEYS,
+    ROLES,
+    normalize_role,
+    resolve_permissions,
+)
 from app.core.security import get_current_user, require_roles
-from app.core.roles import ROLES, PAGE_KEYS, DEFAULT_PERMISSIONS, resolve_permissions, normalize_role
-from app.models.user import Profile, UserRole, RolePermission, UserPermission
+from app.db.session import get_db
+from app.models.user import Profile, RolePermission, UserPermission, UserRole
 
 router = APIRouter(prefix="/api", tags=["profiles"])
 
@@ -51,6 +57,7 @@ async def update_profile(user_id: str, payload: ProfileUpdate, db: AsyncSession 
         setattr(p, k, v)
     await db.commit()
     await db.refresh(p)
+    await event_bus.broadcast("profiles", "update", str(user_id) or "")
     return p
 
 @router.get("/user_roles")
@@ -74,6 +81,7 @@ async def update_role(user_id: str, payload: RoleUpdate, db: AsyncSession = Depe
     else:
         r.role = payload.role
     await db.commit()
+    await event_bus.broadcast("profiles", "update", str(user_id) or "")
     return {"user_id": user_id, "role": r.role}
 
 # ---------------------------------------------------------------------------

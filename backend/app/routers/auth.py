@@ -1,15 +1,16 @@
 import uuid
-from pydantic import BaseModel, EmailStr
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
-from app.models.user import Profile, UserRole, UserAccount
-from app.schemas.auth import SignUpRequest, SignInRequest, AuthResponse, AuthUser
-from app.core.security import hash_password, verify_password, create_access_token, get_current_user
 from app.core.config import settings
 from app.core.roles import ROLES
+from app.core.security import create_access_token, get_current_user, hash_password, verify_password
+from app.db.session import get_db
+from app.models.user import Profile, UserAccount, UserRole
+from app.schemas.auth import AuthResponse, AuthUser, SignInRequest, SignUpRequest
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -138,7 +139,8 @@ async def reset_password(payload: ResetRequest, db: AsyncSession = Depends(get_d
     acc = (await db.execute(select(UserAccount).where(UserAccount.email == target_email))).scalars().first()
     if not acc:
         raise HTTPException(status_code=404, detail="User not found")
-    import secrets, string
+    import secrets
+    import string
     new_pw = payload.new_password or "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(10))
     acc.password_hash = hash_password(new_pw)
     prof = (await db.execute(select(Profile).where(Profile.user_id == acc.user_id))).scalars().first()

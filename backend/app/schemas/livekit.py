@@ -1,5 +1,7 @@
 from typing import Any
+
 from pydantic import BaseModel
+
 
 class TokenRequest(BaseModel):
     room_name: str | None = None

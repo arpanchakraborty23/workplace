@@ -1,30 +1,63 @@
 """Generic CRUD router using dict-driven dispatch — no if/else chains.
 Provides PostgREST-like query params for the frontend adapter.
 """
-import sys
 import logging
+import sys
 from typing import Any
-from fastapi import APIRouter, Depends, Query, HTTPException
-from sqlalchemy import select, asc, desc, delete as sa_delete, or_
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import asc, desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_db
-from app.core.security import get_current_user, require_roles
-from app.core.roles import normalize_role, is_privileged, TEAM_LEAD_BLOCKED_TABLES, EMPLOYEE_BLOCKED_TABLES, ADMIN_ONLY_WRITE_TABLES
-from app.db.base import Base
+from app.core.events import event_bus
 from app.core.exceptions import CustomException
+from app.core.roles import (
+    ADMIN_ONLY_WRITE_TABLES,
+    EMPLOYEE_BLOCKED_TABLES,
+    TEAM_LEAD_BLOCKED_TABLES,
+    normalize_role,
+)
+from app.core.security import get_current_user
+from app.db.session import get_db
 
 logger = logging.getLogger("markom")
 
 router = APIRouter(prefix="/api", tags=["generic"])
 
 # Dict maps table name -> model class
-from app.models.project import Client, Project, ProjectMember
-from app.models.task import Task, TaskChecklist, TaskComment, TaskUpdate, TaskCodeSnippet, TaskAssignee, TaskFile
-from app.models.workplace import WorkplaceFile, Channel, ChannelMember, Message, DailyLog, LogEntry, Issue, Meeting
-from app.models.hr import Attendance, LeaveType, LeaveBalance, LeaveRequest, CompanySettings, Notification, NotificationPreference, CompanyHoliday
-from app.models.user import Profile, UserRole
 from app.models.audit import AuditLog
+from app.models.hr import (
+    Attendance,
+    CompanyHoliday,
+    CompanySettings,
+    LeaveBalance,
+    LeaveRequest,
+    LeaveType,
+    Notification,
+    NotificationPreference,
+)
+from app.models.project import Client, Project, ProjectMember
+from app.models.task import (
+    Task,
+    TaskAssignee,
+    TaskChecklist,
+    TaskCodeSnippet,
+    TaskComment,
+    TaskFile,
+    TaskUpdate,
+)
+from app.models.user import Profile, UserRole
+from app.models.workplace import (
+    Channel,
+    ChannelMember,
+    DailyLog,
+    Issue,
+    LogEntry,
+    Meeting,
+    Message,
+    WorkplaceFile,
+)
+
 
 def _audit(request: Request, user: dict, action: str, entity_type: str, entity_id: str | None, details: dict | None = None):
     import json
@@ -125,6 +158,7 @@ def _apply_filters(stmt, model, params: dict):
 
 from fastapi import Request
 
+
 @router.get("/g/{table}")
 async def generic_list(table: str, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     try:
@@ -169,7 +203,7 @@ async def generic_list(table: str, request: Request, db: AsyncSession = Depends(
             if allowed:
                 stmt = stmt.where(model.id.in_(allowed))
             else:
-                stmt = stmt.where(model.id == None)  # noqa: E711 always-empty
+                stmt = stmt.where(model.id == None)
         elif table == "task_assignees" and not is_manager:
             stmt = stmt.where(model.user_id == user.get("user_id"))
         q = dict(request.query_params)
@@ -189,7 +223,6 @@ async def generic_list(table: str, request: Request, db: AsyncSession = Depends(
                 stmt = stmt.limit(int(limit))
             except Exception as e:
                 logger.warning(CustomException(e, sys))
-                pass
         res = await db.execute(stmt)
         rows = res.scalars().all()
         if single == "true":
@@ -259,6 +292,8 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
         await db.commit()
         await db.refresh(obj)
         logger.info(f"[AUDIT] {user.get('user_id')} {audit_action} {table} id={getattr(obj,'id',None)}")
+        if table != "audit_logs":
+            await event_bus.broadcast(table, "insert", str(getattr(obj, "id", "")) or "")
         return obj
     except HTTPException:
         raise
@@ -312,6 +347,9 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
             logger.warning(CustomException(ae, sys))
         await db.commit()
         logger.info(f"[AUDIT] {user.get('user_id')} update {table} count={len(rows)} filter={q}")
+        if table != "audit_logs":
+            for obj in rows:
+                await event_bus.broadcast(table, "update", str(getattr(obj, "id", "")) or "")
         return rows[0] if len(rows)==1 else rows
     except HTTPException:
         raise
@@ -350,6 +388,8 @@ async def generic_delete(table: str, request: Request, db: AsyncSession = Depend
             await db.delete(obj)
         await db.commit()
         logger.info(f"[AUDIT] {user.get('user_id')} delete {table} count={len(rows)}")
+        if table != "audit_logs":
+            await event_bus.broadcast(table, "delete", "")
         return {"deleted": len(rows)}
     except HTTPException:
         raise

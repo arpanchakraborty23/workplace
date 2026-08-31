@@ -1,9 +1,12 @@
 import uuid
 from datetime import datetime
+
+from sqlalchemy import DateTime, Float, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import String, DateTime, Text, Float
-from app.db.base import Base
+
 from app.core.ist import now_ist
+from app.db.base import Base
+
 
 class Client(Base):
     __tablename__ = "clients"

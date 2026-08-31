@@ -3,18 +3,33 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.exceptions import RequestValidationError
 
-from app.core.config import settings
-from app.routers import auth, profiles, livekit, chat, storage, rpc, generic, employees, meetings, audit, leaves, policies
-from app.db.base import Base
-from app.db.session import engine, async_session
-from app.core.exceptions import CustomException
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
 import app.models  # noqa: ensure all models registered on Base.metadata
+from app.core.config import settings
+from app.core.exceptions import CustomException
+from app.db.base import Base
+from app.db.session import async_session, engine
+from app.routers import (
+    audit,
+    auth,
+    chat,
+    employees,
+    events,
+    generic,
+    leaves,
+    livekit,
+    meetings,
+    policies,
+    profiles,
+    rpc,
+    storage,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -40,7 +55,9 @@ async def lifespan(app: FastAPI):
         logger.info("startup: database tables ready (incl. audit_logs)")
         # Idempotent default leave types — Casual 12 / Sick 12 per year (admin-editable in Settings)
         try:
-            from sqlalchemy import select as _select, func as _func
+            from sqlalchemy import func as _func
+            from sqlalchemy import select as _select
+
             from app.models.hr import LeaveType
             async with async_session() as s:
                 n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
@@ -53,8 +70,12 @@ async def lifespan(app: FastAPI):
             logger.warning(f"leave type seed skipped: {se}")
         # Idempotent default role_permissions — full default matrix (admin-editable in Settings)
         try:
-            from sqlalchemy import select as _select, func as _func
-            from app.core.roles import ROLES as _ROLES, PAGE_KEYS as _PAGE_KEYS, DEFAULT_PERMISSIONS as _DEFAULTS
+            from sqlalchemy import func as _func
+            from sqlalchemy import select as _select
+
+            from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
+            from app.core.roles import PAGE_KEYS as _PAGE_KEYS
+            from app.core.roles import ROLES as _ROLES
             from app.models.user import RolePermission as _RolePermission
             async with async_session() as s:
                 n = (await s.execute(_select(_func.count()).select_from(_RolePermission))).scalar() or 0
@@ -126,6 +147,7 @@ ROUTERS: dict[str, object] = {
     "generic": generic.router,
     "audit": audit.router,
     "policies": policies.router,
+    "events": events.router,
 }
 
 for r in ROUTERS.values():
