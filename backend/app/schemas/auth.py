@@ -6,14 +6,17 @@ class SignUpRequest(BaseModel):
     password: str
     full_name: str | None = None
 
+
 class SignInRequest(BaseModel):
     email: EmailStr
     password: str
+
 
 class AuthUser(BaseModel):
     id: str
     email: str
     full_name: str | None = None
+
 
 class AuthResponse(BaseModel):
     user: AuthUser

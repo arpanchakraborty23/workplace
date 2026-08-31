@@ -26,7 +26,9 @@ class EventBus:
     def unsubscribe(self, sid: str) -> None:
         self._subscribers.pop(sid, None)
 
-    async def broadcast(self, table: str, op: str, row_id: str = "", extra: dict[str, Any] | None = None) -> None:
+    async def broadcast(
+        self, table: str, op: str, row_id: str = "", extra: dict[str, Any] | None = None
+    ) -> None:
         """Publish a table change to every connected SSE client."""
         payload: dict[str, Any] = {"table": table, "op": op, "id": row_id}
         if extra:

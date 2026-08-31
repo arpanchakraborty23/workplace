@@ -17,6 +17,7 @@ router = APIRouter(prefix="/api/livekit", tags=["livekit"])
 # Dict-driven grant builder — no if/else chain, uses dict mapping
 GRANT_DEFAULTS: dict = {"room_join": True, "can_publish": True, "can_subscribe": True}
 
+
 @router.post("/token", response_model=TokenResponse)
 async def get_token(payload: TokenRequest, user=Depends(get_current_user)):
     # Privacy: token is user-scoped; admin cannot request token for other identity without being in room
@@ -30,7 +31,9 @@ async def get_token(payload: TokenRequest, user=Depends(get_current_user)):
     try:
         from livekit import api as lk_api
     except ImportError:
-        raise HTTPException(status_code=500, detail="livekit-api not installed; run uv add livekit-api")
+        raise HTTPException(
+            status_code=500, detail="livekit-api not installed; run uv add livekit-api"
+        )
 
     room = payload.room_name or "default-room"
     identity = payload.participant_identity or user["user_id"]
@@ -44,8 +47,18 @@ async def get_token(payload: TokenRequest, user=Depends(get_current_user)):
         if user["user_id"] not in allowed_ids:
             raise HTTPException(status_code=403, detail="Not a participant of this DM room")
 
-    token = lk_api.AccessToken(api_key, api_secret).with_identity(identity).with_name(name).with_grants(
-        lk_api.VideoGrants(room_join=GRANT_DEFAULTS["room_join"], room=room, can_publish=GRANT_DEFAULTS["can_publish"], can_subscribe=GRANT_DEFAULTS["can_subscribe"])
+    token = (
+        lk_api.AccessToken(api_key, api_secret)
+        .with_identity(identity)
+        .with_name(name)
+        .with_grants(
+            lk_api.VideoGrants(
+                room_join=GRANT_DEFAULTS["room_join"],
+                room=room,
+                can_publish=GRANT_DEFAULTS["can_publish"],
+                can_subscribe=GRANT_DEFAULTS["can_subscribe"],
+            )
+        )
     )
     if payload.participant_metadata:
         token = token.with_metadata(payload.participant_metadata)
@@ -57,9 +70,17 @@ async def get_token(payload: TokenRequest, user=Depends(get_current_user)):
     jwt = token.to_jwt()
     return TokenResponse(server_url=server_url, participant_token=jwt, room=room, identity=identity)
 
+
 @router.get("/token", response_model=TokenResponse)
-async def get_token_get(room: str = "default-room", identity: str | None = None, name: str | None = None, user=Depends(get_current_user)):
-    return await get_token(TokenRequest(room_name=room, participant_identity=identity, participant_name=name), user)
+async def get_token_get(
+    room: str = "default-room",
+    identity: str | None = None,
+    name: str | None = None,
+    user=Depends(get_current_user),
+):
+    return await get_token(
+        TokenRequest(room_name=room, participant_identity=identity, participant_name=name), user
+    )
 
 
 # ---- Recording (RoomCompositeEgress) — dict-driven request models ----
@@ -69,6 +90,7 @@ from pydantic import BaseModel
 class RecordingStartRequest(BaseModel):
     room_name: str
     layout: str = "grid"
+
 
 class RecordingStopRequest(BaseModel):
     egress_id: str
@@ -96,7 +118,9 @@ def _egress_client():
 def _gcp_credentials_json() -> str | None:
     """Return the service-account JSON (string) used for egress GCS uploads, or
     None if no credentials file is configured. Same file the storage layer uses."""
-    path = settings.google_application_credentials or os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+    path = settings.google_application_credentials or os.getenv(
+        "GOOGLE_APPLICATION_CREDENTIALS", ""
+    )
     if not path:
         return None
     try:
@@ -110,7 +134,11 @@ def _gcp_credentials_json() -> str | None:
 
 
 @router.post("/recording/start")
-async def start_recording(payload: RecordingStartRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def start_recording(
+    payload: RecordingStartRequest,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
     lk_api, client = _egress_client()
     room = payload.room_name or "default-room"
     stamp = int(datetime.now(tz=IST).timestamp())
@@ -149,7 +177,12 @@ async def start_recording(payload: RecordingStartRequest, db: AsyncSession = Dep
         from sqlalchemy import update as sa_update
 
         from app.models.workplace import Meeting
-        await db.execute(sa_update(Meeting).where(Meeting.meeting_link == room).values(recording_url=f"egress:{info.egress_id}"))
+
+        await db.execute(
+            sa_update(Meeting)
+            .where(Meeting.meeting_link == room)
+            .values(recording_url=f"egress:{info.egress_id}")
+        )
         await db.commit()
     except Exception:
         await db.rollback()
@@ -161,7 +194,11 @@ async def start_recording(payload: RecordingStartRequest, db: AsyncSession = Dep
 
 
 @router.post("/recording/stop")
-async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def stop_recording(
+    payload: RecordingStopRequest,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
     _lk_api, client = _egress_client()
     try:
         info = await client.stop_egress(payload.egress_id)
@@ -193,7 +230,12 @@ async def stop_recording(payload: RecordingStopRequest, db: AsyncSession = Depen
         from sqlalchemy import update as sa_update
 
         from app.models.workplace import Meeting
-        result = await db.execute(sa_update(Meeting).where(Meeting.recording_url == f"egress:{payload.egress_id}").values(recording_url=url))
+
+        result = await db.execute(
+            sa_update(Meeting)
+            .where(Meeting.recording_url == f"egress:{payload.egress_id}")
+            .values(recording_url=url)
+        )
         await db.commit()
     except Exception:
         result = None
@@ -214,8 +256,10 @@ from fastapi import Request
 KNOCK_TTL_SEC = 300  # pending knock expires after 5 minutes
 _guest_rate: dict[str, list[float]] = {}
 
+
 def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
     import time as _t
+
     now = _t.time()
     hits = [t for t in _guest_rate.get(ip, []) if now - t < window]
     if len(hits) >= limit:
@@ -224,6 +268,7 @@ def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
     hits.append(now)
     _guest_rate[ip] = hits
     return True
+
 
 def _mint_token(room: str, identity: str, name: str) -> str:
     """Issue a participant JWT — shared by member + guest flows."""
@@ -234,9 +279,15 @@ def _mint_token(room: str, identity: str, name: str) -> str:
     _, key, secret = _lk_creds()
     if not key or not secret:
         raise HTTPException(status_code=500, detail="LiveKit not configured")
-    return lk_api.AccessToken(key, secret).with_identity(identity).with_name(name).with_grants(
-        lk_api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True)
-    ).to_jwt()
+    return (
+        lk_api.AccessToken(key, secret)
+        .with_identity(identity)
+        .with_name(name)
+        .with_grants(
+            lk_api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True)
+        )
+        .to_jwt()
+    )
 
 
 class GuestKnockRequest(BaseModel):
@@ -245,7 +296,9 @@ class GuestKnockRequest(BaseModel):
 
 
 @router.post("/guest/knock", status_code=201)
-async def guest_knock(request: Request, payload: GuestKnockRequest, db: AsyncSession = Depends(get_db)):
+async def guest_knock(
+    request: Request, payload: GuestKnockRequest, db: AsyncSession = Depends(get_db)
+):
     ip = request.client.host if request.client else "unknown"
     if not _rate_ok(ip):
         raise HTTPException(status_code=429, detail="Too many requests — slow down")
@@ -254,6 +307,7 @@ async def guest_knock(request: Request, payload: GuestKnockRequest, db: AsyncSes
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
     from app.models.workplace import MeetingKnock
+
     k = MeetingKnock(meeting_link=room, guest_name=name)
     db.add(k)
     await db.commit()
@@ -268,14 +322,22 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     from sqlalchemy import select as sa_select
 
     from app.models.workplace import Meeting
-    mt = (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+
+    mt = (
+        (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+    )
     if not mt or mt.status == "ended":
         # Ad-hoc rooms are still joinable; expose minimal info either way
         return {"room": room, "title": "", "host": "", "status": "open"}
     host_name = ""
     try:
         from app.models.user import Profile
-        p = (await db.execute(sa_select(Profile).where(Profile.user_id == mt.created_by))).scalars().first()
+
+        p = (
+            (await db.execute(sa_select(Profile).where(Profile.user_id == mt.created_by)))
+            .scalars()
+            .first()
+        )
         host_name = p.full_name if p else ""
     except Exception:
         pass
@@ -287,11 +349,19 @@ async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
     from sqlalchemy import select as sa_select
 
     from app.models.workplace import MeetingKnock
-    k = (await db.execute(sa_select(MeetingKnock).where(MeetingKnock.id == knock_id))).scalars().first()
+
+    k = (
+        (await db.execute(sa_select(MeetingKnock).where(MeetingKnock.id == knock_id)))
+        .scalars()
+        .first()
+    )
     if not k:
         raise HTTPException(status_code=404, detail="Unknown knock")
     # Lazy expiry of stale pending knocks
-    if k.status == "pending" and (datetime.utcnow() - k.created_at.replace(tzinfo=None)).total_seconds() > KNOCK_TTL_SEC:
+    if (
+        k.status == "pending"
+        and (datetime.utcnow() - k.created_at.replace(tzinfo=None)).total_seconds() > KNOCK_TTL_SEC
+    ):
         k.status = "expired"
         await db.commit()
     out: dict = {"status": k.status}

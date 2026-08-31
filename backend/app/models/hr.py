@@ -21,6 +21,7 @@ class Attendance(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
+
 class LeaveType(Base):
     __tablename__ = "leave_types"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -28,6 +29,7 @@ class LeaveType(Base):
     default_annual_quota: Mapped[int] = mapped_column(Integer, default=11)
     is_paid: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+
 
 class LeaveBalance(Base):
     __tablename__ = "leave_balances"
@@ -39,6 +41,7 @@ class LeaveBalance(Base):
     year: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
+
 
 class LeaveRequest(Base):
     __tablename__ = "leave_requests"
@@ -56,6 +59,7 @@ class LeaveRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
+
 class CompanySettings(Base):
     __tablename__ = "company_settings"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -70,6 +74,7 @@ class CompanySettings(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
+
 class Notification(Base):
     __tablename__ = "notifications"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -80,6 +85,7 @@ class Notification(Base):
     link: Mapped[str] = mapped_column(String, default="")
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+
 
 class NotificationPreference(Base):
     __tablename__ = "notification_preferences"
@@ -99,6 +105,7 @@ class NotificationPreference(Base):
 
 class CompanyHoliday(Base):
     """Admin-defined company holiday — shown on everyone's calendar."""
+
     __tablename__ = "company_holidays"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String)

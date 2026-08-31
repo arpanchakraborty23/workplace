@@ -26,6 +26,7 @@ PREFIX_MAP: dict[str, str] = {
 
 LOCAL_FALLBACK = Path(__file__).resolve().parents[2] / "uploads"
 
+
 def _get_gcs_bucket(bucket_key: str):
     bucket_name = BUCKET_MAP.get(bucket_key)
     if not bucket_name:
@@ -33,6 +34,7 @@ def _get_gcs_bucket(bucket_key: str):
     # Try GCS; fallback to local
     try:
         from google.cloud import storage
+
         # Will use GOOGLE_APPLICATION_CREDENTIALS if set
         client = storage.Client(project=settings.gcp_project_id or None)
         return client.bucket(bucket_name), bucket_name, "gcs"
@@ -40,11 +42,18 @@ def _get_gcs_bucket(bucket_key: str):
         LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
         return LOCAL_FALLBACK, bucket_name, "local"
 
+
 def _prefix(bucket_key: str) -> str:
     return PREFIX_MAP.get(bucket_key, "files")
 
+
 @router.post("/{bucket}/upload")
-async def upload(bucket: str, file: UploadFile = File(...), path: str | None = Form(None), user=Depends(get_current_user)):
+async def upload(
+    bucket: str,
+    file: UploadFile = File(...),
+    path: str | None = Form(None),
+    user=Depends(get_current_user),
+):
     backend, _, mode = _get_gcs_bucket(bucket)
     prefix = _prefix(bucket)
     dest_path = path or f"{user['user_id']}/{uuid.uuid4().hex}-{file.filename}"
@@ -61,17 +70,20 @@ async def upload(bucket: str, file: UploadFile = File(...), path: str | None = F
         p.write_bytes(data)
     return {"path": dest_path, "fullPath": dest_path}
 
+
 @router.get("/{bucket}/signed-url")
 async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get_current_user)):
     backend, _bucket_name, mode = _get_gcs_bucket(bucket)
     if mode == "gcs":
         from google.cloud import storage  # noqa
+
         blob = backend.blob(path)
         url = blob.generate_signed_url(expiration=expires)
         return {"signedUrl": url, "publicUrl": url}
     else:
         # Local fallback: return file path as public url
         return {"signedUrl": f"/media/{path}", "publicUrl": f"/media/{path}"}
+
 
 @router.delete("/{bucket}")
 async def remove(bucket: str, paths: list[str] = Query(...), user=Depends(get_current_user)):
@@ -101,9 +113,11 @@ def store_recording_from_url(src_url: str, room: str) -> dict:
     meeting row; the frontend resolves it to a signed/media URL exactly like
     avatars and files."""
     import ssl as _ssl
+
     backend, _, mode = _get_gcs_bucket("recordings")
     stamp = int(uuid.uuid4().hex[:8], 16)
     from datetime import datetime as _dt
+
     safe_room = "".join(c if c.isalnum() or c in "-_" else "_" for c in room) or "meeting"
     dest = f"recordings/{safe_room}-{_dt.now().strftime('%Y%m%d-%H%M%S')}-{stamp}.mp4"
     ctx = _ssl.create_default_context()
@@ -116,4 +130,3 @@ def store_recording_from_url(src_url: str, room: str) -> dict:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
     return {"path": dest, "mode": mode, "size": len(data)}
-

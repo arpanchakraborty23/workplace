@@ -14,8 +14,12 @@ class AuditLog(Base):
     user_id: Mapped[str] = mapped_column(String, index=True)
     user_email: Mapped[str | None] = mapped_column(String, nullable=True)
     user_name: Mapped[str | None] = mapped_column(String, nullable=True)
-    action: Mapped[str] = mapped_column(String, index=True)  # create | update | delete | check_in | check_out
-    entity_type: Mapped[str] = mapped_column(String, index=True)  # attendance, tasks, projects, etc.
+    action: Mapped[str] = mapped_column(
+        String, index=True
+    )  # create | update | delete | check_in | check_out
+    entity_type: Mapped[str] = mapped_column(
+        String, index=True
+    )  # attendance, tasks, projects, etc.
     entity_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     details: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON string
     ip_address: Mapped[str | None] = mapped_column(String, nullable=True)

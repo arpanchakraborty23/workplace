@@ -26,14 +26,17 @@ class Profile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
+
 class UserRole(Base):
     __tablename__ = "user_roles"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(String, index=True)
     role: Mapped[str] = mapped_column(String)  # admin, manager, user, moderator
 
+
 class UserAccount(Base):
     """Auth accounts: separate from profiles; simple email+password."""
+
     __tablename__ = "user_accounts"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     email: Mapped[str] = mapped_column(String, unique=True, index=True)
@@ -41,17 +44,21 @@ class UserAccount(Base):
     user_id: Mapped[str] = mapped_column(String, unique=True)  # links to profiles.user_id
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
+
 class RolePermission(Base):
     """Admin-configurable per-role page permissions (defaults per role)."""
+
     __tablename__ = "role_permissions"
     __table_args__ = (UniqueConstraint("role", "page_key", name="uq_role_permission"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    role: Mapped[str] = mapped_column(String, index=True)      # admin / manager / team_lead / employee
+    role: Mapped[str] = mapped_column(String, index=True)  # admin / manager / team_lead / employee
     page_key: Mapped[str] = mapped_column(String, index=True)  # home / analytics / settings / ...
     granted: Mapped[bool] = mapped_column(default=True)
 
+
 class UserPermission(Base):
     """Per-user overrides layered on top of role permissions (admin grants)."""
+
     __tablename__ = "user_permissions"
     __table_args__ = (UniqueConstraint("user_id", "page_key", name="uq_user_permission"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))

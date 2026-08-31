@@ -1,6 +1,7 @@
 """Generic CRUD router using dict-driven dispatch — no if/else chains.
 Provides PostgREST-like query params for the frontend adapter.
 """
+
 import logging
 import sys
 from typing import Any
@@ -59,8 +60,16 @@ from app.models.workplace import (
 )
 
 
-def _audit(request: Request, user: dict, action: str, entity_type: str, entity_id: str | None, details: dict | None = None):
+def _audit(
+    request: Request,
+    user: dict,
+    action: str,
+    entity_type: str,
+    entity_id: str | None,
+    details: dict | None = None,
+):
     import json
+
     try:
         ip = request.client.host if request.client else None
     except Exception:
@@ -75,6 +84,7 @@ def _audit(request: Request, user: dict, action: str, entity_type: str, entity_i
         details=json.dumps(details, default=str) if details else None,
         ip_address=ip,
     )
+
 
 TABLE_MAP: dict[str, Any] = {
     "clients": Client,
@@ -110,6 +120,7 @@ TABLE_MAP: dict[str, Any] = {
 
 # Operator map — dict dispatch
 OP_MAP: dict[str, Any] = {}
+
 
 def _coerce(colattr, v):
     """Best-effort coercion of a query-string value to the column's Python type
@@ -156,11 +167,14 @@ def _apply_filters(stmt, model, params: dict):
             stmt = stmt.where(colattr <= _coerce(colattr, v))
     return stmt
 
+
 from fastapi import Request
 
 
 @router.get("/g/{table}")
-async def generic_list(table: str, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def generic_list(
+    table: str, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+):
     try:
         model = TABLE_MAP.get(table)
         if not model:
@@ -173,30 +187,58 @@ async def generic_list(table: str, request: Request, db: AsyncSession = Depends(
 
         # Employees cannot read projects/clients at all
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
-            raise HTTPException(status_code=403, detail="Forbidden: employees cannot access projects or clients")
+            raise HTTPException(
+                status_code=403, detail="Forbidden: employees cannot access projects or clients"
+            )
 
         # Team leads cannot read clients
         if table in TEAM_LEAD_BLOCKED_TABLES and team_lead:
-            raise HTTPException(status_code=403, detail="Forbidden: team leads cannot access clients")
+            raise HTTPException(
+                status_code=403, detail="Forbidden: team leads cannot access clients"
+            )
 
         # Non-managers (team leads and employees) only see projects they are
         # connected to: lead, creator, project member, or assigned via task_assignees.
         if table == "projects" and not is_manager:
             uid = user.get("user_id")
-            proj_ids = (await db.execute(
-                select(Project.id).where(or_(Project.lead_id == uid, Project.created_by == uid)).union_all(
-                    select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
+            proj_ids = (
+                (
+                    await db.execute(
+                        select(Project.id)
+                        .where(or_(Project.lead_id == uid, Project.created_by == uid))
+                        .union_all(
+                            select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
+                        )
+                    )
                 )
-            )).scalars().all()
+                .scalars()
+                .all()
+            )
             assignee_task_ids = []
             try:
-                assignee_task_ids = (await db.execute(select(TaskAssignee.task_id).where(TaskAssignee.user_id == uid))).scalars().all()
+                assignee_task_ids = (
+                    (
+                        await db.execute(
+                            select(TaskAssignee.task_id).where(TaskAssignee.user_id == uid)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
             except Exception:
                 assignee_task_ids = []
             task_proj_ids = []
             if assignee_task_ids:
                 try:
-                    task_proj_ids = (await db.execute(select(Task.project_id).where(Task.id.in_(assignee_task_ids)))).scalars().all()
+                    task_proj_ids = (
+                        (
+                            await db.execute(
+                                select(Task.project_id).where(Task.id.in_(assignee_task_ids))
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
                 except Exception:
                     task_proj_ids = []
             allowed = set(proj_ids) | set(task_proj_ids)
@@ -234,8 +276,15 @@ async def generic_list(table: str, request: Request, db: AsyncSession = Depends(
         logger.error(CustomException(e, sys))
         raise HTTPException(status_code=500, detail=str(CustomException(e, sys)))
 
+
 @router.post("/g/{table}")
-async def generic_insert(table: str, payload: dict, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def generic_insert(
+    table: str,
+    payload: dict,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
     try:
         model = TABLE_MAP.get(table)
         if not model:
@@ -255,15 +304,21 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
 
         # Employees cannot create projects/clients
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
-            raise HTTPException(status_code=403, detail="Forbidden: employees cannot create projects or clients")
+            raise HTTPException(
+                status_code=403, detail="Forbidden: employees cannot create projects or clients"
+            )
 
         # Team leads cannot create clients
         if table in TEAM_LEAD_BLOCKED_TABLES and team_lead:
-            raise HTTPException(status_code=403, detail="Forbidden: team leads cannot create clients")
+            raise HTTPException(
+                status_code=403, detail="Forbidden: team leads cannot create clients"
+            )
 
         # Only managers and admins can create projects (team leads/employees may still view/update their own)
         if table == "projects" and not is_manager:
-            raise HTTPException(status_code=403, detail="Forbidden: only managers and admins can create projects")
+            raise HTTPException(
+                status_code=403, detail="Forbidden: only managers and admins can create projects"
+            )
 
         auto_fields: dict[str, dict[str, str]] = {
             "tasks": {"created_by": user["user_id"]},
@@ -279,19 +334,33 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
             clean["assigned_to"] = user.get("user_id")
         if table == "task_assignees" and not is_manager:
             if clean.get("user_id") and clean.get("user_id") != user.get("user_id"):
-                raise HTTPException(status_code=403, detail="Employees can only assign tasks to themselves")
+                raise HTTPException(
+                    status_code=403, detail="Employees can only assign tasks to themselves"
+                )
             clean["user_id"] = user.get("user_id")
         obj = model(**clean)
         db.add(obj)
         await db.flush()
         try:
-            audit_action = "check_in" if table == "attendance" and clean.get("check_in") and not clean.get("check_out") else "check_out" if table == "attendance" and clean.get("check_out") else "create"
-            db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean}))
+            audit_action = (
+                "check_in"
+                if table == "attendance" and clean.get("check_in") and not clean.get("check_out")
+                else "check_out"
+                if table == "attendance" and clean.get("check_out")
+                else "create"
+            )
+            db.add(
+                _audit(
+                    request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean}
+                )
+            )
         except Exception as ae:
             logger.warning(CustomException(ae, sys))
         await db.commit()
         await db.refresh(obj)
-        logger.info(f"[AUDIT] {user.get('user_id')} {audit_action} {table} id={getattr(obj,'id',None)}")
+        logger.info(
+            f"[AUDIT] {user.get('user_id')} {audit_action} {table} id={getattr(obj, 'id', None)}"
+        )
         if table != "audit_logs":
             await event_bus.broadcast(table, "insert", str(getattr(obj, "id", "")) or "")
         return obj
@@ -302,8 +371,15 @@ async def generic_insert(table: str, payload: dict, request: Request, db: AsyncS
         logger.error(CustomException(e, sys))
         raise HTTPException(status_code=500, detail=str(CustomException(e, sys)))
 
+
 @router.patch("/g/{table}")
-async def generic_update(table: str, payload: dict, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def generic_update(
+    table: str,
+    payload: dict,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
     try:
         model = TABLE_MAP.get(table)
         if not model:
@@ -322,10 +398,15 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
         if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
             raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
         if table in ("projects", "clients") and not is_manager:
-            raise HTTPException(status_code=403, detail="Forbidden: only managers and admins can modify projects or clients")
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: only managers and admins can modify projects or clients",
+            )
 
         q = dict(request.query_params)
-        q.pop("single", None); q.pop("order", None); q.pop("limit", None)
+        q.pop("single", None)
+        q.pop("order", None)
+        q.pop("limit", None)
         stmt = select(model)
         stmt = _apply_filters(stmt, model, q)
         res = await db.execute(stmt)
@@ -338,9 +419,20 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
             for k, v in clean.items():
                 setattr(obj, k, v)
         try:
-            audit_action = "check_out" if table == "attendance" and "check_out" in clean else "update"
+            audit_action = (
+                "check_out" if table == "attendance" and "check_out" in clean else "update"
+            )
             for obj in rows:
-                db.add(_audit(request, user, audit_action, table, getattr(obj, "id", None), {"payload": clean, "filter": q}))
+                db.add(
+                    _audit(
+                        request,
+                        user,
+                        audit_action,
+                        table,
+                        getattr(obj, "id", None),
+                        {"payload": clean, "filter": q},
+                    )
+                )
         except Exception as ae:
             logger.warning(CustomException(ae, sys))
         await db.commit()
@@ -348,7 +440,7 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
         if table != "audit_logs":
             for obj in rows:
                 await event_bus.broadcast(table, "update", str(getattr(obj, "id", "")) or "")
-        return rows[0] if len(rows)==1 else rows
+        return rows[0] if len(rows) == 1 else rows
     except HTTPException:
         raise
     except Exception as e:
@@ -356,8 +448,11 @@ async def generic_update(table: str, payload: dict, request: Request, db: AsyncS
         logger.error(CustomException(e, sys))
         raise HTTPException(status_code=500, detail=str(CustomException(e, sys)))
 
+
 @router.delete("/g/{table}")
-async def generic_delete(table: str, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def generic_delete(
+    table: str, request: Request, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+):
     try:
         model = TABLE_MAP.get(table)
         if not model:
@@ -369,7 +464,10 @@ async def generic_delete(table: str, request: Request, db: AsyncSession = Depend
         if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
             raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
         if table in ("projects", "clients") and not is_manager:
-            raise HTTPException(status_code=403, detail="Forbidden: only managers and admins can delete projects or clients")
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: only managers and admins can delete projects or clients",
+            )
 
         q = dict(request.query_params)
         stmt = select(model)
@@ -378,7 +476,9 @@ async def generic_delete(table: str, request: Request, db: AsyncSession = Depend
         rows = res.scalars().all()
         for obj in rows:
             try:
-                db.add(_audit(request, user, "delete", table, getattr(obj, "id", None), {"filter": q}))
+                db.add(
+                    _audit(request, user, "delete", table, getattr(obj, "id", None), {"filter": q})
+                )
             except Exception as ae:
                 logger.warning(CustomException(ae, sys))
             await db.delete(obj)

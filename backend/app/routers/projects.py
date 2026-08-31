@@ -25,12 +25,18 @@ async def list_projects(
 ):
     """List projects respecting role gating (enforced by generic.py TABLE_MAP)."""
     from app.models.project import Project as _Project
+
     stmt = select(_Project)
     role = normalize_role(user.get("role"))
     if role == "team_lead" and not is_privileged(user.get("roles", [])):
         uid = user.get("user_id")
         subq = select(Project.id).where(
-            or_(Project.lead_id == uid, Project.id.in_(select(ProjectMember.project_id).where(ProjectMember.user_id == uid)))
+            or_(
+                Project.lead_id == uid,
+                Project.id.in_(
+                    select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
+                ),
+            )
         )
         stmt = stmt.where(Project.id.in_(subq))
     res = await db.execute(stmt)
@@ -49,19 +55,30 @@ async def projects_analytics(
     """
     role = normalize_role(user.get("role"))
     if not is_privileged(user.get("roles", [])) and role not in ("employee",):
-        raise HTTPException(status_code=403, detail="Forbidden: analytics require manager/team_lead/admin access")
+        raise HTTPException(
+            status_code=403, detail="Forbidden: analytics require manager/team_lead/admin access"
+        )
 
     uid = user.get("user_id")
 
     # ---- Determine which projects this user can see ----
     if role == "team_lead" and not is_privileged(user.get("roles", [])):
         my_project_ids = (
-            await db.execute(
-                select(Project.id).where(
-                    or_(Project.lead_id == uid, Project.id.in_(select(ProjectMember.project_id).where(ProjectMember.user_id == uid)))
+            (
+                await db.execute(
+                    select(Project.id).where(
+                        or_(
+                            Project.lead_id == uid,
+                            Project.id.in_(
+                                select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
+                            ),
+                        )
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     else:
         my_project_ids = (await db.execute(select(Project.id))).scalars().all()
 
@@ -90,47 +107,46 @@ async def projects_analytics(
     if role == "team_lead" and not is_privileged(user.get("roles", [])):
         task_total = (
             await db.execute(
-                select(func.count(Task.id)).select_from(Task).where(Task.project_id.in_(my_project_ids))
+                select(func.count(Task.id))
+                .select_from(Task)
+                .where(Task.project_id.in_(my_project_ids))
             )
         ).scalar_one()
     else:
         task_total = (await db.execute(select(func.count(Task.id)))).scalar_one()
 
     # Completed tasks (status='done')
-    completed_total = (
-        await db.execute(
-            select(func.count(Task.id)).select_from(Task).where(
-                and_(Task.project_id.in_(my_project_ids) if my_project_ids else true(),
-                     Task.status == "done")
+    completed_total = await db.execute(
+        select(func.count(Task.id))
+        .select_from(Task)
+        .where(
+            and_(
+                Task.project_id.in_(my_project_ids) if my_project_ids else true(),
+                Task.status == "done",
             )
-        ).scalar_one()
-    )
+        )
+    ).scalar_one()
 
     # Overdue tasks (due_date < now and not done)
     try:
-        overdue_total = (
-            await db.execute(
-                select(func.count(Task.id)).select_from(Task).where(
-                    and_(
-                        Task.project_id.in_(my_project_ids) if my_project_ids else true(),
-                        Task.due_date < now_ist(),
-                        Task.status != "done"
-                    )
+        overdue_total = await db.execute(
+            select(func.count(Task.id))
+            .select_from(Task)
+            .where(
+                and_(
+                    Task.project_id.in_(my_project_ids) if my_project_ids else true(),
+                    Task.due_date < now_ist(),
+                    Task.status != "done",
                 )
-            ).scalar_one()
-        )
+            )
+        ).scalar_one()
     except Exception:
         # Fallback: tasks with due_date in the past and not done
-        overdue_total = (
-            await db.execute(
-                select(func.count(Task.id)).select_from(Task).where(
-                    and_(
-                        Task.due_date < func.current_timestamp(),
-                        Task.status != "done"
-                    )
-                )
-            ).scalar_one()
-        )
+        overdue_total = await db.execute(
+            select(func.count(Task.id))
+            .select_from(Task)
+            .where(and_(Task.due_date < func.current_timestamp(), Task.status != "done"))
+        ).scalar_one()
 
     # ---- Chart data ----
     # Status distribution donut
@@ -168,9 +184,7 @@ async def projects_analytics(
                 Project.id,
                 Project.name,
                 func.count(Task.id).label("total"),
-                func.count(
-                    case((Task.status == "done", 1))
-                ).label("done"),
+                func.count(case((Task.status == "done", 1))).label("done"),
             )
             .outerjoin(Task, Task.project_id == Project.id)
             .where(Project.id.in_(my_project_ids) if my_project_ids else true())

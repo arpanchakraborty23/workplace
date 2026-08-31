@@ -1,4 +1,5 @@
 """Audit log read API — admin/manager only."""
+
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +9,7 @@ from app.db.session import get_db
 from app.models.audit import AuditLog
 
 router = APIRouter(prefix="/api", tags=["audit"])
+
 
 @router.get("/admin/activity-logs")
 async def admin_activity_logs(
@@ -26,6 +28,7 @@ async def admin_activity_logs(
         stmt = stmt.where(AuditLog.entity_type == entity_type)
     res = await db.execute(stmt)
     return res.scalars().all()
+
 
 @router.get("/audit-logs")
 async def list_audit_logs(
@@ -54,12 +57,18 @@ async def list_audit_logs(
     res = await db.execute(stmt)
     return res.scalars().all()
 
+
 @router.get("/audit-logs/me")
 async def my_audit_logs(
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    stmt = select(AuditLog).where(AuditLog.user_id == user["user_id"]).order_by(desc(AuditLog.created_at)).limit(limit)
+    stmt = (
+        select(AuditLog)
+        .where(AuditLog.user_id == user["user_id"])
+        .order_by(desc(AuditLog.created_at))
+        .limit(limit)
+    )
     res = await db.execute(stmt)
     return res.scalars().all()

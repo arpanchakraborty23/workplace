@@ -13,6 +13,7 @@ from app.models.user import Profile, UserRole
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
 
+
 # Pydantic schemas — dict-driven, no if/else
 class EmployeeUpdate(BaseModel):
     full_name: str | None = None
@@ -27,14 +28,35 @@ class EmployeeUpdate(BaseModel):
     avatar_url: str | None = None
     job_title: str | None = None
 
+
 # Dict-driven field policies — which roles can touch which fields
 FIELD_POLICY: dict[str, set[str]] = {
     "self": {"full_name", "designation", "department", "phone", "avatar_url", "job_title"},
-    "admin": {"full_name", "designation", "department", "employment_type", "join_date", "phone", "email", "manager_id", "role", "avatar_url", "job_title"},
-    "manager": {"full_name", "designation", "department", "phone", "avatar_url", "job_title"},  # managers cannot change role/manager_id except via admin
+    "admin": {
+        "full_name",
+        "designation",
+        "department",
+        "employment_type",
+        "join_date",
+        "phone",
+        "email",
+        "manager_id",
+        "role",
+        "avatar_url",
+        "job_title",
+    },
+    "manager": {
+        "full_name",
+        "designation",
+        "department",
+        "phone",
+        "avatar_url",
+        "job_title",
+    },  # managers cannot change role/manager_id except via admin
 }
 
 ALLOWED_ROLES = set(ROLES)
+
 
 def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
     # Dict dispatch: admin gets all, self gets self set, else minimal
@@ -43,6 +65,7 @@ def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
     if is_self:
         return FIELD_POLICY["self"]
     return set()  # non-admin editing others = forbidden
+
 
 @router.get("")
 async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
@@ -69,8 +92,11 @@ async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_cu
         for p in profiles
     ]
 
+
 @router.get("/{user_id}")
-async def get_employee(user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
+async def get_employee(
+    user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)
+):
     p = (await db.execute(select(Profile).where(Profile.user_id == user_id))).scalars().first()
     if not p:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -90,8 +116,14 @@ async def get_employee(user_id: str, db: AsyncSession = Depends(get_db), cur=Dep
         "role": normalize_role(r.role if r else None),
     }
 
+
 @router.patch("/{user_id}")
-async def update_employee(user_id: str, payload: EmployeeUpdate, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
+async def update_employee(
+    user_id: str,
+    payload: EmployeeUpdate,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(get_current_user),
+):
     is_self = cur["user_id"] == user_id
     allowed = _allowed_fields(cur["roles"], is_self)
     if not allowed:
@@ -123,7 +155,11 @@ async def update_employee(user_id: str, payload: EmployeeUpdate, db: AsyncSessio
 
     # Role update via dict
     if "role" in updates:
-        r = (await db.execute(select(UserRole).where(UserRole.user_id == user_id))).scalars().first()
+        r = (
+            (await db.execute(select(UserRole).where(UserRole.user_id == user_id)))
+            .scalars()
+            .first()
+        )
         if r:
             r.role = updates["role"]
         else:
@@ -132,13 +168,16 @@ async def update_employee(user_id: str, payload: EmployeeUpdate, db: AsyncSessio
     await db.commit()
     await db.refresh(p)
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
-    r_final = (await db.execute(select(UserRole).where(UserRole.user_id == user_id))).scalars().first()
+    r_final = (
+        (await db.execute(select(UserRole).where(UserRole.user_id == user_id))).scalars().first()
+    )
     return {
         "user_id": p.user_id,
         "full_name": p.full_name,
         "role": normalize_role(r_final.role if r_final else None),
         "manager_id": p.manager_id,
     }
+
 
 @router.get("/hierarchy/org")
 async def org_hierarchy(db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
@@ -149,5 +188,12 @@ async def org_hierarchy(db: AsyncSession = Depends(get_db), cur=Depends(get_curr
         by_manager.setdefault(p.manager_id, []).append(p)
     # Return flat with manager info — frontend builds tree
     roles = {r.user_id: r.role for r in (await db.execute(select(UserRole))).scalars().all()}
-    return [{"user_id": p.user_id, "full_name": p.full_name, "manager_id": p.manager_id, "role": normalize_role(roles.get(p.user_id))} for p in profiles]
-
+    return [
+        {
+            "user_id": p.user_id,
+            "full_name": p.full_name,
+            "manager_id": p.manager_id,
+            "role": normalize_role(roles.get(p.user_id)),
+        }
+        for p in profiles
+    ]

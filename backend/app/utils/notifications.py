@@ -1,4 +1,5 @@
 """Shared notification helper — pushes in-app + optional Resend email."""
+
 from __future__ import annotations
 
 import logging
@@ -17,42 +18,42 @@ EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
     "task_assigned": {
         "subject": "Task assigned to you — {title}",
         "html": "<p>Hi {name},</p><p>You have been assigned a new task:</p>"
-                "<p><strong>{title}</strong></p>"
-                "<p><a href=\"{app_url}/tasks\">View Tasks</a></p>",
+        "<p><strong>{title}</strong></p>"
+        '<p><a href="{app_url}/tasks">View Tasks</a></p>',
     },
     "task_comment": {
         "subject": "New comment on {title}",
         "html": "<p>Hi {name},</p><p>{actor} commented on <strong>{title}</strong>:</p>"
-                "<p><em>{comment}</em></p>"
-                "<p><a href=\"{app_url}/tasks\">View Task</a></p>",
+        "<p><em>{comment}</em></p>"
+        '<p><a href="{app_url}/tasks">View Task</a></p>',
     },
     "leave_request": {
         "subject": "Leave request from {actor}",
         "html": "<p>Hi {name},</p><p>{actor} has submitted a leave request:</p>"
-                "<p><strong>{leave_type}</strong> · {from_date} → {to_date} ({days}d)</p>"
-                "<p><a href=\"{app_url}/leaves\">Review</a></p>",
+        "<p><strong>{leave_type}</strong> · {from_date} → {to_date} ({days}d)</p>"
+        '<p><a href="{app_url}/leaves">Review</a></p>',
     },
     "leave_approved": {
         "subject": "Your leave has been approved",
         "html": "<p>Hi {name},</p><p>Your <strong>{leave_type}</strong> request "
-                "({from_date} → {to_date}) has been <strong>approved</strong>.</p>"
-                "<p><a href=\"{app_url}/leaves\">View Leaves</a></p>",
+        "({from_date} → {to_date}) has been <strong>approved</strong>.</p>"
+        '<p><a href="{app_url}/leaves">View Leaves</a></p>',
     },
     "leave_rejected": {
         "subject": "Your leave has been rejected",
         "html": "<p>Hi {name},</p><p>Your <strong>{leave_type}</strong> request "
-                "({from_date} → {to_date}) has been <strong>rejected</strong>.</p>"
-                "<p><a href=\"{app_url}/leaves\">View Leaves</a></p>",
+        "({from_date} → {to_date}) has been <strong>rejected</strong>.</p>"
+        '<p><a href="{app_url}/leaves">View Leaves</a></p>',
     },
     "meeting_invite": {
         "subject": "Meeting: {title}",
         "html": "<p>Hi {name},</p><p>You've been invited to <strong>{title}</strong>.</p>"
-                "<p><a href=\"{app_url}/meetings?room={room}\">Join Meeting</a></p>",
+        '<p><a href="{app_url}/meetings?room={room}">Join Meeting</a></p>',
     },
     "call_incoming": {
         "subject": "Incoming call from {actor}",
         "html": "<p>Hi {name},</p><p><strong>{actor}</strong> is calling you.</p>"
-                "<p><a href=\"{app_url}/meetings?room={room}\">Answer Call</a></p>",
+        '<p><a href="{app_url}/meetings?room={room}">Answer Call</a></p>',
     },
 }
 
@@ -64,13 +65,16 @@ def _send_resend_email(to: str, subject: str, html: str) -> dict:
         return {"id": "dev-mock", "to": to}
     try:
         import resend
+
         resend.api_key = settings.resend_api_key
-        return resend.Emails.send({
-            "from": settings.resend_from_email,
-            "to": [to],
-            "subject": subject,
-            "html": html,
-        })
+        return resend.Emails.send(
+            {
+                "from": settings.resend_from_email,
+                "to": [to],
+                "subject": subject,
+                "html": html,
+            }
+        )
     except Exception as e:
         logger.warning(f"Resend email failed: {e}")
         return {"error": str(e)}
@@ -94,9 +98,17 @@ async def _should_send_email(db: AsyncSession, user_id: str, kind: str) -> bool:
     if not pref_key:
         return True
     try:
-        row = (await db.execute(
-            sa_select(NotificationPreference).where(NotificationPreference.user_id == user_id)
-        )).scalars().first()
+        row = (
+            (
+                await db.execute(
+                    sa_select(NotificationPreference).where(
+                        NotificationPreference.user_id == user_id
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
         if row is None:
             return True  # no prefs yet → send by default
         return getattr(row, pref_key, True)
@@ -106,15 +118,16 @@ async def _should_send_email(db: AsyncSession, user_id: str, kind: str) -> bool:
 
 async def _get_user_email_and_name(db: AsyncSession, user_id: str) -> tuple[str, str]:
     """Return (email, full_name) for a user_id."""
-    prof = (await db.execute(
-        sa_select(Profile).where(Profile.user_id == user_id)
-    )).scalars().first()
+    prof = (
+        (await db.execute(sa_select(Profile).where(Profile.user_id == user_id))).scalars().first()
+    )
     if prof:
         return prof.email or "", prof.full_name or "there"
     return "", "there"
 
 
 # ─── Public API ──────────────────────────────────────────────────
+
 
 async def create_notification(
     db: AsyncSession,
@@ -141,7 +154,12 @@ async def create_notification(
                 email, name = await _get_user_email_and_name(db, user_id)
                 if email:
                     tpl = EMAIL_TEMPLATES[email_kind]
-                    vars_merged = {"name": name, "app_url": settings.app_url, "actor": email_actor, **(email_vars or {})}
+                    vars_merged = {
+                        "name": name,
+                        "app_url": settings.app_url,
+                        "actor": email_actor,
+                        **(email_vars or {}),
+                    }
                     subject = tpl["subject"].format(**vars_merged)
                     html = tpl["html"].format(**vars_merged)
                     _send_resend_email(email, subject, html)
@@ -167,8 +185,15 @@ async def create_notifications_batch(
     rows = []
     for uid in user_ids:
         n = await create_notification(
-            db, user_id=uid, title=title, body=body, kind=kind, link=link,
-            email_kind=email_kind, email_vars=email_vars, email_actor=email_actor,
+            db,
+            user_id=uid,
+            title=title,
+            body=body,
+            kind=kind,
+            link=link,
+            email_kind=email_kind,
+            email_vars=email_vars,
+            email_actor=email_actor,
         )
         rows.append(n)
     return rows

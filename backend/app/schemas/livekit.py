@@ -11,6 +11,7 @@ class TokenRequest(BaseModel):
     participant_attributes: dict[str, str] | None = None
     room_config: dict[str, Any] | None = None
 
+
 class TokenResponse(BaseModel):
     server_url: str
     participant_token: str

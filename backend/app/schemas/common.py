@@ -7,6 +7,7 @@ class ApiResponse(BaseModel):
     data: Any | None = None
     error: str | None = None
 
+
 # Dict-driven status/priority mappings instead of if/else chains
 STATUS_TONE: dict[str, str] = {
     "todo": "muted",

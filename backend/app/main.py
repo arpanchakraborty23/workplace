@@ -48,10 +48,27 @@ async def lifespan(app: FastAPI):
             await conn.run_sync(Base.metadata.create_all)
             # create_all doesn't add columns to existing tables — patch known migrations
             from sqlalchemy import text as _text
-            await conn.execute(_text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"))
-            await conn.execute(_text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"))
-            await conn.execute(_text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
-            await conn.execute(_text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
+
+            await conn.execute(
+                _text(
+                    "ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"
+                )
+            )
+            await conn.execute(
+                _text(
+                    "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
+            await conn.execute(
+                _text(
+                    "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                )
+            )
+            await conn.execute(
+                _text(
+                    "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                )
+            )
         logger.info("startup: database tables ready (incl. audit_logs)")
         # Idempotent default leave types — Casual 12 / Sick 12 per year (admin-editable in Settings)
         try:
@@ -59,6 +76,7 @@ async def lifespan(app: FastAPI):
             from sqlalchemy import select as _select
 
             from app.models.hr import LeaveType
+
             async with async_session() as s:
                 n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
                 if n == 0:
@@ -77,14 +95,25 @@ async def lifespan(app: FastAPI):
             from app.core.roles import PAGE_KEYS as _PAGE_KEYS
             from app.core.roles import ROLES as _ROLES
             from app.models.user import RolePermission as _RolePermission
+
             async with async_session() as s:
-                n = (await s.execute(_select(_func.count()).select_from(_RolePermission))).scalar() or 0
+                n = (
+                    await s.execute(_select(_func.count()).select_from(_RolePermission))
+                ).scalar() or 0
                 if n == 0:
                     for role in _ROLES:
                         for pk in _PAGE_KEYS:
-                            s.add(_RolePermission(role=role, page_key=pk, granted=_DEFAULTS[role].get(pk, False)))
+                            s.add(
+                                _RolePermission(
+                                    role=role, page_key=pk, granted=_DEFAULTS[role].get(pk, False)
+                                )
+                            )
                     await s.commit()
-                    logger.info("startup: seeded default role_permissions matrix (%d roles x %d pages)", len(_ROLES), len(_PAGE_KEYS))
+                    logger.info(
+                        "startup: seeded default role_permissions matrix (%d roles x %d pages)",
+                        len(_ROLES),
+                        len(_PAGE_KEYS),
+                    )
         except Exception as se:
             logger.warning(f"role_permissions seed skipped: {se}")
     except Exception as e:
@@ -114,9 +143,18 @@ async def log_requests(request: Request, call_next):
         response = await call_next(request)
         dur_ms = (time.perf_counter() - start) * 1000
         if request.url.path not in ("/health", "/api/health"):
-            logger.info(f"{request.method} {request.url.path} -> {response.status_code} [{dur_ms:.0f}ms]")
-        if "daily_logs" in request.url.path or "log_entries" in request.url.path or "attendance" in request.url.path or "audit-logs" in request.url.path:
-            logger.info(f"[AUDIT-HTTP] {request.method} {request.url.path}?{request.url.query} -> {response.status_code}")
+            logger.info(
+                f"{request.method} {request.url.path} -> {response.status_code} [{dur_ms:.0f}ms]"
+            )
+        if (
+            "daily_logs" in request.url.path
+            or "log_entries" in request.url.path
+            or "attendance" in request.url.path
+            or "audit-logs" in request.url.path
+        ):
+            logger.info(
+                f"[AUDIT-HTTP] {request.method} {request.url.path}?{request.url.query} -> {response.status_code}"
+            )
         return response
     except Exception as e:
         ce = CustomException(e, sys)
@@ -162,30 +200,45 @@ try:
 except Exception as me:
     logger.warning(f"media mount skipped: {me}")
 
+
 # Global single handler — CustomException handles all at once (no multiple exception classes)
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     # HTTPException should pass through with its own status
     from fastapi import HTTPException as FastHTTPException
+
     if isinstance(exc, FastHTTPException):
-        logger.warning(f"{request.method} {request.url.path} -> {exc.status_code} {exc.detail} | {CustomException(exc, sys)}")
+        logger.warning(
+            f"{request.method} {request.url.path} -> {exc.status_code} {exc.detail} | {CustomException(exc, sys)}"
+        )
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     ce = CustomException(exc, sys)
     logger.error(f"Unhandled {request.method} {request.url.path} -> {ce}")
     return JSONResponse(status_code=500, content={"detail": str(ce)})
 
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    logger.warning(f"Validation {request.method} {request.url.path} -> {exc} | {CustomException(exc, sys)}")
+    logger.warning(
+        f"Validation {request.method} {request.url.path} -> {exc} | {CustomException(exc, sys)}"
+    )
     return JSONResponse(status_code=422, content={"detail": exc.errors()})
+
 
 @app.get("/health")
 async def health():
     return {"status": "ok"}
 
+
 @app.get("/api/health")
 async def api_health():
-    return {"status": "ok", "db": settings.database_url.split("@")[-1] if "@" in settings.database_url else "configured"}
+    return {
+        "status": "ok",
+        "db": settings.database_url.split("@")[-1]
+        if "@" in settings.database_url
+        else "configured",
+    }
+
 
 # # Mount frontend dist if exists — single UI served by FastAPI
 # dist = Path(__file__).resolve().parents[2] / "dist"

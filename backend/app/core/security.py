@@ -14,21 +14,26 @@ bearer = HTTPBearer(auto_error=False)
 
 ALGO = "HS256"
 
+
 def hash_password(pw: str) -> str:
     return pwd_ctx.hash(pw)
+
 
 def verify_password(plain: str, hashed: str) -> bool:
     return pwd_ctx.verify(plain, hashed)
 
+
 def create_access_token(sub: str, role: str = "user") -> str:
     exp = datetime.now(UTC) + timedelta(seconds=settings.jwt_expiry)
     return jwt.encode({"sub": sub, "role": role, "exp": exp}, settings.jwt_secret, algorithm=ALGO)
+
 
 def decode_token(token: str) -> dict | None:
     try:
         return jwt.decode(token, settings.jwt_secret, algorithms=[ALGO])
     except JWTError:
         return None
+
 
 async def get_current_user(
     cred: HTTPAuthorizationCredentials | None = Depends(bearer),
@@ -53,12 +58,22 @@ async def get_current_user(
     r = await db.execute(select(UserRole.role).where(UserRole.user_id == user_id))
     roles = [row[0] for row in r.all()]
     # Primary role by hierarchy: admin > manager > team_lead > employee
-    primary = next((rl for rl in ("admin", "manager", "team_lead", "employee") if rl in roles), "user")
-    return {"user_id": user_id, "profile": profile, "roles": roles, "role": primary, "payload": payload}
+    primary = next(
+        (rl for rl in ("admin", "manager", "team_lead", "employee") if rl in roles), "user"
+    )
+    return {
+        "user_id": user_id,
+        "profile": profile,
+        "roles": roles,
+        "role": primary,
+        "payload": payload,
+    }
+
 
 def require_roles(*allowed: str):
     async def _checker(user=Depends(get_current_user)):
         if not any(r in allowed for r in user["roles"]):
             raise HTTPException(status_code=403, detail="Forbidden: insufficient role")
         return user
+
     return _checker

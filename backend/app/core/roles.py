@@ -35,10 +35,19 @@ TEAM_LEAD_BLOCKED_TABLES = {"clients"}
 # has full access regardless of role_permissions rows (admin can only
 # lose access to a page via an explicit user_permissions.granted=false).
 PAGE_KEYS = (
-    "home", "analytics", "tasks", "worksheet", "calendar",
-    "projects", "clients",
-    "chat", "meetings", "files",
-    "team", "attendance", "leaves",
+    "home",
+    "analytics",
+    "tasks",
+    "worksheet",
+    "calendar",
+    "projects",
+    "clients",
+    "chat",
+    "meetings",
+    "files",
+    "team",
+    "attendance",
+    "leaves",
     "settings",
 )
 
@@ -47,20 +56,38 @@ PAGE_KEYS = (
 # these are always granted via the `admin` override in resolve_permissions,
 # but listing them keeps the matrix complete.
 DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
-    "admin":     {k: True for k in PAGE_KEYS},
-    "manager":   {k: True for k in PAGE_KEYS},
+    "admin": {k: True for k in PAGE_KEYS},
+    "manager": {k: True for k in PAGE_KEYS},
     "team_lead": {
-        "home": True, "analytics": True, "tasks": True, "worksheet": True, "calendar": True,
-        "projects": True, "clients": False,
-        "chat": True, "meetings": True, "files": True,
-        "team": True, "attendance": True, "leaves": True,
+        "home": True,
+        "analytics": True,
+        "tasks": True,
+        "worksheet": True,
+        "calendar": True,
+        "projects": True,
+        "clients": False,
+        "chat": True,
+        "meetings": True,
+        "files": True,
+        "team": True,
+        "attendance": True,
+        "leaves": True,
         "settings": True,
     },
     "employee": {
-        "home": True, "analytics": False, "tasks": True, "worksheet": True, "calendar": True,
-        "projects": False, "clients": False,
-        "chat": True, "meetings": True, "files": True,
-        "team": False, "attendance": False, "leaves": False,
+        "home": True,
+        "analytics": False,
+        "tasks": True,
+        "worksheet": True,
+        "calendar": True,
+        "projects": False,
+        "clients": False,
+        "chat": True,
+        "meetings": True,
+        "files": True,
+        "team": False,
+        "attendance": False,
+        "leaves": False,
         "settings": True,
     },
 }
@@ -68,8 +95,8 @@ DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
 
 def resolve_permissions(
     roles: list[str],
-    role_rows: list[tuple[str, str, bool]],   # (role, page_key, granted) from role_permissions
-    user_rows: list[tuple[str, str, bool]],   # (user_id, page_key, granted) from user_permissions
+    role_rows: list[tuple[str, str, bool]],  # (role, page_key, granted) from role_permissions
+    user_rows: list[tuple[str, str, bool]],  # (user_id, page_key, granted) from user_permissions
     user_id: str = "",
 ) -> dict[str, bool]:
     """Compute the effective page permissions for a user.
@@ -84,7 +111,9 @@ def resolve_permissions(
     user_map = {pk: g for uid, pk, g in user_rows if uid == user_id}
 
     # Pick the highest-ranking role the user holds
-    role = max((normalize_role(r) for r in roles), key=lambda r: ROLE_RANK.get(r, 0), default="employee")
+    role = max(
+        (normalize_role(r) for r in roles), key=lambda r: ROLE_RANK.get(r, 0), default="employee"
+    )
 
     result: dict[str, bool] = {}
     for pk in PAGE_KEYS:

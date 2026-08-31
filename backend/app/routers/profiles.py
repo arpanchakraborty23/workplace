@@ -17,6 +17,7 @@ from app.models.user import Profile, RolePermission, UserPermission, UserRole
 
 router = APIRouter(prefix="/api", tags=["profiles"])
 
+
 class ProfileUpdate(BaseModel):
     full_name: str | None = None
     department: str | None = None
@@ -28,23 +29,44 @@ class ProfileUpdate(BaseModel):
     avatar_url: str | None = None
     manager_id: str | None = None
 
+
 # Dict-driven field mapper instead of if/else
-UPDATABLE_FIELDS = {"full_name","department","designation","job_title","employment_type","join_date","phone","avatar_url","manager_id"}
+UPDATABLE_FIELDS = {
+    "full_name",
+    "department",
+    "designation",
+    "job_title",
+    "employment_type",
+    "join_date",
+    "phone",
+    "avatar_url",
+    "manager_id",
+}
+
 
 @router.get("/profiles")
 async def list_profiles(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     rows = (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
     return rows
 
+
 @router.get("/profiles/{user_id}")
-async def get_profile(user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
+async def get_profile(
+    user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)
+):
     p = (await db.execute(select(Profile).where(Profile.user_id == user_id))).scalars().first()
     if not p:
         raise HTTPException(status_code=404, detail="Profile not found")
     return p
 
+
 @router.patch("/profiles/{user_id}")
-async def update_profile(user_id: str, payload: ProfileUpdate, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
+async def update_profile(
+    user_id: str,
+    payload: ProfileUpdate,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(get_current_user),
+):
     # Privacy: only self or admin can edit
     is_admin = "admin" in cur["roles"]
     if cur["user_id"] != user_id and not is_admin:
@@ -61,18 +83,27 @@ async def update_profile(user_id: str, payload: ProfileUpdate, db: AsyncSession 
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
     return p
 
+
 @router.get("/user_roles")
 async def list_roles(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     rows = (await db.execute(select(UserRole))).scalars().all()
     return [{"user_id": r.user_id, "role": r.role} for r in rows]
 
+
 class RoleUpdate(BaseModel):
     role: str
 
+
 ROLE_TONE: dict[str, str] = {r: r for r in ROLES}  # admin/manager/team_lead/employee all valid
 
+
 @router.patch("/user_roles/{user_id}")
-async def update_role(user_id: str, payload: RoleUpdate, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def update_role(
+    user_id: str,
+    payload: RoleUpdate,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(require_roles("admin")),
+):
     if payload.role not in ROLE_TONE:
         raise HTTPException(status_code=400, detail="Invalid role")
     r = (await db.execute(select(UserRole).where(UserRole.user_id == user_id))).scalars().first()
@@ -85,9 +116,11 @@ async def update_role(user_id: str, payload: RoleUpdate, db: AsyncSession = Depe
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
     return {"user_id": user_id, "role": r.role}
 
+
 # ---------------------------------------------------------------------------
 # Dynamic page-level permissions
 # ---------------------------------------------------------------------------
+
 
 async def _load_permission_rows(db: AsyncSession):
     """Load all role_permissions + user_permissions rows once."""
@@ -125,12 +158,16 @@ async def get_my_permissions(db: AsyncSession = Depends(get_db), cur=Depends(get
         "user_overrides": overrides,
     }
 
+
 class RolePermissionsPayload(BaseModel):
     role: str
-    permissions: dict[str, bool]   # full page -> granted map for that role
+    permissions: dict[str, bool]  # full page -> granted map for that role
+
 
 @router.get("/admin/permissions/matrix")
-async def get_permission_matrix(db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def get_permission_matrix(
+    db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))
+):
     """Full role matrix + all per-user overrides (admin settings UI)."""
     role_rows, user_rows = await _load_permission_rows(db)
     return {
@@ -140,8 +177,13 @@ async def get_permission_matrix(db: AsyncSession = Depends(get_db), cur=Depends(
         "user_overrides": _group_user_overrides(user_rows),
     }
 
+
 @router.put("/admin/permissions/role")
-async def update_role_permissions(payload: RolePermissionsPayload, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def update_role_permissions(
+    payload: RolePermissionsPayload,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(require_roles("admin")),
+):
     """Reconcile role_permissions for one role. Only deviations from the built-in
     defaults are stored, so 'reset to default' = remove all rows for the role."""
     if payload.role not in ROLES:
@@ -164,8 +206,11 @@ async def update_role_permissions(payload: RolePermissionsPayload, db: AsyncSess
         "user_overrides": _group_user_overrides(user_rows),
     }
 
+
 @router.get("/admin/permissions/user/{user_id}")
-async def get_user_permissions(user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def get_user_permissions(
+    user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))
+):
     """Effective permissions + explicit overrides for one user."""
     role_rows, user_rows = await _load_permission_rows(db)
     roles_res = await db.execute(select(UserRole.role).where(UserRole.user_id == user_id))
@@ -174,16 +219,28 @@ async def get_user_permissions(user_id: str, db: AsyncSession = Depends(get_db),
     overrides = {pk: g for uid, pk, g in user_rows if uid == user_id}
     return {
         "user_id": user_id,
-        "role": max(user_roles, key=lambda r: {"employee": 1, "team_lead": 2, "manager": 3, "admin": 4}.get(normalize_role(r), 0)),
+        "role": max(
+            user_roles,
+            key=lambda r: {"employee": 1, "team_lead": 2, "manager": 3, "admin": 4}.get(
+                normalize_role(r), 0
+            ),
+        ),
         "effective": effective,
         "user_overrides": overrides,
     }
 
+
 class UserPermissionsPayload(BaseModel):
-    permissions: dict[str, bool]   # page -> granted (subset = the overrides the admin wants)
+    permissions: dict[str, bool]  # page -> granted (subset = the overrides the admin wants)
+
 
 @router.put("/admin/permissions/user/{user_id}")
-async def update_user_permissions(user_id: str, payload: UserPermissionsPayload, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def update_user_permissions(
+    user_id: str,
+    payload: UserPermissionsPayload,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(require_roles("admin")),
+):
     """Replace the explicit overrides for a user. Sending empty {} clears all."""
     for pk in payload.permissions:
         if pk not in PAGE_KEYS:

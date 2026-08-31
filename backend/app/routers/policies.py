@@ -8,6 +8,7 @@ audit_logs so it surfaces in the Settings "Corporate Logs" tab.
 Reads: any authenticated user (published only).
 Writes: admin only.
 """
+
 import json
 import logging
 import re
@@ -44,15 +45,19 @@ def _slugify(name: str) -> str:
 
 
 def _audit(db: AsyncSession, user: dict, action: str, entity_id: str, details: dict | None = None):
-    db.add(AuditLog(
-        user_id=user.get("user_id", "unknown"),
-        user_email=getattr(user.get("profile"), "email", None) if user.get("profile") else None,
-        user_name=getattr(user.get("profile"), "full_name", None) if user.get("profile") else None,
-        action=action,
-        entity_type="policy",
-        entity_id=entity_id,
-        details=json.dumps(details, default=str) if details else None,
-    ))
+    db.add(
+        AuditLog(
+            user_id=user.get("user_id", "unknown"),
+            user_email=getattr(user.get("profile"), "email", None) if user.get("profile") else None,
+            user_name=getattr(user.get("profile"), "full_name", None)
+            if user.get("profile")
+            else None,
+            action=action,
+            entity_type="policy",
+            entity_id=entity_id,
+            details=json.dumps(details, default=str) if details else None,
+        )
+    )
 
 
 @router.get("")
@@ -62,33 +67,53 @@ async def list_policies(db: AsyncSession = Depends(get_db), user=Depends(get_cur
     rows = res.scalars().all()
     return [
         {
-            "id": p.id, "slug": p.slug, "title": p.title, "body": p.body,
-            "file_name": p.file_name, "file_path": p.file_path, "file_size": p.file_size,
-            "published": bool(p.published), "published_at": p.published_at,
-            "updated_by": p.updated_by, "created_at": p.created_at, "updated_at": p.updated_at,
+            "id": p.id,
+            "slug": p.slug,
+            "title": p.title,
+            "body": p.body,
+            "file_name": p.file_name,
+            "file_path": p.file_path,
+            "file_size": p.file_size,
+            "published": bool(p.published),
+            "published_at": p.published_at,
+            "updated_by": p.updated_by,
+            "created_at": p.created_at,
+            "updated_at": p.updated_at,
         }
         for p in rows
     ]
 
 
 @router.get("/admin")
-async def list_admin_policies(db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def list_admin_policies(
+    db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))
+):
     """All policies (incl. drafts) for the Settings admin UI."""
     res = await db.execute(select(Policy).order_by(Policy.created_at.desc()))
     rows = res.scalars().all()
     return [
         {
-            "id": p.id, "slug": p.slug, "title": p.title, "body": p.body,
-            "file_name": p.file_name, "file_path": p.file_path, "file_size": p.file_size,
-            "published": bool(p.published), "published_at": p.published_at,
-            "updated_by": p.updated_by, "created_at": p.created_at, "updated_at": p.updated_at,
+            "id": p.id,
+            "slug": p.slug,
+            "title": p.title,
+            "body": p.body,
+            "file_name": p.file_name,
+            "file_path": p.file_path,
+            "file_size": p.file_size,
+            "published": bool(p.published),
+            "published_at": p.published_at,
+            "updated_by": p.updated_by,
+            "created_at": p.created_at,
+            "updated_at": p.updated_at,
         }
         for p in rows
     ]
 
 
 @router.post("/admin", status_code=201)
-async def create_policy(payload: PolicyPayload, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def create_policy(
+    payload: PolicyPayload, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))
+):
     slug = _slugify(payload.title)
     base, n = slug, 1
     while (await db.execute(select(Policy).where(Policy.slug == base))).scalars().first():
@@ -110,14 +135,29 @@ async def create_policy(payload: PolicyPayload, db: AsyncSession = Depends(get_d
     await db.commit()
     await db.refresh(p)
     await event_bus.broadcast("policies", "insert", str(p.id) or "")
-    return {"id": p.id, "slug": p.slug, "title": p.title, "body": p.body,
-            "file_name": p.file_name, "file_path": p.file_path, "file_size": p.file_size,
-            "published": bool(p.published), "published_at": p.published_at,
-            "updated_by": p.updated_by, "created_at": p.created_at, "updated_at": p.updated_at}
+    return {
+        "id": p.id,
+        "slug": p.slug,
+        "title": p.title,
+        "body": p.body,
+        "file_name": p.file_name,
+        "file_path": p.file_path,
+        "file_size": p.file_size,
+        "published": bool(p.published),
+        "published_at": p.published_at,
+        "updated_by": p.updated_by,
+        "created_at": p.created_at,
+        "updated_at": p.updated_at,
+    }
 
 
 @router.patch("/admin/{policy_id}")
-async def update_policy(policy_id: str, payload: PolicyPayload, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def update_policy(
+    policy_id: str,
+    payload: PolicyPayload,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(require_roles("admin")),
+):
     p = (await db.execute(select(Policy).where(Policy.id == policy_id))).scalars().first()
     if not p:
         raise HTTPException(status_code=404, detail="Policy not found")
@@ -135,14 +175,26 @@ async def update_policy(policy_id: str, payload: PolicyPayload, db: AsyncSession
     await db.commit()
     await db.refresh(p)
     await event_bus.broadcast("policies", "update", str(p.id) or "")
-    return {"id": p.id, "slug": p.slug, "title": p.title, "body": p.body,
-            "file_name": p.file_name, "file_path": p.file_path, "file_size": p.file_size,
-            "published": bool(p.published), "published_at": p.published_at,
-            "updated_by": p.updated_by, "created_at": p.created_at, "updated_at": p.updated_at}
+    return {
+        "id": p.id,
+        "slug": p.slug,
+        "title": p.title,
+        "body": p.body,
+        "file_name": p.file_name,
+        "file_path": p.file_path,
+        "file_size": p.file_size,
+        "published": bool(p.published),
+        "published_at": p.published_at,
+        "updated_by": p.updated_by,
+        "created_at": p.created_at,
+        "updated_at": p.updated_at,
+    }
 
 
 @router.delete("/admin/{policy_id}")
-async def delete_policy(policy_id: str, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))):
+async def delete_policy(
+    policy_id: str, db: AsyncSession = Depends(get_db), cur=Depends(require_roles("admin"))
+):
     p = (await db.execute(select(Policy).where(Policy.id == policy_id))).scalars().first()
     if not p:
         raise HTTPException(status_code=404, detail="Policy not found")

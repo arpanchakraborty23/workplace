@@ -21,16 +21,20 @@ def _normalize_url(url: str) -> str:
         return u
 
     handlers = {
-        "sqlite": lambda u: "sqlite+aiosqlite:///./dev.db" if "ep-xxx" in u or "user:pass" in u else u,
+        "sqlite": lambda u: (
+            "sqlite+aiosqlite:///./dev.db" if "ep-xxx" in u or "user:pass" in u else u
+        ),
         "postgres": _pg,
     }
     key = "sqlite" if "ep-xxx" in url or "user:pass" in url else "postgres"
     return handlers[key](url)
 
+
 _normalized = _normalize_url(settings.database_url)
 engine = create_async_engine(_normalized, echo=False, pool_pre_ping=True)
 
 async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
 
 async def get_db():
     async with async_session() as session:
