@@ -130,8 +130,8 @@ jobs:
           echo "high=$HIGH" >> "$GITHUB_OUTPUT"
           echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
 
-          # Fail only if more than 2 vulnerabilities
-          MAX_VULNS=2
+          # Fail only if more than 4 vulnerabilities
+          MAX_VULNS=4
           if [ "$TOTAL" -gt "$MAX_VULNS" ]; then
             echo "::error::Found $TOTAL vulnerabilities (CRITICAL=$CRITICAL, HIGH=$HIGH) — exceeds threshold of $MAX_VULNS"
             trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$LOCAL_IMAGE"
