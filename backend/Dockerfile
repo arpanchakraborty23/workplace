@@ -25,7 +25,7 @@ RUN apt-get update \
 
 # Copy dependency metadata first
 # This maximizes Docker layer caching.
-COPY pyproject.toml uv.lock ./
+COPY pyproject.toml uv.lock README.md ./
 
 # Install production dependencies
 RUN uv sync \
