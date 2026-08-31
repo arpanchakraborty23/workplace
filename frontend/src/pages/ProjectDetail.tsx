@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, apiSignedUrl, apiUploadTaskFile, openSignedFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPE_LABELS, TASK_TYPES, PRIORITIES } from "@/hooks/use-workplace";
@@ -111,18 +112,13 @@ export default function ProjectDetail() {
   const { people, nameOf } = useDirectory();
   const { bundle, loading: bundleLoading, reload, projects } = useTasksBundle(id);
   const navigate = useNavigate();
-  const [project, setProject] = useState<Tables<"projects"> | null>(null);
-  const [members, setMembers] = useState<Tables<"project_members">[]>([]);
-  const [files, setFiles] = useState<Tables<"workplace_files">[]>([]);
-  const [meetings, setMeetings] = useState<Tables<"meetings">[]>([]);
-  const [issues, setIssues] = useState<Tables<"issues">[]>([]);
+  const queryClient = useQueryClient();
   const [addUser, setAddUser] = useState("");
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueTitle, setIssueTitle] = useState("");
   const [issueDesc, setIssueDesc] = useState("");
   const [issueSeverity, setIssueSeverity] = useState("medium");
   const [issueAssignee, setIssueAssignee] = useState("");
-  const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [tab, setTab] = useState("overview");
@@ -135,26 +131,53 @@ export default function ProjectDetail() {
     title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none",
   });
 
-  useEffect(() => {
-    if (!id) { setLoading(false); return; }
-    (async () => {
-      const [pr, mem, fl, meet, iss] = await Promise.all([
-        apiList("projects", `?id=${id}&single=true`),
-        apiList("project_members", `?project_id=${id}`),
-        apiList("workplace_files", `?project_id=${id}&order=created_at.desc`),
-        apiList("meetings", `?project_id=${id}&order=scheduled_at.desc`),
-        apiList("issues", `?project_id=${id}&order=created_at.desc`),
-      ]);
-      setProject(pr?.[0] ?? null);
-      setMembers(mem || []);
-      setFiles(fl || []);
-      setMeetings(meet || []);
-      setIssues(iss || []);
-      setLoading(false);
-    })();
-  }, [id]);
+  const { data: project, isLoading: projectLoading } = useQuery<Tables<"projects"> | null>({
+    queryKey: ["projects", id],
+    queryFn: async () => {
+      if (!id) return null;
+      const pr = await apiList("projects", `?id=${id}&single=true`);
+      return pr?.[0] ?? null;
+    },
+    enabled: !!id,
+  });
 
-  useEffect(() => { if (id) reload(); }, [id, reload]);
+  const { data: members = [] } = useQuery<Tables<"project_members">[]>({
+    queryKey: ["project_members", id],
+    queryFn: async () => {
+      if (!id) return [];
+      return (await apiList("project_members", `?project_id=${id}`)) || [];
+    },
+    enabled: !!id,
+  });
+
+  const { data: files = [] } = useQuery<Tables<"workplace_files">[]>({
+    queryKey: ["workplace_files", "project", id],
+    queryFn: async () => {
+      if (!id) return [];
+      return (await apiList("workplace_files", `?project_id=${id}&order=created_at.desc`)) || [];
+    },
+    enabled: !!id,
+  });
+
+  const { data: meetings = [] } = useQuery<Tables<"meetings">[]>({
+    queryKey: ["meetings", "project", id],
+    queryFn: async () => {
+      if (!id) return [];
+      return (await apiList("meetings", `?project_id=${id}&order=scheduled_at.desc`)) || [];
+    },
+    enabled: !!id,
+  });
+
+  const { data: issues = [] } = useQuery<Tables<"issues">[]>({
+    queryKey: ["issues", id],
+    queryFn: async () => {
+      if (!id) return [];
+      return (await apiList("issues", `?project_id=${id}&order=created_at.desc`)) || [];
+    },
+    enabled: !!id,
+  });
+
+  const loading = projectLoading;
 
   const isMember = !!user && members.some((m) => m.user_id === user.id);
   const canManageTasks = isManager || isMember;
@@ -230,29 +253,25 @@ export default function ProjectDetail() {
   }, [blockers, overdue, issues, nameOf]);
 
   // --- handlers -------------------------------------------------------------
+  const invalidateProjectData = () => {
+    queryClient.invalidateQueries({ queryKey: ["project_members", id], exact: false });
+    queryClient.invalidateQueries({ queryKey: ["workplace_files", "project", id], exact: false });
+    queryClient.invalidateQueries({ queryKey: ["meetings", "project", id], exact: false });
+    queryClient.invalidateQueries({ queryKey: ["issues", id], exact: false });
+    queryClient.invalidateQueries({ queryKey: ["projects", id], exact: false });
+  };
+
   const addMember = async () => {
     if (!id || !addUser) return;
     try { await apiCreate("project_members", { project_id: id, user_id: addUser }); }
     catch (e: any) { return toast.error(e.message); }
     setAddUser("");
-    loadShell();
+    invalidateProjectData();
   };
-
-  async function loadShell() {
-    if (!id) return;
-    const [fl, meet, iss] = await Promise.all([
-      apiList("workplace_files", `?project_id=${id}&order=created_at.desc`),
-      apiList("meetings", `?project_id=${id}&order=scheduled_at.desc`),
-      apiList("issues", `?project_id=${id}&order=created_at.desc`),
-    ]);
-    setFiles(fl || []);
-    setMeetings(meet || []);
-    setIssues(iss || []);
-  }
 
   const removeMember = async (mid: string) => {
     try { await apiDelete("project_members", `id=${mid}`); } catch { /* ignore */ }
-    loadShell();
+    invalidateProjectData();
   };
 
   const upload = async (file: File) => {
@@ -272,7 +291,7 @@ export default function ProjectDetail() {
         visibility: "private",
       });
       toast.success("File uploaded (private — only you can see it until shared)");
-      loadShell();
+      invalidateProjectData();
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -289,7 +308,7 @@ export default function ProjectDetail() {
     if (!user || f.visibility === "project") return;
     try { await apiUpdate("workplace_files", `id=${f.id}`, { visibility: "project" }); }
     catch (e: any) { return toast.error(e.message); }
-    loadShell();
+    invalidateProjectData();
   };
 
   const openPreview = (f: Tables<"workplace_files">) => {
@@ -339,21 +358,21 @@ export default function ProjectDetail() {
     setIssueSeverity("medium");
     setIssueAssignee("");
     toast.success("Issue reported");
-    loadShell();
+    invalidateProjectData();
   };
 
   const resolveIssue = async (issueId: string) => {
     try { await apiUpdate("issues", `id=${issueId}`, { status: "resolved", resolved_at: new Date().toISOString() }); }
     catch (e: any) { return toast.error(e.message); }
     toast.success("Issue resolved");
-    loadShell();
+    invalidateProjectData();
   };
 
   const reopenIssue = async (issueId: string) => {
     try { await apiUpdate("issues", `id=${issueId}`, { status: "open", resolved_at: null }); }
     catch (e: any) { return toast.error(e.message); }
     toast.success("Issue reopened");
-    loadShell();
+    invalidateProjectData();
   };
 
   const updateTask = async (taskId: string, patch: Partial<Task>) => {

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveCall } from "@/contexts/LiveCallContext";
 import { PageShell, SectionCard, EmptyState } from "@/components/workplace/PageShell";
@@ -69,82 +70,104 @@ export default function CalendarPage() {
   const { user } = useAuth();
   const { people } = useDirectory();
   const live = useLiveCall();
+  const queryClient = useQueryClient();
   const [month, setMonth] = useState(() => todayISO().slice(0, 7));
   const [selected, setSelected] = useState(() => todayISO());
-  const [byDay, setByDay] = useState<Map<string, Ev[]>>(new Map());
-  const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    const { start, end } = monthBounds(month);
-    const [mtgs, tasks, atts, leaves, logs, evts, hols] = await Promise.all([
-      fetch(`${API_URL}/api/meetings?scope=all`, { headers: authHeader() })
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []),
-      apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user.id })),
-      apiList<Tables<"attendance">>("attendance", buildQuery({ eq__user_id: user.id })),
-      apiList<Tables<"leave_requests">>("leave_requests", buildQuery({ eq__user_id: user.id })),
-      apiList<Tables<"daily_logs">>("daily_logs", buildQuery({ eq__user_id: user.id })),
-      fetch(`${API_URL}/api/calendar/events?month=${month}`, { headers: authHeader() })
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []),
-      apiList<any>("company_holidays", buildQuery({ order: "date.asc" })),
-    ]);
-    void start; void end;
-      const map = new Map<string, Ev[]>();
-      // Only show history from the employee's joining date onward
-      const joinDate = people.find((p) => p.user_id === user.id)?.join_date || null;
-      const push = (date: string | null | undefined, ev: Ev) => {
-        if (!date) return;
-        const key = date.slice(0, 10);
-        if (joinDate && key < joinDate) return;
-        const arr = map.get(key) || [];
-        arr.push(ev);
-        map.set(key, arr);
-      };
-      (mtgs as any[]).forEach((m) =>
-        push(m.scheduled_at, { kind: "meeting", title: m.title, sub: `${new Date(m.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${m.duration_minutes}m`, tone: "primary", meeting_link: m.meeting_link, created_by: m.created_by, ref_id: m.id }),
-      );
-      ((evts as any[]) || []).forEach((e) =>
-        push(`${e.event_date}T${e.time || "00:00"}`, { kind: "event", title: e.title, sub: e.time ? e.time : e.notes?.slice(0, 40) || "reminder", tone: "destructive", ref_id: e.id }),
-      );
-      ((tasks as Tables<"tasks">[]) || []).forEach((t) =>
-        push(t.due_date, {
-          kind: "task",
-          title: t.title,
-          sub: `${t.priority} · ${t.status.replace("_", " ")}`,
-          tone: t.status === "done" ? "muted" : t.due_date && t.due_date < todayISO() ? "destructive" : "warning",
-        }),
-      );
-      ((atts as Tables<"attendance">[]) || []).forEach((a) =>
-        push(a.work_date, {
-          kind: "attendance",
-          title: a.status.charAt(0).toUpperCase() + a.status.slice(1),
-          sub: [a.check_in ? `In ${a.check_in.slice(11, 16)}` : "", a.check_out ? `Out ${a.check_out.slice(11, 16)}` : ""].filter(Boolean).join(" · ") || a.work_mode,
-          tone: a.status === "present" ? "success" : "info",
-        }),
-      );
-      ((leaves as Tables<"leave_requests">[]) || []).forEach((l) => {
-        // expand leave range into per-day markers (cap 30 days)
-        try {
-          const s = new Date(l.from_date), e = new Date(l.to_date);
-          for (let d = new Date(s); d <= e && (e.getTime() - d.getTime()) / 86400000 < 30; d.setDate(d.getDate() + 1)) {
-            push(d.toISOString().slice(0, 10), { kind: "leave", title: l.is_wfh ? "WFH" : "Leave", sub: `${l.status} · ${l.reason?.slice(0, 32) || ""}`.trim(), tone: "destructive" });
-          }
-        } catch {}
-      });
-      ((hols as any[]) || []).forEach((h) =>
-        push(h.date, { kind: "holiday", title: h.name, sub: "Company holiday", tone: "warning" }),
-      );
-      ((logs as Tables<"daily_logs">[]) || []).forEach((lg) =>
-        push(lg.log_date, { kind: "log", title: lg.worked_on?.split("\n")[0]?.slice(0, 48) || "Work log", sub: lg.project_id ? "project entry" : "worksheet", tone: "muted" }),
-      );
-      setByDay(map);
-      setLoading(false);
-  }, [user, month]);
+  const { data: mtgs = [] } = useQuery<any[]>({
+    queryKey: ["meetings", "all"],
+    queryFn: async () => {
+      const res = await fetch(`${API_URL}/api/meetings?scope=all`, { headers: authHeader() });
+      return res.ok ? res.json() : [];
+    },
+  });
 
-  useEffect(() => { void load(); }, [load]);
+  const { data: tasks = [] } = useQuery<Tables<"tasks">[]>({
+    queryKey: ["tasks", "calendar", user?.id],
+    queryFn: () => apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user!.id })) as Promise<Tables<"tasks">[]>,
+    enabled: !!user,
+  });
+
+  const { data: atts = [] } = useQuery<Tables<"attendance">[]>({
+    queryKey: ["attendance", "calendar", user?.id],
+    queryFn: () => apiList<Tables<"attendance">>("attendance", buildQuery({ eq__user_id: user!.id })) as Promise<Tables<"attendance">[]>,
+    enabled: !!user,
+  });
+
+  const { data: leaves = [] } = useQuery<Tables<"leave_requests">[]>({
+    queryKey: ["leave_requests", "calendar", user?.id],
+    queryFn: () => apiList<Tables<"leave_requests">>("leave_requests", buildQuery({ eq__user_id: user!.id })) as Promise<Tables<"leave_requests">[]>,
+    enabled: !!user,
+  });
+
+  const { data: logs = [] } = useQuery<Tables<"daily_logs">[]>({
+    queryKey: ["daily_logs", "calendar", user?.id],
+    queryFn: () => apiList<Tables<"daily_logs">>("daily_logs", buildQuery({ eq__user_id: user!.id })) as Promise<Tables<"daily_logs">[]>,
+    enabled: !!user,
+  });
+
+  const { data: evts = [] } = useQuery<any[]>({
+    queryKey: ["calendar_events", "calendar", month],
+    queryFn: async () => {
+      const res = await fetch(`${API_URL}/api/calendar/events?month=${month}`, { headers: authHeader() });
+      return res.ok ? res.json() : [];
+    },
+  });
+
+  const { data: hols = [] } = useQuery<any[]>({
+    queryKey: ["company_holidays"],
+    queryFn: () => apiList<any>("company_holidays", buildQuery({ order: "date.asc" })),
+  });
+
+  const byDay = useMemo(() => {
+    const map = new Map<string, Ev[]>();
+    const joinDate = people.find((p) => p.user_id === user?.id)?.join_date || null;
+    const push = (date: string | null | undefined, ev: Ev) => {
+      if (!date) return;
+      const key = date.slice(0, 10);
+      if (joinDate && key < joinDate) return;
+      const arr = map.get(key) || [];
+      arr.push(ev);
+      map.set(key, arr);
+    };
+    (mtgs as any[]).forEach((m) =>
+      push(m.scheduled_at, { kind: "meeting", title: m.title, sub: `${new Date(m.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} \u00b7 ${m.duration_minutes}m`, tone: "primary", meeting_link: m.meeting_link, created_by: m.created_by, ref_id: m.id }),
+    );
+    ((evts as any[]) || []).forEach((e) =>
+      push(`${e.event_date}T${e.time || "00:00"}`, { kind: "event", title: e.title, sub: e.time ? e.time : e.notes?.slice(0, 40) || "reminder", tone: "destructive", ref_id: e.id }),
+    );
+    ((tasks as Tables<"tasks">[]) || []).forEach((t) =>
+      push(t.due_date, {
+        kind: "task",
+        title: t.title,
+        sub: `${t.priority} \u00b7 ${t.status.replace("_", " ")}`,
+        tone: t.status === "done" ? "muted" : t.due_date && t.due_date < todayISO() ? "destructive" : "warning",
+      }),
+    );
+    ((atts as Tables<"attendance">[]) || []).forEach((a) =>
+      push(a.work_date, {
+        kind: "attendance",
+        title: a.status.charAt(0).toUpperCase() + a.status.slice(1),
+        sub: [a.check_in ? `In ${a.check_in.slice(11, 16)}` : "", a.check_out ? `Out ${a.check_out.slice(11, 16)}` : ""].filter(Boolean).join(" \u00b7 ") || a.work_mode,
+        tone: a.status === "present" ? "success" : "info",
+      }),
+    );
+    ((leaves as Tables<"leave_requests">[]) || []).forEach((l) => {
+      try {
+        const s = new Date(l.from_date), e = new Date(l.to_date);
+        for (let d = new Date(s); d <= e && (e.getTime() - d.getTime()) / 86400000 < 30; d.setDate(d.getDate() + 1)) {
+          push(d.toISOString().slice(0, 10), { kind: "leave", title: l.is_wfh ? "WFH" : "Leave", sub: `${l.status} \u00b7 ${l.reason?.slice(0, 32) || ""}`.trim(), tone: "destructive" });
+        }
+      } catch {}
+    });
+    ((hols as any[]) || []).forEach((h) =>
+      push(h.date, { kind: "holiday", title: h.name, sub: "Company holiday", tone: "warning" }),
+    );
+    ((logs as Tables<"daily_logs">[]) || []).forEach((lg) =>
+      push(lg.log_date, { kind: "log", title: lg.worked_on?.split("\n")[0]?.slice(0, 48) || "Work log", sub: lg.project_id ? "project entry" : "worksheet", tone: "muted" }),
+    );
+    return map;
+  }, [user, mtgs, tasks, atts, leaves, logs, evts, hols, people]);
 
   // Month grid cells (Sun-start, 6 rows fixed)
   const cells = useMemo(() => {
@@ -198,7 +221,7 @@ export default function CalendarPage() {
       toast.success("Meeting scheduled");
       setCreateOpen(null);
       setSelected(mForm.date);
-      void load();
+      queryClient.invalidateQueries({ queryKey: ["meetings"] });
     } catch (e: any) {
       toast.error(e?.message || "Could not schedule meeting");
     } finally { setSaving(false); }
@@ -217,7 +240,7 @@ export default function CalendarPage() {
       toast.success("Event added");
       setCreateOpen(null);
       setSelected(eForm.date);
-      void load();
+      queryClient.invalidateQueries({ queryKey: ["calendar_events"] });
     } catch (e: any) {
       toast.error(e?.message || "Could not add event");
     } finally { setSaving(false); }
@@ -234,11 +257,14 @@ export default function CalendarPage() {
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
       toast.success(isMeeting ? "Meeting deleted" : "Event deleted");
-      void load();
+      if (isMeeting) queryClient.invalidateQueries({ queryKey: ["meetings"] });
+      else queryClient.invalidateQueries({ queryKey: ["calendar_events"] });
     } catch (e: any) {
       toast.error(e?.message || "Delete failed");
     }
   };
+
+  const loading = mtgs.length === 0 && tasks.length === 0 && atts.length === 0;
 
   return (
     <PageShell

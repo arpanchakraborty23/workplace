@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { AppLayout } from "@/components/AppLayout";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, ChartLegend, ChartLegendContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,29 +38,32 @@ const PROJECT_STATUS_COLORS: Record<string, string> = {
 };
 
 export default function Analytics() {
-  const [tasks, setTasks] = useState<TaskRow[]>([]);
-  const [issues, setIssues] = useState<IssueRow[]>([]);
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [attendance, setAttendance] = useState<AttendanceRow[]>([]);
-  const [dailyLogs, setDailyLogs] = useState<DailyLogRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: tasks = [], isLoading: tLoading } = useQuery<TaskRow[]>({
+    queryKey: ["tasks"],
+    queryFn: () => apiList<TaskRow>("tasks") as Promise<TaskRow[]>,
+  });
 
-  useEffect(() => {
-    Promise.all([
-      apiList<TaskRow>("tasks"),
-      apiList<IssueRow>("issues"),
-      apiList<ProjectRow>("projects"),
-      apiList<AttendanceRow>("attendance"),
-      apiList<DailyLogRow>("daily_logs"),
-    ]).then(([t, i, p, a, dl]) => {
-      setTasks(t || []);
-      setIssues(i || []);
-      setProjects(p || []);
-      setAttendance(a || []);
-      setDailyLogs(dl || []);
-      setLoading(false);
-    });
-  }, []);
+  const { data: issues = [], isLoading: iLoading } = useQuery<IssueRow[]>({
+    queryKey: ["issues"],
+    queryFn: () => apiList<IssueRow>("issues") as Promise<IssueRow[]>,
+  });
+
+  const { data: projects = [], isLoading: pLoading } = useQuery<ProjectRow[]>({
+    queryKey: ["projects"],
+    queryFn: () => apiList<ProjectRow>("projects") as Promise<ProjectRow[]>,
+  });
+
+  const { data: attendance = [], isLoading: aLoading } = useQuery<AttendanceRow[]>({
+    queryKey: ["attendance"],
+    queryFn: () => apiList<AttendanceRow>("attendance") as Promise<AttendanceRow[]>,
+  });
+
+  const { data: dailyLogs = [], isLoading: dLoading } = useQuery<DailyLogRow[]>({
+    queryKey: ["daily_logs"],
+    queryFn: () => apiList<DailyLogRow>("daily_logs") as Promise<DailyLogRow[]>,
+  });
+
+  const loading = tLoading || iLoading || pLoading || aLoading || dLoading;
 
   const stats = useMemo(() => {
     const total = tasks.length;

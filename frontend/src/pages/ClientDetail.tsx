@@ -1,5 +1,6 @@
-﻿import { useEffect, useState } from "react";
+﻿import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiList, apiCreate, apiUpload, apiSignedUrl } from "@/lib/api";
 import { PageShell, SectionCard, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
@@ -33,36 +34,48 @@ export default function ClientDetail() {
   const { user, isManager, isAdmin } = useAuth();
   const canCreate = isManager || isAdmin;
   const { people, nameOf } = useDirectory();
-  const [client, setClient] = useState<Client | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [filesByProject, setFilesByProject] = useState<Record<string, FileRow[]>>({});
-  const [clientFiles, setClientFiles] = useState<FileRow[]>([]);
-const [uploading, setUploading] = useState(false);
+  const queryClient = useQueryClient();
+  const [uploading, setUploading] = useState(false);
   const [docFiles, setDocFiles] = useState<File[]>([]);
-  const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", description: "", status: "active", priority: "medium", lead_id: "none", budget: "", notes: "", start_date: "", end_date: "" });
 
-  const load = async () => {
-    if (!id) return;
-    const [c, p, f] = await Promise.all([
-      apiList("clients", `?id=${id}&single=true`),
-      apiList("projects", `?client_id=${id}`),
-      apiList("workplace_files", `?client_id=${id}`),
-    ]);
-    setClient(c[0] ?? null);
-    setProjects(p || []);
-    const files = f || [];
-    const grouped: Record<string, FileRow[]> = {};
-    files.forEach((row) => {
-      if (row.project_id) (grouped[row.project_id] = grouped[row.project_id] || []).push(row);
-    });
-    setFilesByProject(grouped);
-    setClientFiles(files.filter((row) => row.client_id === id));
-    setLoading(false);
-  };
+  const { data: client, isLoading: clientLoading } = useQuery<Client | null>({
+    queryKey: ["clients", id],
+    queryFn: async () => {
+      if (!id) return null;
+      const c = await apiList("clients", `?id=${id}&single=true`);
+      return c?.[0] ?? null;
+    },
+    enabled: !!id,
+  });
 
-  useEffect(() => { load(); }, [id]);
+  const { data: projects = [] } = useQuery<Project[]>({
+    queryKey: ["projects", "by-client", id],
+    queryFn: async () => {
+      if (!id) return [];
+      return (await apiList("projects", `?client_id=${id}`)) || [];
+    },
+    enabled: !!id,
+  });
+
+  const { data: allFiles = [] } = useQuery<FileRow[]>({
+    queryKey: ["workplace_files", "by-client", id],
+    queryFn: async () => {
+      if (!id) return [];
+      return (await apiList("workplace_files", `?client_id=${id}`)) || [];
+    },
+    enabled: !!id,
+  });
+
+  const filesByProject = allFiles.reduce((acc, row) => {
+    if (row.project_id) (acc[row.project_id] = acc[row.project_id] || []).push(row);
+    return acc;
+  }, {} as Record<string, FileRow[]>);
+
+  const clientFiles = allFiles.filter((row) => row.client_id === id);
+
+  const loading = clientLoading;
 
   const createProject = async () => {
     if (!id || !form.name.trim()) return toast.error("Project name is required");
@@ -93,7 +106,7 @@ const [uploading, setUploading] = useState(false);
         }
         setDocFiles([]);
       }
-      load();
+      queryClient.invalidateQueries({ queryKey: ["projects"], exact: false });
     } catch (e: any) {
       toast.error(e.message || "Failed to create project");
     }
@@ -117,8 +130,9 @@ const [uploading, setUploading] = useState(false);
         version: 1,
         visibility: "private",
       });
-      toast.success("File uploaded (private â€” only you can see it until shared)");
-      load();
+      toast.success("File uploaded (private \u2014 only you can see it until shared)");
+      queryClient.invalidateQueries({ queryKey: ["workplace_files"], exact: false });
+      queryClient.invalidateQueries({ queryKey: ["projects"], exact: false });
     } catch (e: any) {
       toast.error(e.message || "Upload failed");
     } finally {

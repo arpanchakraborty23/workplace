@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiUpdate, buildQuery, getToken } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, LEAVE_STATUS_LABELS, daysBetween, todayISO } from "@/hooks/use-workplace";
@@ -26,22 +27,51 @@ const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 export default function Leaves() {
   const { user, isManager, isAdmin } = useAuth();
   const { nameOf, byId, people } = useDirectory();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState<"mine" | "approvals">("mine");
-  const [types, setTypes] = useState<Tables<"leave_types">[]>([]);
-  const [balances, setBalances] = useState<Tables<"leave_balances">[]>([]);
-  const [mine, setMine] = useState<Req[]>([]);
-  const [team, setTeam] = useState<Req[]>([]);
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
+
+  const { data: types = [] } = useQuery<Tables<"leave_types">[]>({
+    queryKey: ["leave_types"],
+    queryFn: () => apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })) as Promise<Tables<"leave_types">[]>,
+  });
+
+  const { data: balances = [] } = useQuery<Tables<"leave_balances">[]>({
+    queryKey: ["leave_balances", user?.id],
+    queryFn: () => apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: user!.id, eq__year: new Date().getFullYear() })) as Promise<Tables<"leave_balances">[]>,
+    enabled: !!user,
+  });
+
+  const { data: mine = [] } = useQuery<Req[]>({
+    queryKey: ["leave_requests", "mine"],
+    queryFn: () => apiList<Req>("leave_requests", buildQuery({ eq__user_id: user!.id, order: "created_at.desc" })) as Promise<Req[]>,
+    enabled: !!user,
+  });
+
+  const { data: allRequests = [] } = useQuery<Req[]>({
+    queryKey: ["leave_requests", "all"],
+    queryFn: () => apiList<Req>("leave_requests", buildQuery({ neq__user_id: user!.id, order: "created_at.desc" })) as Promise<Req[]>,
+    enabled: !!user,
+  });
+
+  const team = (() => {
+    if (!user) return [];
+    const myReports = people.filter((p) => p.manager_id === user.id).map((p) => p.user_id);
+    return allRequests.filter((r) => {
+      if (myReports.includes(r.user_id)) return true;
+      const boss = r.user_id in byId ? byId[r.user_id].manager_id : null;
+      return !boss && isAdmin;
+    });
+  })();
 
   const openApply = (wfh: boolean) => {
     setForm({ leave_type_id: wfh ? "" : types[0]?.id || "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: wfh });
     setOpen(true);
   };
 
-  // Deep link: /leaves?apply=leave | ?apply=wfh
   useEffect(() => {
     const a = searchParams.get("apply");
     if (a === "wfh" || a === "leave") {
@@ -50,30 +80,6 @@ export default function Leaves() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
-
-  const load = async () => {
-    if (!user) return;
-    const [t, b, m, all] = await Promise.all([
-      apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })),
-      apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: user.id, eq__year: new Date().getFullYear() })),
-      apiList<Req>("leave_requests", buildQuery({ eq__user_id: user.id, order: "created_at.desc" })),
-      apiList<Req>("leave_requests", buildQuery({ neq__user_id: user.id, order: "created_at.desc" })),
-    ]);
-    setTypes((t as Tables<"leave_types">[]) || []);
-    setBalances((b as Tables<"leave_balances">[]) || []);
-    setMine((m as Req[]) || []);
-    // Approvals = requests from my direct reports, plus (admin only) requests
-    // from people who have no manager (top-of-org fallback to sysadmin).
-    const myReports = people.filter((p) => p.manager_id === user.id).map((p) => p.user_id);
-    const scoped = ((all as Req[]) || []).filter((r) => {
-      if (myReports.includes(r.user_id)) return true;
-      const boss = r.user_id in byId ? byId[r.user_id].manager_id : null;
-      return !boss && isAdmin; // no manager â†’ sysadmin fallback (admin only)
-    });
-    setTeam(scoped);
-  };
-
-  useEffect(() => { load(); }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const balanceFor = (typeId: string) =>
     balances.find((b) => b.leave_type_id === typeId);
@@ -113,7 +119,8 @@ export default function Leaves() {
     setOpen(false);
     setSubmitting(false);
     setForm({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
-    load();
+    queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
+    queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
   };
 
   const decide = async (r: Req, status: "approved" | "rejected") => {
@@ -129,7 +136,8 @@ export default function Leaves() {
       return toast.error(err?.message || "Update failed");
     }
     toast.success(`Request ${status}`);
-    load();
+    queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
+    queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
   };
 
   const typeName = (id?: string | null) => types.find((t) => t.id === id)?.name || "WFH";

@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, fmtTime, todayISO } from "@/hooks/use-workplace";
@@ -28,7 +29,6 @@ export default function Attendance() {
   const { user, isManager } = useAuth();
   const { today, checkIn, checkOut } = useAttendance();
   const { people, nameOf } = useDirectory();
-  const [rows, setRows] = useState<Row[]>([]);
   const [month, setMonth] = useState(() => todayISO().slice(0, 7));
   const [who, setWho] = useState<string>("me");
   const [mode, setMode] = useState("office");
@@ -41,23 +41,26 @@ export default function Attendance() {
     return { start, end: `${ny}-${String(nm).padStart(2, "0")}-01` };
   }, [month]);
 
-  useEffect(() => {
-    if (!user) return;
-    (async () => {
+  const { data: allRows = [] } = useQuery<Row[]>({
+    queryKey: ["attendance", who, today],
+    queryFn: async () => {
       try {
         let url = `${API}/api/g/attendance?order=work_date.desc`;
-        if (who === "me") url += `&user_id=${user.id}`;
+        if (who === "me") url += `&user_id=${user!.id}`;
         else if (who !== "all") url += `&user_id=${who}`;
         const res = await fetch(url, { headers: authHeaders() });
-        const data = res.ok ? ((await res.json()) as Row[]) : [];
-        // client-side date filter (backend generic only supports eq/in)
-        const filtered = (data || []).filter((r) => r.work_date >= range.start && r.work_date < range.end);
-        setRows(filtered);
+        return res.ok ? ((await res.json()) as Row[]) : [];
       } catch {
-        setRows([]);
+        return [];
       }
-    })();
-  }, [user, range, who, today]);
+    },
+    enabled: !!user,
+  });
+
+  const rows = useMemo(
+    () => allRows.filter((r) => r.work_date >= range.start && r.work_date < range.end),
+    [allRows, range],
+  );
 
   const stats = useMemo(() => {
     const present = rows.filter((r) => r.status === "present").length;

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getToken, apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, initials, type Profile } from "@/hooks/use-workplace";
@@ -20,56 +21,50 @@ type ProfileEdit = Partial<Profile> & { __role?: string };
 export default function Team() {
   const { user, isAdmin, isManager } = useAuth();
   const isEmployeeView = !isAdmin && !isManager;
-  const { people, byId, nameOf, reload } = useDirectory();  const [roles, setRoles] = useState<Record<string, string>>({});
-  const [lastActive, setLastActive] = useState<Record<string, string>>({});
+  const { people, byId, nameOf, reload } = useDirectory();
+  const queryClient = useQueryClient();
   const [q, setQ] = useState("");
   const [view, setView] = useState<"directory" | "grid" | "org">("directory");
   const [active, setActive] = useState<Profile | null>(null);
   const [edit, setEdit] = useState<ProfileEdit>({});
 
-  useEffect(() => {
-    loadRoles();
-    loadLastActive();
-  }, [people]);
-
-  // Dict-driven backend fetch ?" no direct DB from UI for security
   const getAuthHeader = async (): Promise<Record<string, string>> => {
     const token = getToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
   const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
-  // Latest audit activity per employee → "last active"
-  const loadLastActive = async () => {
-    try {
+  const { data: roles = {} } = useQuery<Record<string, string>>({
+    queryKey: ["employees", "roles"],
+    queryFn: async () => {
+      try {
+        const headers = await getAuthHeader();
+        const res = await fetch(`${API}/api/employees`, { headers });
+        if (res.ok) {
+          const data = await res.json();
+          const m: Record<string, string> = {};
+          (data as any[]).forEach((r: any) => { m[r.user_id] = r.role as string; });
+          return m;
+        }
+      } catch {}
+      const data = await apiList<any>("user_roles");
+      const m: Record<string, string> = {};
+      (data as any[] || []).forEach((r: any) => { m[r.user_id] = r.role as string; });
+      return m;
+    },
+  });
+
+  const { data: lastActive = {} } = useQuery<Record<string, string>>({
+    queryKey: ["audit_logs", "last-active"],
+    queryFn: async () => {
       const rows = await apiList<any>("audit_logs", buildQuery({ order: "created_at.desc", limit: 400 }));
       const m: Record<string, string> = {};
       ((rows as any[]) || []).forEach((r) => {
         if (r.user_id && !m[r.user_id]) m[r.user_id] = r.created_at;
       });
-      setLastActive(m);
-    } catch {}
-  };
-
-  const loadRoles = async () => {
-    // Try backend employees (secure) first, fallback to mock
-    try {
-      const headers = await getAuthHeader();
-      const res = await fetch(`${API}/api/employees`, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        const m: Record<string, string> = {};
-        (data as any[]).forEach((r: any) => { m[r.user_id] = r.role as string; });
-        setRoles(m);
-        return;
-      }
-    } catch {}
-    apiList<any>("user_roles").then((data) => {
-      const m: Record<string, string> = {};
-      (data as any[] || []).forEach((r: any) => { m[r.user_id] = r.role as string; });
-      setRoles(m);
-    });
-  };
+      return m;
+    },
+  });
 
   const changeRole = async (uid: string, next: string) => {
     try {
@@ -82,11 +77,10 @@ export default function Team() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed");
       toast.success("Role updated (backend)");
-      setRoles((r) => ({ ...r, [uid]: next }));
+      queryClient.invalidateQueries({ queryKey: ["employees"] });
       reload();
       return;
     } catch (e: any) {
-      // Dev fallback (no backend): only admins may change roles
       if (!isAdmin) return toast.error("Only admins can change roles");
       try {
         await apiUpdate("user_roles", `eq__user_id=${uid}`, { role: next as any });
@@ -94,7 +88,7 @@ export default function Team() {
         return toast.error(err?.message || "Role update failed");
       }
       toast.success("Role updated");
-      setRoles((r) => ({ ...r, [uid]: next }));
+      queryClient.invalidateQueries({ queryKey: ["employees"] });
       reload();
     }
   };
@@ -139,7 +133,7 @@ export default function Team() {
       toast.success("Profile updated (backend secured)");
       setActive(null);
       reload();
-      loadRoles();
+      queryClient.invalidateQueries({ queryKey: ["employees"] });
       return;
     } catch (e: any) {
       // Fallback to mock direct DB (dev without backend)

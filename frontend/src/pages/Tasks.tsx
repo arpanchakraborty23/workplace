@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, PRIORITIES } from "@/hooks/use-workplace";
 import { useTasksBundle } from "@/hooks/use-tasks-bundle";
@@ -63,13 +63,6 @@ export default function Tasks() {
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
-
-  useEffect(() => {
-    // No frontend-to-database realtime. Poll the backend tasks endpoint so edits
-    // from other users/tabs show up; every local mutation also calls reload().
-    const id = setInterval(() => reload(), 15000);
-    return () => clearInterval(id);
-  }, [reload]);
 
   const filtered = useMemo(
     () =>

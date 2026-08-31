@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { todayISO } from "@/hooks/use-workplace";
@@ -48,9 +49,7 @@ function shortDate(d: string): string {
 
 export default function Worksheet() {
   const { user } = useAuth();
-  const [projects, setProjects] = useState<Tables<"projects">[]>([]);
-  const [logs, setLogs] = useState<Log[]>([]);
-  const [entriesByLog, setEntriesByLog] = useState<Record<string, Entry[]>>({});
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -61,24 +60,30 @@ export default function Worksheet() {
   });
   const [draftEntries, setDraftEntries] = useState<DraftEntry[]>([]);
 
-  const load = async () => {
-    if (!user) return;
-    const [p, l, e] = await Promise.all([
-      apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })),
-      apiList<Log>("daily_logs", buildQuery({ eq__user_id: user.id, order: "log_date.desc", limit: 60 })),
-      apiList<Entry>("log_entries"),
-    ]);
-    setProjects(p || []);
-    setLogs(l || []);
+  const { data: projects = [] } = useQuery<Tables<"projects">[]>({
+    queryKey: ["projects"],
+    queryFn: () => apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })) as Promise<Tables<"projects">[]>,
+  });
+
+  const { data: logs = [] } = useQuery<Log[]>({
+    queryKey: ["daily_logs", user?.id],
+    queryFn: () => apiList<Log>("daily_logs", buildQuery({ eq__user_id: user!.id, order: "log_date.desc", limit: 60 })) as Promise<Log[]>,
+    enabled: !!user,
+  });
+
+  const { data: entries = [] } = useQuery<Entry[]>({
+    queryKey: ["log_entries"],
+    queryFn: () => apiList<Entry>("log_entries") as Promise<Entry[]>,
+  });
+
+  const entriesByLog = useMemo(() => {
     const map: Record<string, Entry[]> = {};
-    (e || []).forEach((ent) => {
+    entries.forEach((ent) => {
       (map[ent.log_id] = map[ent.log_id] || []).push(ent);
     });
     Object.values(map).forEach((arr) => arr.sort((a, b) => a.time.localeCompare(b.time)));
-    setEntriesByLog(map);
-  };
-
-    useEffect(() => { load(); /* eslint-disable-next-line */ }, [user]);
+    return map;
+  }, [entries]);
 
   const entriesFor = (id: string) => entriesByLog[id] || [];
 
@@ -185,7 +190,8 @@ export default function Worksheet() {
 
     toast.success(editingId ? "Worksheet updated" : "Worksheet saved");
     setOpen(false);
-    load();
+    queryClient.invalidateQueries({ queryKey: ["daily_logs"] });
+    queryClient.invalidateQueries({ queryKey: ["log_entries"] });
   };
 
   const removeLog = async (l: Log) => {
@@ -193,7 +199,8 @@ export default function Worksheet() {
     await apiDelete("log_entries", buildQuery({ eq__log_id: l.id }));
     await apiDelete("daily_logs", `eq__id=${l.id}`);
     toast.success("Entry deleted");
-    load();
+    queryClient.invalidateQueries({ queryKey: ["daily_logs"] });
+    queryClient.invalidateQueries({ queryKey: ["log_entries"] });
   };
 
   return (

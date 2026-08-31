@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveCall } from "@/contexts/LiveCallContext";
 import { useDirectory, todayISO } from "@/hooks/use-workplace";
@@ -32,13 +33,10 @@ export default function Meetings() {
   const initialRoom = searchParams.get("room") || "";
   const [roomName, setRoomName] = useState(initialRoom);
   const live = useLiveCall();
+  const queryClient = useQueryClient();
 
-  // Teams-like meeting management
   const [tab, setTab] = useState("upcoming");
-  const [meetings, setMeetings] = useState<Tables<"meetings">[]>([]);
-  const [calendarEvents, setCalendarEvents] = useState<any[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
-  const [history, setHistory] = useState<any[]>([]);
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [directCallee, setDirectCallee] = useState<string>("none");
@@ -50,8 +48,6 @@ export default function Meetings() {
   };
 
   const openRecording = async (m: any) => {
-    // Bucket object path (e.g. recordings/... or files/...) → resolve a private
-    // signed/media URL like other workplace files; direct URL → open as-is.
     const raw = m.recording_url;
     if (!raw) return void toast("No recording for this meeting");
     if (raw.startsWith("recordings/") || raw.startsWith("files/")) {
@@ -62,60 +58,65 @@ export default function Meetings() {
     return void window.open(raw, "_blank");
   };
 
-  // Fetch meetings + calendar + history â€” dict-driven
-  const loadMeetings = async () => {
-    const fetches: Record<string, () => Promise<void>> = {
-      upcoming: async () => {
-        try {
-          const h = await getAuthHeader();
-          const r = await fetch(`${API_URL}/api/meetings?scope=upcoming`, { headers: h });
-          if (r.ok) setMeetings(await r.json());
-          else {
-            const data = await apiList("meetings", buildQuery({ order: "scheduled_at.asc" }));
-            setMeetings((data as any) || []);
-          }
-        } catch {
-          const data = await apiList("meetings", buildQuery({ order: "scheduled_at.asc" }));
-          setMeetings((data as any) || []);
+  const { data: meetings = [] } = useQuery<Tables<"meetings">[]>({
+    queryKey: ["meetings", "upcoming"],
+    queryFn: async () => {
+      try {
+        const h = await getAuthHeader();
+        const r = await fetch(`${API_URL}/api/meetings?scope=upcoming`, { headers: h });
+        if (r.ok) return r.json();
+      } catch {}
+      const data = await apiList("meetings", buildQuery({ order: "scheduled_at.asc" }));
+      return (data as any) || [];
+    },
+    refetchInterval: 30000,
+  });
+
+  const { data: calendarEvents = [] } = useQuery<any[]>({
+    queryKey: ["meetings", "calendar", todayISO().slice(0, 7)],
+    queryFn: async () => {
+      const month = todayISO().slice(0, 7);
+      try {
+        const h = await getAuthHeader();
+        const r = await fetch(`${API_URL}/api/meetings/calendar?month=${month}`, { headers: h });
+        if (r.ok) {
+          const j = await r.json();
+          return j.events || [];
         }
-      },
-      calendar: async () => {
-        const month = todayISO().slice(0, 7);
-        try {
-          const h = await getAuthHeader();
-          const r = await fetch(`${API_URL}/api/meetings/calendar?month=${month}`, { headers: h });
-          if (r.ok) {
-            const j = await r.json();
-            setCalendarEvents(j.events || []);
-            return;
-          }
-        } catch {}
-        // Fallback: derive from meetings + leaves + attendance
-        const [m, l, a] = await Promise.all([
-          apiList("meetings"),
-          apiList("leave_requests", buildQuery({ eq__status: "approved" })),
-          apiList("attendance"),
-        ]);
-        const ev: any[] = [];
-        (m as any[] || []).forEach((mt: any) => ev.push({ date: mt.scheduled_at?.slice(0, 10), kind: "meeting", title: mt.title, meeting_id: mt.id }));
-        (l as any[] || []).forEach((lv: any) => ev.push({ date: lv.from_date, kind: "holiday", title: `Leave: ${lv.reason || "Holiday"}` }));
-        (a as any[] || []).forEach((at: any) => ev.push({ date: at.work_date, kind: "attendance", title: `Attendance ${at.status}` }));
-        setCalendarEvents(ev);
-      },
-      history: async () => {
-        try {
-          const h = await getAuthHeader();
-          const r = await fetch(`${API_URL}/api/meetings?scope=history`, { headers: h });
-          if (r.ok) setHistory(await r.json());
-        } catch {}
-      },
-    };
-    await Promise.all(Object.values(fetches).map((fn) => fn()));
+      } catch {}
+      const [m, l, a] = await Promise.all([
+        apiList("meetings"),
+        apiList("leave_requests", buildQuery({ eq__status: "approved" })),
+        apiList("attendance"),
+      ]);
+      const ev: any[] = [];
+      (m as any[] || []).forEach((mt: any) => ev.push({ date: mt.scheduled_at?.slice(0, 10), kind: "meeting", title: mt.title, meeting_id: mt.id }));
+      (l as any[] || []).forEach((lv: any) => ev.push({ date: lv.from_date, kind: "holiday", title: `Leave: ${lv.reason || "Holiday"}` }));
+      (a as any[] || []).forEach((at: any) => ev.push({ date: at.work_date, kind: "attendance", title: `Attendance ${at.status}` }));
+      return ev;
+    },
+    refetchInterval: 30000,
+  });
+
+  const { data: history = [] } = useQuery<any[]>({
+    queryKey: ["meetings", "history"],
+    queryFn: async () => {
+      try {
+        const h = await getAuthHeader();
+        const r = await fetch(`${API_URL}/api/meetings?scope=history`, { headers: h });
+        if (r.ok) return r.json();
+      } catch {}
+      return [];
+    },
+    refetchInterval: 30000,
+  });
+
+  const loadProjects = async () => {
     const p = await apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" }));
     setProjects((p as Tables<"projects">[]) || []);
   };
 
-  useEffect(() => { loadMeetings(); const iv = setInterval(loadMeetings, 30000); return () => clearInterval(iv); }, []);
+  useState(() => { loadProjects(); });
 
   // Incoming-call ringing lives in global CallContext (app-wide ringtone)
 
@@ -181,7 +182,7 @@ export default function Meetings() {
       toast.success("Meeting scheduled â€” notifications sent");
       setCreateOpen(false);
       setForm({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [], guests: "" });
-      loadMeetings();
+      queryClient.invalidateQueries({ queryKey: ["meetings"] });
     } catch (e: any) {
       // Fallback via generic API (no-op if backend already created it)
       if (e?.message !== "Failed") return toast.error(e?.message || "Failed to schedule");

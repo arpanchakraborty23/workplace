@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from "react";
+﻿import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory } from "@/hooks/use-workplace";
@@ -18,8 +19,6 @@ type StagedFile = { id: number; file: File };
 export default function Files() {
   const { user } = useAuth();
   const { nameOf } = useDirectory();
-  const [files, setFiles] = useState<FileRow[]>([]);
-  const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [q, setQ] = useState("");
   const [project, setProject] = useState("all");
   const [uploadTo, setUploadTo] = useState("none");
@@ -28,16 +27,15 @@ export default function Files() {
   const [previewFile, setPreviewFile] = useState<FileRow | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
 
-  const load = async () => {
-    const [f, p] = await Promise.all([
-      apiList<FileRow>("workplace_files", buildQuery({ order: "created_at.desc" })),
-      apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })),
-    ]);
-    setFiles((f as FileRow[]) || []);
-    setProjects((p as Tables<"projects">[]) || []);
-  };
+  const { data: files = [], refetch } = useQuery<FileRow[]>({
+    queryKey: ["workplace_files"],
+    queryFn: () => apiList<FileRow>("workplace_files", buildQuery({ order: "created_at.desc" })) as Promise<FileRow[]>,
+  });
 
-  useEffect(() => { load(); }, []);
+  const { data: projects = [] } = useQuery<Tables<"projects">[]>({
+    queryKey: ["projects"],
+    queryFn: () => apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })) as Promise<Tables<"projects">[]>,
+  });
 
   const stage = (list: FileList | null) => {
     if (!list) return;
@@ -85,7 +83,7 @@ export default function Files() {
     } else {
       toast.success(`${staged.length - failed} uploaded, ${failed} failed`);
     }
-    load();
+    refetch();
   };
 
   const openPreview = (f: FileRow) => {
@@ -101,7 +99,7 @@ export default function Files() {
       return toast.error(err?.message || "Delete failed");
     }
     toast.success("File deleted");
-    load();
+    refetch();
   };
 
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name || "General";

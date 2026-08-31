@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/AppLayout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -197,11 +198,9 @@ const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", l
 function TeamTab() {
   const { user, isAdmin } = useAuth();
   const { people, reload } = useDirectory();
-  const [members, setMembers] = useState<any[]>([]);
-  const [invitations, setInvitations] = useState<any[]>([]);
+  const queryClient = useQueryClient();
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<string>("employee");
-  const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -212,18 +211,24 @@ function TeamTab() {
   const [designation, setDesignation] = useState("");
   const [blockingUserId, setBlockingUserId] = useState<string | null>(null);
 
-  const fetchData = async () => {
-    const { data } = await apiRpc<any>("get_team_members");
-    setMembers(data || []);
-    try {
-      const t = getToken();
-      const res = await fetch(`${API}/api/auth/invitations`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
-      setInvitations(res.ok ? await res.json() : []);
-    } catch { setInvitations([]); }
-    setLoading(false);
-  };
+  const { data: members = [], refetch: refetchMembers, isLoading: membersLoading } = useQuery<any[]>({
+    queryKey: ["team_members"],
+    queryFn: async () => {
+      const { data } = await apiRpc<any>("get_team_members");
+      return data || [];
+    },
+  });
 
-  useEffect(() => { fetchData(); }, []);
+  const { data: invitations = [], refetch: refetchInvitations, isLoading: invitationsLoading } = useQuery<any[]>({
+    queryKey: ["invitations"],
+    queryFn: async () => {
+      try {
+        const t = getToken();
+        const res = await fetch(`${API}/api/auth/invitations`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+        return res.ok ? res.json() : [];
+      } catch { return []; }
+    },
+  });
 
   const handleCreateAccount = async () => {
     if (!user || !fullName || !email || !password) {
@@ -244,7 +249,8 @@ function TeamTab() {
       setSending(false);
       resetForm();
       await reload();
-      fetchData();
+      queryClient.invalidateQueries({ queryKey: ["team_members"] });
+      queryClient.invalidateQueries({ queryKey: ["invitations"] });
       return;
     } catch (e: any) {
       setSending(false);
@@ -270,7 +276,7 @@ function TeamTab() {
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Invite failed");
       toast({ title: "Invitation sent", description: `Invited ${inviteEmail}` });
       setInviteEmail("");
-      fetchData();
+      queryClient.invalidateQueries({ queryKey: ["invitations"] });
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Invite failed", variant: "destructive" });
     }
@@ -283,7 +289,7 @@ function TeamTab() {
       const res = await fetch(`${API}/api/auth/invitations/${id}`, { method: "DELETE", headers: t ? { Authorization: `Bearer ${t}` } : {} });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Revoke failed");
       toast({ title: "Invitation revoked" });
-      fetchData();
+      queryClient.invalidateQueries({ queryKey: ["invitations"] });
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Revoke failed", variant: "destructive" });
     }
@@ -310,14 +316,14 @@ function TeamTab() {
       if (!res.ok) throw new Error(data.detail || "Action failed");
       toast({ title: `User ${action}ed`, description: `${data.action}` });
       await reload();
-      fetchData();
+      queryClient.invalidateQueries({ queryKey: ["team_members"] });
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Action failed", variant: "destructive" });
     }
     setBlockingUserId(null);
   };
 
-  if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
+  if (membersLoading || invitationsLoading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
 
   return (
     <div className="divide-y divide-border">
@@ -435,25 +441,26 @@ function TeamTab() {
 
 function NotificationsTab() {
   const { user } = useAuth();
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [prefs, setPrefs] = useState({ email_on_new_bug: true, email_on_assignment: true, email_on_status_change: true, email_on_comment: true, email_on_sla_breach: true, daily_digest: false });
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("mk_notif_sound") !== "false");
   const [ringtoneEnabled, setRingtoneEnabled] = useState(() => localStorage.getItem("mk_notif_ringtone") !== "false");
   const [existingId, setExistingId] = useState<string | null>(null);
 
+  const { data: notifPref, isLoading: notifPrefLoading } = useQuery<any>({
+    queryKey: ["notification_preferences", user?.id],
+    queryFn: () => apiList<any>("notification_preferences", buildQuery({ eq__user_id: user!.id }), true),
+    enabled: !!user,
+  });
+
   useEffect(() => {
-    if (!user) return;
-    apiList<any>("notification_preferences", buildQuery({ eq__user_id: user.id }), true).then((data: any) => {
-      if (data) {
-        setPrefs({ email_on_new_bug: data.email_on_new_bug, email_on_assignment: data.email_on_assignment, email_on_status_change: data.email_on_status_change, email_on_comment: data.email_on_comment, email_on_sla_breach: data.email_on_sla_breach, daily_digest: data.daily_digest });
-        if (data.sound_enabled !== undefined) setSoundEnabled(data.sound_enabled);
-        if (data.ringtone_enabled !== undefined) setRingtoneEnabled(data.ringtone_enabled);
-        setExistingId(data.id);
-      }
-      setLoading(false);
-    }).catch(() => setLoading(false));
-  }, [user]);
+    if (notifPref) {
+      setPrefs({ email_on_new_bug: notifPref.email_on_new_bug, email_on_assignment: notifPref.email_on_assignment, email_on_status_change: notifPref.email_on_status_change, email_on_comment: notifPref.email_on_comment, email_on_sla_breach: notifPref.email_on_sla_breach, daily_digest: notifPref.daily_digest });
+      if (notifPref.sound_enabled !== undefined) setSoundEnabled(notifPref.sound_enabled);
+      if (notifPref.ringtone_enabled !== undefined) setRingtoneEnabled(notifPref.ringtone_enabled);
+      setExistingId(notifPref.id);
+    }
+  }, [notifPref]);
 
   const handleSave = async () => {
     if (!user) return;
@@ -492,7 +499,7 @@ function NotificationsTab() {
     { key: "daily_digest" as const, label: "Daily Digest" },
   ];
 
-  if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
+  if (notifPrefLoading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
 
   return (
     <div className="divide-y divide-border">
@@ -658,27 +665,26 @@ function GeneralTab() {
 // ─── Leave Policy & Holidays Tab (admin) ──────────────────────────
 
 function LeaveAdminTab() {
-  const [types, setTypes] = useState<Tables<"leave_types">[]>([]);
-  const [holidays, setHolidays] = useState<Tables<"company_holidays">[]>([]);
+  const queryClient = useQueryClient();
   const [quotas, setQuotas] = useState<Record<string, number>>({});
   const [hName, setHName] = useState("");
   const [hDate, setHDate] = useState("");
-  const [loading, setLoading] = useState(true);
 
-  const load = async () => {
-    try {
-      const [t, h] = await Promise.all([
-        apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })),
-        apiList<Tables<"company_holidays">>("company_holidays", buildQuery({ order: "date.asc" })),
-      ]);
-      setTypes(t || []);
-      setQuotas(Object.fromEntries((t || []).map((x) => [x.id, Number(x.default_annual_quota)])));
-      setHolidays(h || []);
-    } finally {
-      setLoading(false);
+  const { data: types = [] } = useQuery<Tables<"leave_types">[]>({
+    queryKey: ["leave_types"],
+    queryFn: () => apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })) as Promise<Tables<"leave_types">[]>,
+  });
+
+  const { data: holidays = [] } = useQuery<Tables<"company_holidays">[]>({
+    queryKey: ["company_holidays"],
+    queryFn: () => apiList<Tables<"company_holidays">>("company_holidays", buildQuery({ order: "date.asc" })) as Promise<Tables<"company_holidays">[]>,
+  });
+
+  useEffect(() => {
+    if (types.length > 0 && Object.keys(quotas).length === 0) {
+      setQuotas(Object.fromEntries(types.map((x) => [x.id, Number(x.default_annual_quota)])));
     }
-  };
-  useEffect(() => { load(); }, []);
+  }, [types, quotas]);
 
   const saveQuota = async (id: string) => {
     try {
@@ -701,7 +707,7 @@ function LeaveAdminTab() {
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Failed");
       setHName(""); setHDate("");
       toast({ title: "Holiday added — visible on everyone's calendar" });
-      load();
+      queryClient.invalidateQueries({ queryKey: ["company_holidays"] });
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Failed to add holiday", variant: "destructive" });
     }
@@ -710,13 +716,13 @@ function LeaveAdminTab() {
   const delHoliday = async (id: string) => {
     try {
       await apiDelete("company_holidays", `eq__id=${id}`);
-      setHolidays((h) => h.filter((x) => x.id !== id));
+      queryClient.invalidateQueries({ queryKey: ["company_holidays"] });
     } catch (e: any) {
       toast({ title: "Error", description: e?.message || "Delete failed", variant: "destructive" });
     }
   };
 
-  if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
+  if (types.length === 0) return <div className="flex justify-center py-12"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
 
   return (
     <div className="px-4 md:px-6 py-4 space-y-6 max-w-xl">
