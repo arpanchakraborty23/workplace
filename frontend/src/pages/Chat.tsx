@@ -12,9 +12,10 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
-  Hash, Phone, Send, Video, Loader2, ScrollText, FileText,
-  Paperclip, Palette, X, Image, Upload, Check,
+  Hash, Phone, Send, Loader2, ScrollText, FileText,
+  Paperclip, Palette, X, Upload, Check,
 } from "lucide-react";
+import { ChatMessage } from "@/components/chat/ChatMessage";
 import type { Tables } from "@/lib/db-types";
 
 type Channel = Tables<"channels">;
@@ -394,7 +395,7 @@ export default function Chat() {
                           : "bg-white/[0.08] backdrop-blur-sm text-white/90 rounded-bl-sm border border-white/[0.06]"
                       }`}>
                         {!mine && <div className="mb-0.5 text-[10px] font-medium text-white/50">{sender?.full_name || "Unknown"}</div>}
-                        {textContent && <div className="text-[12px] break-words whitespace-pre-wrap">{textContent}</div>}
+                        {textContent && <ChatMessage content={textContent} isMine={mine} />}
                         {fileMatch && (
                           <div className={`mt-1.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${
                             mine ? "bg-white/15" : "bg-white/[0.06] border border-white/[0.06]"
