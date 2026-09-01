@@ -117,9 +117,7 @@ async def lifespan(app: FastAPI):
         from app.models.user import RolePermission as _RolePermission
 
         async with async_session() as s:
-            n = (
-                await s.execute(_select(_func.count()).select_from(_RolePermission))
-            ).scalar() or 0
+            n = (await s.execute(_select(_func.count()).select_from(_RolePermission))).scalar() or 0
             if n == 0:
                 for role in _ROLES:
                     for pk in _PAGE_KEYS:
