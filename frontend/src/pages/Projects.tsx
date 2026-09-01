@@ -42,6 +42,18 @@ export default function Projects() {
 
   const clientMap = Object.fromEntries(clients.map((cl) => [cl.id, cl]));
 
+  const deleteProject = async (e: React.MouseEvent, p: Project) => {
+    e.stopPropagation();
+    if (!window.confirm(`Delete project "${p.name}"? This cannot be undone.`)) return;
+    try {
+      await apiDelete("projects", `eq__id=${p.id}`);
+      toast.success("Project deleted");
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    } catch (e: any) {
+      toast.error(e?.message || "Delete failed");
+    }
+  };
+
   const analyticsHeader = isEmployee ? null : (
     <KpiStrip
       cells={[
@@ -76,7 +88,14 @@ export default function Projects() {
                     <FolderKanban className="h-4 w-4 text-primary shrink-0" />
                     <span className="text-[13px] font-medium truncate">{p.name}</span>
                   </div>
-                  <ExternalLink className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mt-0.5" />
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isAdmin && (
+                      <button onClick={(e) => deleteProject(e, p)} className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors" title="Delete project">
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                    <ExternalLink className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity mt-0.5" />
+                  </div>
                 </div>
 
                 <div className="mt-2 flex items-center gap-1.5 text-[10px] text-muted-foreground">

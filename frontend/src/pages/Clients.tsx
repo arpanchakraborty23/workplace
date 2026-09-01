@@ -1,7 +1,7 @@
 ﻿import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiList, apiCreate, buildQuery } from "@/lib/api";
+import { apiList, apiCreate, apiDelete, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { PageShell, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Plus, Search, ArrowRight, FolderKanban } from "lucide-react";
+import { Plus, Search, ArrowRight, FolderKanban, Trash2 } from "lucide-react";
 import { initials } from "@/hooks/use-workplace";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
@@ -19,7 +19,7 @@ import { toast } from "sonner";
 type Client = Tables<"clients">;
 
 export default function Clients() {
-  const { isManager } = useAuth();
+  const { isManager, isAdmin } = useAuth();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -96,6 +96,24 @@ export default function Clients() {
       || (c.industry || "").toLowerCase().includes(q),
     );
   }, [clients, query]);
+
+  const deleteClient = async (e: React.MouseEvent, c: Client) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const projectCount = counts[c.id]?.total || 0;
+    const msg = projectCount > 0
+      ? `Delete client "${c.name}" and its ${projectCount} project(s)? This cannot be undone.`
+      : `Delete client "${c.name}"? This cannot be undone.`;
+    if (!window.confirm(msg)) return;
+    try {
+      await apiDelete("clients", `eq__id=${c.id}`);
+      toast.success("Client deleted");
+      queryClient.invalidateQueries({ queryKey: ["clients"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    } catch (e: any) {
+      toast.error(e?.message || "Delete failed");
+    }
+  };
 
   const totalProjects = clients.reduce((s, c) => s + (counts[c.id]?.total || 0), 0);
   const activeProjects = clients.reduce((s, c) => s + (counts[c.id]?.active || 0), 0);
@@ -264,6 +282,11 @@ export default function Clients() {
                   </div>
                 </div>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                {isAdmin && (
+                  <button onClick={(e) => deleteClient(e, c)} className="shrink-0 p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors opacity-0 group-hover:opacity-100" title="Delete client">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </Link>
             ))}
           </div>

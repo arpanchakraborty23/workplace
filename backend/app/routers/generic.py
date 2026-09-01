@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import asc, desc, or_, select
+from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
@@ -476,6 +477,39 @@ async def generic_delete(
         stmt = _apply_filters(stmt, model, q)
         res = await db.execute(stmt)
         rows = res.scalars().all()
+
+        # Cascade delete for projects
+        if table == "projects":
+            for obj in rows:
+                pid = getattr(obj, "id", None)
+                if pid:
+                    for child_model in [ProjectMember, Task, TaskChecklist, TaskComment, TaskFile, TaskAssignee, TaskUpdate, WorkplaceFile, Meeting, Issue]:
+                        try:
+                            await db.execute(sa_delete(child_model).where(child_model.project_id == pid))
+                        except Exception:
+                            pass
+
+        # Cascade delete for clients
+        if table == "clients":
+            for obj in rows:
+                cid = getattr(obj, "id", None)
+                if cid:
+                    # Delete projects under this client first
+                    proj_rows = (await db.execute(select(Project).where(Project.client_id == cid))).scalars().all()
+                    for proj in proj_rows:
+                        pid = proj.id
+                        for child_model in [ProjectMember, Task, TaskChecklist, TaskComment, TaskFile, TaskAssignee, TaskUpdate, WorkplaceFile, Meeting, Issue]:
+                            try:
+                                await db.execute(sa_delete(child_model).where(child_model.project_id == pid))
+                            except Exception:
+                                pass
+                        await db.delete(proj)
+                    # Delete client-level files
+                    try:
+                        await db.execute(sa_delete(WorkplaceFile).where(WorkplaceFile.client_id == cid))
+                    except Exception:
+                        pass
+
         for obj in rows:
             try:
                 db.add(

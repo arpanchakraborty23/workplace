@@ -22,7 +22,7 @@ import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/Tas
 import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { AvatarStack } from "@/components/tasks/primitives";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
-import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye, FileText } from "lucide-react";
+import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye, FileText, Trash2 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
@@ -108,7 +108,7 @@ function NewTaskDialog({
 
 export default function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
-  const { user, isManager } = useAuth();
+  const { user, isManager, isAdmin } = useAuth();
   const { people, nameOf } = useDirectory();
   const { bundle, loading: bundleLoading, reload, projects } = useTasksBundle(id);
   const navigate = useNavigate();
@@ -519,6 +519,18 @@ export default function ProjectDetail() {
           <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={() => navigate(`/projects/${id}/report`)}>
             <FileText className="h-3 w-3" /> Progress Report
           </Button>
+          {isAdmin && (
+            <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 text-destructive hover:bg-destructive/10" onClick={async () => {
+              if (!window.confirm(`Delete project "${project.name}"? This cannot be undone.`)) return;
+              try {
+                await apiDelete("projects", `eq__id=${id}`);
+                toast.success("Project deleted");
+                navigate("/projects");
+              } catch (e: any) { toast.error(e?.message || "Delete failed"); }
+            }}>
+              <Trash2 className="h-3 w-3" /> Delete
+            </Button>
+          )}
         </div>
       }
     >

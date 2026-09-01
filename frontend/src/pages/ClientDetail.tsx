@@ -1,8 +1,8 @@
 ﻿import { useState } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiList, apiCreate, apiUpload, apiSignedUrl } from "@/lib/api";
+import { apiList, apiCreate, apiDelete, apiUpload, apiSignedUrl } from "@/lib/api";
 import { PageShell, SectionCard, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useDirectory, initials, PRIORITIES } from "@/hooks/use-workplace";
-import { Loader2, FolderKanban, Mail, Building2, MapPin, Phone, Plus, FileText, CalendarDays, Flag, UserRound, Upload, Download } from "lucide-react";
+import { Loader2, FolderKanban, Mail, Building2, MapPin, Phone, Plus, FileText, CalendarDays, Flag, UserRound, Upload, Download, Trash2 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 
@@ -31,8 +31,10 @@ const formattedBudget = (b?: number | null) =>
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const { user, isManager, isAdmin } = useAuth();
   const canCreate = isManager || isAdmin;
+  const canDelete = isAdmin;
   const { people, nameOf } = useDirectory();
   const queryClient = useQueryClient();
   const [uploading, setUploading] = useState(false);
@@ -164,7 +166,8 @@ export default function ClientDetail() {
     <PageShell
       title={client.name}
       actions={
-        canCreate && (
+        <div className="flex items-center gap-2">
+        {canCreate && (
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button size="sm" className="h-7 text-[12px] gap-1.5"><Plus className="h-3.5 w-3.5" /> New Project</Button>
@@ -246,7 +249,24 @@ export default function ClientDetail() {
               <DialogFooter><Button size="sm" className="h-8 text-[12px]" onClick={createProject}>Create</Button></DialogFooter>
             </DialogContent>
           </Dialog>
-        )
+        )}
+        {canDelete && (
+          <Button size="sm" variant="outline" className="h-7 text-[12px] gap-1.5 text-destructive hover:bg-destructive/10" onClick={async () => {
+            const projectCount = projects.length;
+            const msg = projectCount > 0
+              ? `Delete client "${client.name}" and its ${projectCount} project(s)? This cannot be undone.`
+              : `Delete client "${client.name}"? This cannot be undone.`;
+            if (!window.confirm(msg)) return;
+            try {
+              await apiDelete("clients", `eq__id=${id}`);
+              toast.success("Client deleted");
+              navigate("/clients");
+            } catch (e: any) { toast.error(e?.message || "Delete failed"); }
+          }}>
+            <Trash2 className="h-3.5 w-3.5" /> Delete
+          </Button>
+        )}
+        </div>
       }
     >
       {/* Client identity card */}
