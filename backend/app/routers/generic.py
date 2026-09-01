@@ -4,7 +4,7 @@ Provides PostgREST-like query params for the frontend adapter.
 
 import logging
 import sys
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import asc, desc, or_, select
@@ -483,9 +483,21 @@ async def generic_delete(
             for obj in rows:
                 pid = getattr(obj, "id", None)
                 if pid:
-                    for child_model in [ProjectMember, Task, TaskChecklist, TaskComment, TaskFile, TaskAssignee, TaskUpdate, WorkplaceFile, Meeting, Issue]:
+                    for child_model in (
+                        ProjectMember,
+                        Task,
+                        TaskChecklist,
+                        TaskComment,
+                        TaskFile,
+                        TaskAssignee,
+                        TaskUpdate,
+                        WorkplaceFile,
+                        Meeting,
+                        Issue,
+                    ):
                         try:
-                            await db.execute(sa_delete(child_model).where(child_model.project_id == pid))
+                            project_col = cast(Any, child_model).project_id
+                            await db.execute(sa_delete(child_model).where(project_col == pid))
                         except Exception:
                             pass
 
@@ -495,18 +507,36 @@ async def generic_delete(
                 cid = getattr(obj, "id", None)
                 if cid:
                     # Delete projects under this client first
-                    proj_rows = (await db.execute(select(Project).where(Project.client_id == cid))).scalars().all()
+                    proj_rows = (
+                        (await db.execute(select(Project).where(Project.client_id == cid)))
+                        .scalars()
+                        .all()
+                    )
                     for proj in proj_rows:
                         pid = proj.id
-                        for child_model in [ProjectMember, Task, TaskChecklist, TaskComment, TaskFile, TaskAssignee, TaskUpdate, WorkplaceFile, Meeting, Issue]:
+                        for child_model in (
+                            ProjectMember,
+                            Task,
+                            TaskChecklist,
+                            TaskComment,
+                            TaskFile,
+                            TaskAssignee,
+                            TaskUpdate,
+                            WorkplaceFile,
+                            Meeting,
+                            Issue,
+                        ):
                             try:
-                                await db.execute(sa_delete(child_model).where(child_model.project_id == pid))
+                                project_col = cast(Any, child_model).project_id
+                                await db.execute(sa_delete(child_model).where(project_col == pid))
                             except Exception:
                                 pass
                         await db.delete(proj)
                     # Delete client-level files
                     try:
-                        await db.execute(sa_delete(WorkplaceFile).where(WorkplaceFile.client_id == cid))
+                        await db.execute(
+                            sa_delete(WorkplaceFile).where(WorkplaceFile.client_id == cid)
+                        )
                     except Exception:
                         pass
 

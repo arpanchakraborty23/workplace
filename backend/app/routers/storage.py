@@ -87,7 +87,9 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
 
 
 @router.get("/{bucket}/content")
-async def get_content(bucket: str, path: str, as_text: bool = False, user=Depends(get_current_user)):
+async def get_content(
+    bucket: str, path: str, as_text: bool = False, user=Depends(get_current_user)
+):
     """Proxy file content to avoid CORS issues with GCS signed URLs."""
     backend, _, mode = _get_gcs_bucket(bucket)
     prefix = _prefix(bucket)

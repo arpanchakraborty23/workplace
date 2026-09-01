@@ -11,6 +11,7 @@ try:
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
             import os
+
             os.environ.setdefault(k.strip(), v.strip())
 except FileNotFoundError:
     pass

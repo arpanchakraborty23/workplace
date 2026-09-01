@@ -360,23 +360,28 @@ async def cancel_leave(
     if req.user_id != uid:
         raise HTTPException(status_code=403, detail="Can only cancel your own requests")
     if req.status not in ("pending", "approved"):
-        raise HTTPException(status_code=400, detail="Only pending or approved requests can be cancelled")
+        raise HTTPException(
+            status_code=400, detail="Only pending or approved requests can be cancelled"
+        )
 
     # Restore balance if approved real leave (not WFH)
     if req.status == "approved" and not req.is_wfh and req.leave_type_id:
         balance = (
-            (await db.execute(
-                select(LeaveBalance).where(
-                    LeaveBalance.user_id == uid,
-                    LeaveBalance.leave_type_id == req.leave_type_id,
-                    LeaveBalance.year == str(datetime.utcnow().year),
+            (
+                await db.execute(
+                    select(LeaveBalance).where(
+                        LeaveBalance.user_id == uid,
+                        LeaveBalance.leave_type_id == req.leave_type_id,
+                        LeaveBalance.year == str(datetime.utcnow().year),
+                    )
                 )
-            ))
+            )
             .scalars()
             .first()
         )
         if balance:
             from datetime import date as _date
+
             days = (_date.fromisoformat(req.to_date) - _date.fromisoformat(req.from_date)).days + 1
             balance.used = max(0, balance.used - days)
             await db.commit()

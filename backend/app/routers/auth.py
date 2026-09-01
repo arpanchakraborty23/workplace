@@ -27,6 +27,7 @@ async def _generate_emp_no(db: AsyncSession) -> str:
         if not exists.scalars().first():
             return emp_no
 
+
 # Dict-driven email templates — no if/else chains
 EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
     "invite": {

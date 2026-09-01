@@ -85,6 +85,7 @@ async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_cu
     is_admin = "admin" in user["roles"]
     # Backfill emp_no for existing users who don't have one
     from app.routers.auth import _generate_emp_no
+
     backfilled = False
     for p in profiles:
         if not p.emp_no:
