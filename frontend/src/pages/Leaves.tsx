@@ -1,7 +1,7 @@
 ﻿import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiList, apiUpdate, buildQuery, getToken } from "@/lib/api";
+import { apiList, buildQuery, getToken } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, LEAVE_STATUS_LABELS, daysBetween, todayISO } from "@/hooks/use-workplace";
 import { PageShell, StatCard, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { Plus, Check, X, CalendarDays, Laptop } from "lucide-react";
+import { Plus, Check, X, CalendarDays, Laptop, Ban } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 
@@ -115,7 +115,7 @@ export default function Leaves() {
       setSubmitting(false);
       return toast.error(err?.message || "Submit failed");
     }
-    toast.success(form.is_wfh ? "WFH request submitted â€” awaiting approval" : "Request submitted â€” awaiting approval");
+    toast.success(form.is_wfh ? "WFH request submitted — awaiting approval" : "Request submitted — awaiting approval");
     setOpen(false);
     setSubmitting(false);
     setForm({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
@@ -126,12 +126,13 @@ export default function Leaves() {
   const decide = async (r: Req, status: "approved" | "rejected") => {
     if (!user) return;
     try {
-      await apiUpdate("leave_requests", `eq__id=${r.id}`, { status, approver_id: user.id, decided_at: new Date().toISOString() });
-      if (status === "approved" && r.leave_type_id && !r.is_wfh) {
-        const days = daysBetween(r.from_date, r.to_date);
-        const bal = await apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: r.user_id, eq__leave_type_id: r.leave_type_id, eq__year: new Date().getFullYear() }), true) as Tables<"leave_balances"> | null;
-        if (bal) await apiUpdate("leave_balances", `eq__id=${bal.id}`, { used: Number(bal.used) + days });
-      }
+      const t = getToken();
+      const res = await fetch(`${API}/api/leaves/${r.id}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Update failed");
     } catch (err: any) {
       return toast.error(err?.message || "Update failed");
     }
@@ -140,9 +141,27 @@ export default function Leaves() {
     queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
   };
 
+  const cancelRequest = async (r: Req) => {
+    if (!user) return;
+    try {
+      const t = getToken();
+      const res = await fetch(`${API}/api/leaves/${r.id}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Cancel failed");
+    } catch (err: any) {
+      return toast.error(err?.message || "Cancel failed");
+    }
+    toast.success("Request cancelled");
+    queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
+    queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
+  };
+
   const typeName = (id?: string | null) => types.find((t) => t.id === id)?.name || "WFH";
   const pending = team.filter((r) => r.status === "pending");
   const list = tab === "mine" ? mine : team;
+  const approverName = (r: Req) => (r.approver_id ? nameOf(r.approver_id) : "—");
 
   // Yearly summary stats
   const year = String(new Date().getFullYear());
@@ -165,12 +184,12 @@ export default function Leaves() {
             <Button size="sm" className="h-7 text-[12px] gap-1.5" onClick={() => openApply(false)}>
               <Plus className="h-3.5 w-3.5" /> Apply Leave
             </Button>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle className="text-[14px]">{form.is_wfh ? "Work from home request" : "Casual / Sick leave request"}</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-3">
-              <Chip tone={form.is_wfh ? "info" : "warning"}>{form.is_wfh ? "WFH â€” needs reporting-person approval" : "Leave â€” needs reporting-person approval"}</Chip>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle className="text-[14px]">{form.is_wfh ? "Work from home request" : "Casual / Sick leave request"}</DialogTitle>
+              </DialogHeader>
+              <div className="space-y-3">
+                <Chip tone={form.is_wfh ? "info" : "warning"}>{form.is_wfh ? "WFH — needs reporting-person approval" : "Leave — needs reporting-person approval"}</Chip>
               {!form.is_wfh && (
                 <div>
                   <Label className="text-[11px]">Leave type</Label>
@@ -205,7 +224,7 @@ export default function Leaves() {
                 <Textarea rows={3} className="text-[12px]" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></div>
               <p className="text-[11px] text-muted-foreground">{daysBetween(form.from_date, form.to_date)} day(s)</p>
             </div>
-            <DialogFooter><Button size="sm" className="h-8 text-[12px]" disabled={submitting} onClick={submit}>{submitting ? "Submittingâ€¦" : "Submit for approval"}</Button></DialogFooter>
+            <DialogFooter><Button size="sm" className="h-8 text-[12px]" disabled={submitting} onClick={submit}>{submitting ? "Submitting…" : "Submit for approval"}</Button></DialogFooter>
           </DialogContent>
         </Dialog>
         </div>
@@ -256,28 +275,46 @@ export default function Leaves() {
         {list.length === 0 ? (
           <EmptyState text="No requests yet." />
         ) : (
-          <div className="space-y-1">
-            {list.map((r) => (
-              <div key={r.id} className="flex items-start justify-between gap-3 rounded px-2 py-2 hover:bg-muted">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12px]">{r.is_wfh ? "Work from home" : typeName(r.leave_type_id)}</span>
-                    <Chip tone={tone(r.status)}>{LEAVE_STATUS_LABELS[r.status]}</Chip>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {tab === "approvals" && `${nameOf(r.user_id)} \u2014`}
-                    {r.from_date} \u2192 {r.to_date} \u00B7 {daysBetween(r.from_date, r.to_date)}d
-                  </div>
-                  {r.reason && <div className="text-[11px] text-muted-foreground mt-0.5">{r.reason}</div>}
-                </div>
-                {tab === "approvals" && r.status === "pending" && canApprove(r) && (
-                  <div className="flex gap-1 shrink-0">
-                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "approved")}><Check className="h-3 w-3" /> Approve</Button>
-                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "rejected")}><X className="h-3 w-3" /> Reject</Button>
-                  </div>
-                )}
-              </div>
-            ))}
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <thead>
+                <tr className="border-b text-left text-muted-foreground">
+                  <th className="pb-1.5 font-medium px-2">Type</th>
+                  {tab === "approvals" && <th className="pb-1.5 font-medium px-2">Employee</th>}
+                  <th className="pb-1.5 font-medium px-2">Reason</th>
+                  <th className="pb-1.5 font-medium px-2">From</th>
+                  <th className="pb-1.5 font-medium px-2">To</th>
+                  <th className="pb-1.5 font-medium px-2 text-right">Days</th>
+                  <th className="pb-1.5 font-medium px-2">Status</th>
+                  {tab === "approvals" && <th className="pb-1.5 font-medium px-2">Approved By</th>}
+                  <th className="pb-1.5 font-medium px-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((r) => (
+                  <tr key={r.id} className="border-b last:border-0 hover:bg-muted/50">
+                    <td className="py-1.5 px-2">{r.is_wfh ? "WFH" : typeName(r.leave_type_id)}</td>
+                    {tab === "approvals" && <td className="py-1.5 px-2">{nameOf(r.user_id)}</td>}
+                    <td className="py-1.5 px-2 max-w-[180px] truncate text-muted-foreground">{r.reason || "\u2014"}</td>
+                    <td className="py-1.5 px-2 whitespace-nowrap">{r.from_date}</td>
+                    <td className="py-1.5 px-2 whitespace-nowrap">{r.to_date}</td>
+                    <td className="py-1.5 px-2 text-right">{daysBetween(r.from_date, r.to_date)}</td>
+                    <td className="py-1.5 px-2"><Chip tone={tone(r.status)}>{LEAVE_STATUS_LABELS[r.status]}</Chip></td>
+                    {tab === "approvals" && <td className="py-1.5 px-2">{approverName(r)}</td>}
+                    <td className="py-1.5 px-2 text-right">
+                      {tab === "mine" && r.status === "pending" && r.user_id === user?.id ? (
+                        <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => cancelRequest(r)}><Ban className="h-3 w-3" /> Cancel</Button>
+                      ) : tab === "approvals" && r.status === "pending" && canApprove(r) ? (
+                        <div className="flex gap-1 justify-end">
+                          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "approved")}><Check className="h-3 w-3" /> Approve</Button>
+                          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "rejected")}><X className="h-3 w-3" /> Reject</Button>
+                        </div>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </SectionCard>

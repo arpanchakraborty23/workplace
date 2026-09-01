@@ -1,5 +1,6 @@
 """Tests for pydantic schemas and constants."""
 
+from app.routers.employees import FIELD_POLICY
 from app.schemas.auth import AuthResponse, AuthUser, SignInRequest
 from app.schemas.common import (
     PRIORITY_TONE,
@@ -64,3 +65,11 @@ def test_auth_response_default_roles():
     user = AuthUser(id="u1", email="test@example.com")
     resp = AuthResponse(user=user, access_token="tok")
     assert resp.roles == []
+
+
+def test_self_profile_policy_allows_employment_fields():
+    self_fields = FIELD_POLICY["self"]
+    for field in {"employment_type", "join_date", "email", "phone", "department", "designation"}:
+        assert field in self_fields
+    assert "manager_id" not in self_fields
+    assert "manager_id" in FIELD_POLICY["admin"]

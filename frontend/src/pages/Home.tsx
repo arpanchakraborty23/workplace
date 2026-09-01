@@ -1,7 +1,7 @@
 ﻿import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiList, apiUpdate, buildQuery } from "@/lib/api";
+import { apiList, buildQuery, getToken } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, todayISO, fmtTime, TASK_STATUS_LABELS } from "@/hooks/use-workplace";
@@ -113,15 +113,18 @@ export default function Home() {
     return allPending;
   }, [allPending, isManager, user, people]);
 
+  const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+
   const decide = async (r: Tables<"leave_requests">, status: "approved" | "rejected") => {
     if (!user || !isManager) return;
     try {
-      await apiUpdate("leave_requests", `eq__id=${r.id}`, { status, approver_id: user.id, decided_at: new Date().toISOString() });
-      if (status === "approved" && r.leave_type_id && !r.is_wfh) {
-        const days = Math.max(1, Math.round((new Date(r.to_date).getTime() - new Date(r.from_date).getTime()) / 86400000) + 1);
-        const bal = await apiList<Tables<"leave_balances">>("leave_balances", buildQuery({ eq__user_id: r.user_id, eq__leave_type_id: r.leave_type_id, eq__year: new Date().getFullYear() }), true) as Tables<"leave_balances"> | null;
-        if (bal) await apiUpdate("leave_balances", `eq__id=${bal.id}`, { used: Number(bal.used) + days });
-      }
+      const t = getToken();
+      const res = await fetch(`${API_URL}/api/leaves/${r.id}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Update failed");
     } catch (err: any) {
       return toast.error(err?.message || "Failed to update request");
     }
@@ -151,7 +154,7 @@ export default function Home() {
   const attendanceTrend = useMemo(() => {
     return myAttendance.map((a) => ({
       date: a.work_date.slice(5),
-      check_in: a.check_in ? fmtTime(a.check_in) : "â€”",
+      check_in: a.check_in ? fmtTime(a.check_in) : "—",
       hours: a.check_in && a.check_out
         ? Math.round(((new Date(a.check_out).getTime() - new Date(a.check_in).getTime()) / 3600000) * 10) / 10
         : 0,
@@ -248,7 +251,7 @@ export default function Home() {
         action={<Link to="/meetings" className="text-[11px] text-primary hover:underline">Meetings</Link>}
       >
         {recordings.length === 0 ? (
-          <EmptyState text="No recordings yet â€” start a recording from inside any meeting." />
+          <EmptyState text="No recordings yet — start a recording from inside any meeting." />
         ) : (
           <div className="space-y-1">
             {recordings.map((mt) => {
@@ -258,10 +261,10 @@ export default function Home() {
                   <Video className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[12px] font-medium">{mt.title}</p>
-                    <p className="text-[10px] text-muted-foreground">{new Date(mt.scheduled_at).toLocaleString()} Â· {mt.duration_minutes}m</p>
+                    <p className="text-[10px] text-muted-foreground">{new Date(mt.scheduled_at).toLocaleString()} · {mt.duration_minutes}m</p>
                   </div>
                   {processing ? (
-                    <Chip tone="warning">processingâ€¦</Chip>
+                    <Chip tone="warning">processing…</Chip>
                   ) : (
                     <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => window.open(mt.recording_url, "_blank")}>Play</Button>
                   )}
@@ -294,7 +297,7 @@ export default function Home() {
                   <TableRow key={t.id} className="cursor-pointer" onClick={() => (window.location.href = "/tasks")}>
                     <TableCell className="text-[12px]">{t.title}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{TASK_STATUS_LABELS[t.status]}</TableCell>
-                    <TableCell className="text-[11px] text-muted-foreground">{t.due_date || "â€”"}</TableCell>
+                    <TableCell className="text-[11px] text-muted-foreground">{t.due_date || "—"}</TableCell>
                     <TableCell>
                       <Chip tone={t.priority === "high" ? "destructive" : t.priority === "medium" ? "warning" : "muted"}>
                         {t.priority}
@@ -387,8 +390,8 @@ export default function Home() {
                   .slice(0, 6)
                   .map((r) => (
                     <TableRow key={r.id}>
-                      <TableCell className="text-[12px]">{nameOf(r.user_id)} Â· {r.is_wfh ? "WFH" : "Leave"}</TableCell>
-                      <TableCell className="text-[11px] text-muted-foreground">{r.from_date} â†’ {r.to_date}</TableCell>
+                      <TableCell className="text-[12px]">{nameOf(r.user_id)} · {r.is_wfh ? "WFH" : "Leave"}</TableCell>
+                      <TableCell className="text-[11px] text-muted-foreground">{r.from_date} → {r.to_date}</TableCell>
                       {isManager && canApproveHome(r) && (
                         <TableCell>
                           <div className="flex gap-1">

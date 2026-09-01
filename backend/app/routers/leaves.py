@@ -1,4 +1,4 @@
-"""Leave application endpoint — validates, auto-provisions yearly balance, creates request.
+"""Leave & WFH application endpoint — validates, auto-provisions yearly balance, creates request.
 
 Approval routing stays reporting-based: requests are approved by the requester's
 direct manager_id (team_lead/manager) with admin fallback for top-of-org.
@@ -44,6 +44,7 @@ async def apply_leave(
     if payload.to_date < payload.from_date:
         raise HTTPException(status_code=400, detail="To date can't be before from date")
 
+    # ── WFH path ────────────────────────────────────────────────────
     if payload.is_wfh:
         req = LeaveRequest(
             user_id=uid,
@@ -58,8 +59,52 @@ async def apply_leave(
         await db.commit()
         await db.refresh(req)
         await event_bus.broadcast("leave_requests", "insert", str(req.id) or "")
+
+        # Notify the reporting person so they see it in approvals
+        try:
+            from sqlalchemy import select as sa_select
+
+            from app.models.user import Profile
+            from app.utils.notifications import create_notification
+
+            me_prof = (
+                (await db.execute(sa_select(Profile).where(Profile.user_id == uid)))
+                .scalars()
+                .first()
+            )
+            my_name = me_prof.full_name if me_prof else "An employee"
+            boss = (
+                (await db.execute(sa_select(Profile).where(Profile.user_id == me_prof.manager_id)))
+                .scalars()
+                .first()
+                if me_prof and me_prof.manager_id
+                else None
+            )
+            if boss:
+                days = _days(payload.from_date, payload.to_date)
+                await create_notification(
+                    db,
+                    user_id=boss.user_id,
+                    title=f"WFH request from {my_name}",
+                    body=f"WFH · {payload.from_date} → {payload.to_date} ({days}d)",
+                    kind="leave",
+                    link="/leaves",
+                    email_kind="leave_request",
+                    email_vars={
+                        "leave_type": "WFH",
+                        "from_date": payload.from_date,
+                        "to_date": payload.to_date,
+                        "days": str(days),
+                    },
+                    email_actor=my_name,
+                )
+                await db.commit()
+        except Exception:
+            await db.rollback()
+
         return req
 
+    # ── Real leave path ─────────────────────────────────────────────
     if not payload.leave_type_id:
         raise HTTPException(status_code=400, detail="Pick a leave type")
     lt = (
@@ -160,7 +205,7 @@ async def apply_leave(
             else None
         )
         if boss:
-            kind_txt = "WFH" if payload.is_wfh else lt.name
+            kind_txt = lt.name
             await create_notification(
                 db,
                 user_id=boss.user_id,
@@ -181,3 +226,155 @@ async def apply_leave(
     except Exception:
         await db.rollback()
     return req
+
+
+# ── Decide (approve / reject) ──────────────────────────────────────
+
+
+class DecidePayload(BaseModel):
+    status: str  # "approved" | "rejected"
+
+
+@router.post("/{request_id}/decide")
+async def decide_leave(
+    request_id: str,
+    payload: DecidePayload,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    if payload.status not in ("approved", "rejected"):
+        raise HTTPException(status_code=400, detail="Status must be 'approved' or 'rejected'")
+
+    from sqlalchemy import select as sa_select
+
+    from app.models.hr import LeaveType
+    from app.models.user import Profile
+    from app.utils.notifications import create_notification
+
+    uid = user["user_id"]
+    req = (
+        (
+            await db.execute(
+                select(LeaveRequest).where(LeaveRequest.id == request_id)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not req:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if req.status != "pending":
+        raise HTTPException(status_code=400, detail="Request is already decided")
+
+    # Permission: only the direct manager or an admin can decide
+    requester_prof = (
+        (await db.execute(sa_select(Profile).where(Profile.user_id == req.user_id)))
+        .scalars()
+        .first()
+    )
+    boss_id = requester_prof.manager_id if requester_prof else None
+    is_admin = user.get("is_admin", False) if isinstance(user, dict) else False
+    if uid != boss_id and not is_admin:
+        raise HTTPException(status_code=403, detail="Not authorised to decide this request")
+
+    # Update status
+    req.status = payload.status
+    req.approver_id = uid
+    req.decided_at = datetime.utcnow()
+    await db.flush()
+
+    # If approved, deduct from leave balance (real leaves only, not WFH)
+    if payload.status == "approved" and req.leave_type_id and not req.is_wfh:
+        days = _days(req.from_date, req.to_date)
+        bal = (
+            (
+                await db.execute(
+                    select(LeaveBalance).where(
+                        and_(
+                            LeaveBalance.user_id == req.user_id,
+                            LeaveBalance.leave_type_id == req.leave_type_id,
+                            LeaveBalance.year == int(req.from_date[:4]),
+                        )
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if bal:
+            bal.used = int(bal.used or 0) + days
+
+    await db.commit()
+
+    # Notify requester via in-app + Resend email
+    try:
+        me_prof = (
+            (await db.execute(sa_select(Profile).where(Profile.user_id == uid)))
+            .scalars()
+            .first()
+        )
+        my_name = me_prof.full_name if me_prof else "Your manager"
+        lt_name = "WFH" if req.is_wfh else "Leave"
+        if req.leave_type_id:
+            lt = (
+                (await db.execute(sa_select(LeaveType).where(LeaveType.id == req.leave_type_id)))
+                .scalars()
+                .first()
+            )
+            if lt:
+                lt_name = lt.name
+        email_tpl = "leave_approved" if payload.status == "approved" else "leave_rejected"
+        await create_notification(
+            db,
+            user_id=req.user_id,
+            title=f"Your {lt_name.lower()} request has been {payload.status}",
+            body=f"{lt_name} · {req.from_date} → {req.to_date} — {payload.status} by {my_name}",
+            kind="info",
+            link="/leaves",
+            email_kind=email_tpl,
+            email_vars={
+                "leave_type": lt_name,
+                "from_date": req.from_date,
+                "to_date": req.to_date,
+            },
+            email_actor=my_name,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+
+    return {"id": req.id, "status": req.status}
+
+
+# ── Cancel (employee withdraws their own pending request) ───────────
+
+
+@router.post("/{request_id}/cancel")
+async def cancel_leave(
+    request_id: str,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    uid = user["user_id"]
+    req = (
+        (
+            await db.execute(
+                select(LeaveRequest).where(LeaveRequest.id == request_id)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not req:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if req.user_id != uid:
+        raise HTTPException(status_code=403, detail="Can only cancel your own requests")
+    if req.status != "pending":
+        raise HTTPException(status_code=400, detail="Only pending requests can be cancelled")
+
+    req.status = "cancelled"
+    req.decided_at = datetime.utcnow()
+    await db.commit()
+    await event_bus.broadcast("leave_requests", "update", str(req.id) or "")
+
+    return {"id": req.id, "status": req.status}

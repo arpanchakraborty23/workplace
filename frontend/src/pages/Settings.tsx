@@ -32,6 +32,11 @@ function ProfileTab() {
   const { user, profile, refreshProfile } = useAuth();
   const [fullName, setFullName] = useState("");
   const [jobTitle, setJobTitle] = useState("");
+  const [empNo, setEmpNo] = useState("");
+  const [department, setDepartment] = useState("");
+  const [designation, setDesignation] = useState("");
+  const [employmentType, setEmploymentType] = useState("");
+  const [joinDate, setJoinDate] = useState("");
   const [saving, setSaving] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
@@ -75,7 +80,15 @@ function ProfileTab() {
   };
 
   useEffect(() => {
-    if (profile) { setFullName(profile.full_name || ""); setJobTitle(profile.job_title || ""); }
+    if (profile) {
+      setFullName(profile.full_name || "");
+      setJobTitle(profile.job_title || "");
+      setEmpNo((profile as any).emp_no || "");
+      setDepartment(profile.department || "");
+      setDesignation(profile.designation || "");
+      setEmploymentType(profile.employment_type || "");
+      setJoinDate(profile.join_date || "");
+    }
   }, [profile]);
 
   const initials = fullName.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
@@ -84,7 +97,14 @@ function ProfileTab() {
     if (!user) return;
     setSaving(true);
     try {
-      await apiUpdate("profiles", `eq__user_id=${user.id}`, { full_name: fullName });
+      await apiUpdate("profiles", `eq__user_id=${user.id}`, {
+        full_name: fullName,
+        emp_no: empNo || null,
+        department: department || null,
+        designation: designation || null,
+        employment_type: employmentType || null,
+        join_date: joinDate || null,
+      });
       toast({ title: "Profile updated" });
       await refreshProfile();
     } catch (e: any) {
@@ -157,6 +177,40 @@ function ProfileTab() {
         </div>
         <Button onClick={handleSaveProfile} disabled={saving} size="sm" className="h-7 text-[12px] mt-3">
           {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save
+        </Button>
+      </div>
+
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Employment Details</p>
+        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
+          <div className="space-y-1">
+            <Label className="text-[12px]">Employee ID</Label>
+            <Input value={empNo} onChange={(e) => setEmpNo(e.target.value)} placeholder="EMP001" className="h-8 text-[13px]" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Department</Label>
+            <Input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Engineering" className="h-8 text-[13px]" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Designation</Label>
+            <Input value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="Product Engineer" className="h-8 text-[13px]" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Employment Type</Label>
+            <Input value={employmentType} onChange={(e) => setEmploymentType(e.target.value)} placeholder="Full-time" className="h-8 text-[13px]" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Date of Joining</Label>
+            <Input type="date" value={joinDate} onChange={(e) => setJoinDate(e.target.value)} className="h-8 text-[13px]" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px] flex items-center gap-1">Job Title <Lock className="h-3 w-3 text-muted-foreground" /></Label>
+            <Input value={jobTitle} readOnly placeholder="Set by admin" className="h-8 text-[13px] bg-muted/50 cursor-not-allowed" />
+            <p className="text-[10px] text-muted-foreground">Managed by administrator</p>
+          </div>
+        </div>
+        <Button onClick={handleSaveProfile} disabled={saving} size="sm" className="h-7 text-[12px] mt-3">
+          {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save Employment Details
         </Button>
       </div>
 
@@ -445,6 +499,7 @@ function NotificationsTab() {
   const [prefs, setPrefs] = useState({ email_on_new_bug: true, email_on_assignment: true, email_on_status_change: true, email_on_comment: true, email_on_sla_breach: true, daily_digest: false });
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("mk_notif_sound") !== "false");
   const [ringtoneEnabled, setRingtoneEnabled] = useState(() => localStorage.getItem("mk_notif_ringtone") !== "false");
+  const [meetingToneEnabled, setMeetingToneEnabled] = useState(() => localStorage.getItem("mk_notif_meeting_tone") !== "false");
   const [existingId, setExistingId] = useState<string | null>(null);
 
   const { data: notifPref, isLoading: notifPrefLoading } = useQuery<any>({
@@ -468,7 +523,8 @@ function NotificationsTab() {
     // Persist sound prefs to localStorage immediately
     localStorage.setItem("mk_notif_sound", String(soundEnabled));
     localStorage.setItem("mk_notif_ringtone", String(ringtoneEnabled));
-    const payload = { ...prefs, sound_enabled: soundEnabled, ringtone_enabled: ringtoneEnabled, user_id: user.id };
+    localStorage.setItem("mk_notif_meeting_tone", String(meetingToneEnabled));
+    const payload = { ...prefs, sound_enabled: soundEnabled, ringtone_enabled: ringtoneEnabled, meeting_tone_enabled: meetingToneEnabled, user_id: user.id };
     if (existingId) {
       try {
         await apiUpdate("notification_preferences", `eq__id=${existingId}`, payload);
@@ -520,6 +576,13 @@ function NotificationsTab() {
               <p className="text-[11px] text-muted-foreground">Ring when someone calls you</p>
             </div>
             <Switch checked={ringtoneEnabled} onCheckedChange={setRingtoneEnabled} className="scale-90" />
+          </div>
+          <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
+            <div>
+              <span className="text-[13px]">Meeting Admin Tone</span>
+              <p className="text-[11px] text-muted-foreground">Play a tone when recording starts or meetings are scheduled</p>
+            </div>
+            <Switch checked={meetingToneEnabled} onCheckedChange={setMeetingToneEnabled} className="scale-90" />
           </div>
         </div>
       </div>

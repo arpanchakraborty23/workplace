@@ -31,7 +31,17 @@ class EmployeeUpdate(BaseModel):
 
 # Dict-driven field policies — which roles can touch which fields
 FIELD_POLICY: dict[str, set[str]] = {
-    "self": {"full_name", "designation", "department", "phone", "avatar_url", "job_title"},
+    "self": {
+        "full_name",
+        "designation",
+        "department",
+        "employment_type",
+        "join_date",
+        "phone",
+        "email",
+        "avatar_url",
+        "job_title",
+    },
     "admin": {
         "full_name",
         "designation",

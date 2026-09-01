@@ -105,7 +105,8 @@ def _lk_creds() -> tuple[str, str, str]:
     )
 
 
-def _egress_client():
+async def _lkapi():
+    """Create a LiveKitAPI instance (new SDK >=1.2 replaces EgressClient)."""
     try:
         from livekit import api as lk_api
     except ImportError:
@@ -113,7 +114,7 @@ def _egress_client():
     url, key, secret = _lk_creds()
     if not url or not key or not secret:
         raise HTTPException(status_code=500, detail="LiveKit not configured")
-    return lk_api, lk_api.EgressClient(url=url, api_key=key, api_secret=secret)
+    return lk_api, lk_api.LiveKitAPI(url=url, api_key=key, api_secret=secret)
 
 
 def _gcp_credentials_json() -> str | None:
@@ -140,22 +141,16 @@ async def start_recording(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    lk_api, client = _egress_client()
+    lk_api, lkapi = await _lkapi()
     room = payload.room_name or "default-room"
     stamp = int(datetime.now(tz=IST).timestamp())
+    gcp_creds = _gcp_credentials_json()
     file_output = lk_api.EncodedFileOutput(
-        file_type=lk_api.EncodedFileType.MP4,
         filepath=f"recordings/{room}-{stamp}.mp4",
     )
-    # Send the recording straight to the shared markom-workplace bucket so it
-    # lives alongside avatars + files (single-bucket policy). gcp= drives the
-    # egress upload; credentials come from the same service-account JSON the
-    # app already uses for storage.
-    gcp_creds = _gcp_credentials_json()
     if gcp_creds:
         try:
             file_output = lk_api.EncodedFileOutput(
-                file_type=lk_api.EncodedFileType.MP4,
                 filepath=f"recordings/{room}-{stamp}.mp4",
                 gcp=lk_api.GCPUpload(
                     credentials=gcp_creds,
@@ -163,16 +158,18 @@ async def start_recording(
                 ),
             )
         except Exception:
-            pass  # if the SDK rejects gcp=, fall back to the default egress target
+            pass
     req = lk_api.RoomCompositeEgressRequest(
         room_name=room,
         layout=payload.layout or "grid",
         file_outputs=[file_output],
     )
     try:
-        info = await client.start_room_composite_egress(req)
+        info = await lkapi.egress.start_room_composite_egress(req)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Egress failed: {e}")
+    finally:
+        await lkapi.aclose()
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
         from sqlalchemy import update as sa_update
@@ -200,11 +197,15 @@ async def stop_recording(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    _lk_api, client = _egress_client()
+    lk_api, lkapi = await _lkapi()
     try:
-        info = await client.stop_egress(payload.egress_id)
+        info = await lkapi.egress.stop_egress(
+            lk_api.StopEgressRequest(egress_id=payload.egress_id)
+        )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Stop failed: {e}")
+    finally:
+        await lkapi.aclose()
     files = getattr(info, "file_results", []) or []
     url = ""
     stored_path = ""

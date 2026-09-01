@@ -25,8 +25,8 @@ const Landing = () => {
       <nav className="fixed top-0 z-50 w-full bg-background/80 backdrop-blur border-b border-border px-6">
         <div className="mx-auto flex h-[56px] max-w-[1200px] items-center justify-between">
           <Link to="/" className="flex items-center gap-2.5">
-            <MarkomLogo size={26} />
-            <span className="text-[14px] font-bold tracking-[0.08em] uppercase">MarKom Workplace</span>
+            <MarkomLogo size={28} />
+            <span className="text-[14px] font-bold tracking-[0.08em] uppercase">Workplace</span>
           </Link>
           <div className="flex items-center gap-2">
             <button
@@ -49,7 +49,7 @@ const Landing = () => {
       {/* Hero — brief, centered */}
       <main className="flex-1 flex flex-col items-center justify-center px-6 pt-28 pb-16">
         <div className="flex flex-col items-center text-center max-w-[560px] w-full">
-          <MarkomLogo size={76} />
+          <MarkomLogo size={80} />
           <h1 className="mt-6 text-[clamp(2rem,5vw,2.75rem)] font-semibold tracking-[-0.03em] leading-[1.05]">
             MarKom Workplace
           </h1>

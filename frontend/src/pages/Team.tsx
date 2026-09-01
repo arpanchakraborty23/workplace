@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Network, Users, Save, Shield, LayoutGrid } from "lucide-react";
+import { Search, Network, Users, Save, Shield, LayoutGrid, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 
@@ -110,6 +110,7 @@ export default function Team() {
     // Secure: all profile + manager + role changes via backend (no direct DB from UI)
     try {
       const headers = await getAuthHeader();
+      const isSelf = user?.id === active.user_id;
       const payload: Record<string, any> = {
         full_name: edit.full_name,
         designation: edit.designation,
@@ -118,9 +119,15 @@ export default function Team() {
         join_date: edit.join_date,
         phone: edit.phone,
         email: edit.email,
-        manager_id: edit.manager_id,
       };
-      if (edit.__role) payload.role = edit.__role;
+      if (isAdmin) {
+        payload.manager_id = edit.manager_id;
+        if (edit.__role) payload.role = edit.__role;
+      }
+      if (isSelf && !isAdmin) {
+        delete payload.email;
+        delete payload.manager_id;
+      }
       // Dict-driven: remove undefined, keep null for manager clear
       const clean = Object.fromEntries(Object.entries(payload).filter(([, v]) => v !== undefined));
       const res = await fetch(`${API}/api/employees/${active.user_id}`, {
@@ -159,8 +166,8 @@ export default function Team() {
     }
   };
 
-  // Update access: admin only (viewing stays open to everyone)
-  const canEdit = (_p: Profile) => isAdmin;
+  // Allow users to edit their own profile while keeping admin-only changes for org management.
+  const canEdit = (p: Profile) => isAdmin || (user?.id && p.user_id === user.id);
 
   const empNumber = (userId: string) => `EMP-${userId.replace(/-/g, "").slice(-4).toUpperCase()}`;
 
@@ -220,17 +227,22 @@ export default function Team() {
             );
             return (
               <div className="rounded-md border border-border bg-card p-3">
-                <div className="flex items-center gap-2.5 pb-2">
-                  <Avatar className="h-10 w-10">
-                    {me.avatar_url && <AvatarImage src={me.avatar_url} alt={me.full_name || "Me"} />}
-                    <AvatarFallback className="text-[13px]">{initials(me.full_name)}</AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0">
-                    <div className="truncate text-[14px] font-medium">{me.full_name || "Unnamed"}</div>
-                    <Chip tone={roles[me.user_id] === "admin" ? "destructive" : roles[me.user_id] === "manager" ? "warning" : "muted"}>
-                      {roles[me.user_id] || "employee"}
-                    </Chip>
+                <div className="flex items-center justify-between pb-2">
+                  <div className="flex items-center gap-2.5">
+                    <Avatar className="h-10 w-10">
+                      {me.avatar_url && <AvatarImage src={me.avatar_url} alt={me.full_name || "Me"} />}
+                      <AvatarFallback className="text-[13px]">{initials(me.full_name)}</AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0">
+                      <div className="truncate text-[14px] font-medium">{me.full_name || "Unnamed"}</div>
+                      <Chip tone={roles[me.user_id] === "admin" ? "destructive" : roles[me.user_id] === "manager" ? "warning" : "muted"}>
+                        {roles[me.user_id] || "employee"}
+                      </Chip>
+                    </div>
                   </div>
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => openProfile(me)}>
+                    <Pencil className="h-3 w-3" /> Edit
+                  </Button>
                 </div>
                 <div className="mt-1">
                   {row("Employee #", empNumber(me.user_id))}

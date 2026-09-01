@@ -251,7 +251,10 @@ async def list_meetings(
         stmt = stmt.where(Meeting.project_id == project_id)
     if client_id:
         stmt = stmt.where(Meeting.client_id == client_id)
-    stmt = stmt.order_by(Meeting.scheduled_at.desc())
+    if scope == "upcoming":
+        stmt = stmt.order_by(Meeting.scheduled_at.asc())
+    else:
+        stmt = stmt.order_by(Meeting.scheduled_at.desc())
     rows = (await db.execute(stmt)).scalars().all()
     # Apply scope via dict filter function — no if/else chain
     fn = scope_filter.get(scope, scope_filter["all"])

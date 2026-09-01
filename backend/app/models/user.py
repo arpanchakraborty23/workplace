@@ -19,6 +19,7 @@ class Profile(Base):
     designation: Mapped[str | None] = mapped_column(String, nullable=True)
     job_title: Mapped[str | None] = mapped_column(String, nullable=True)
     employment_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    emp_no: Mapped[str | None] = mapped_column(String, nullable=True)
     join_date: Mapped[str | None] = mapped_column(String, nullable=True)
     manager_id: Mapped[str | None] = mapped_column(String, nullable=True)
     phone: Mapped[str | None] = mapped_column(String, nullable=True)

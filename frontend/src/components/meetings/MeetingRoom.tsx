@@ -8,6 +8,7 @@ import {
   AudioTrack,
 } from "@livekit/components-react";
 import type { TrackReference } from "@livekit/components-react";
+import { playMeetingAdminTone } from "@/hooks/use-notification-sound";
 import { Track, RoomEvent } from "livekit-client";
 import {
   Mic, MicOff, Video, VideoOff, ScreenShare, ScreenShareOff,
@@ -193,26 +194,30 @@ export default function MeetingRoom({
         headers: { "Content-Type": "application/json", ...authHeader() },
         body: JSON.stringify({ room_name: roomName }),
       });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "failed");
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || "Recording start failed");
       setEgressId(j.egress_id);
       setRecording(true);
+      playMeetingAdminTone();
       toast.success("Recording started");
-    } catch {
-      toast.error("Could not start recording — is the backend running?");
+    } catch (e: any) {
+      toast.error(e?.message || "Could not start recording — check backend logs");
     }
   };
   const stopRecording = async () => {
     if (!egressId) return;
     try {
-      await fetch(`${API_URL}/api/livekit/recording/stop`, {
+      const r = await fetch(`${API_URL}/api/livekit/recording/stop`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeader() },
         body: JSON.stringify({ egress_id: egressId }),
       });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || "Stop failed");
+      playMeetingAdminTone();
       toast.success("Recording stopped — will appear on Home when processed");
-    } catch {
-      toast.error("Stop request failed");
+    } catch (e: any) {
+      toast.error(e?.message || "Stop request failed");
     }
     setRecording(false);
     setEgressId(null);

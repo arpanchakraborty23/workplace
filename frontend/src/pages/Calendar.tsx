@@ -45,6 +45,22 @@ const DOT: Record<EvKind, string> = {
   holiday: "bg-warning",
 };
 
+// Cell background colors for special dates (priority: holiday > leave/wfh > attendance)
+const CELL_BG: Record<string, string> = {
+  holiday: "bg-amber-500/10 border-l-2 border-l-amber-500",
+  leave: "bg-red-500/10 border-l-2 border-l-red-500",
+  wfh: "bg-sky-500/10 border-l-2 border-l-sky-500",
+  attendance: "bg-emerald-500/10 border-l-2 border-l-emerald-500",
+};
+
+function cellBg(evs: Ev[]): string {
+  if (evs.some((e) => e.kind === "holiday")) return CELL_BG.holiday;
+  if (evs.some((e) => e.kind === "leave" && e.title === "Leave")) return CELL_BG.leave;
+  if (evs.some((e) => e.kind === "leave" && e.title === "WFH")) return CELL_BG.wfh;
+  if (evs.some((e) => e.kind === "attendance")) return CELL_BG.attendance;
+  return "";
+}
+
 function authHeader(): Record<string, string> {
   const t = localStorage.getItem("mk_token");
   return t ? { Authorization: `Bearer ${t}` } : {};
@@ -213,7 +229,7 @@ export default function CalendarPage() {
           title: mForm.title.trim(),
           scheduled_at: new Date(`${mForm.date}T${mForm.time || "10:00"}`).toISOString(),
           duration_minutes: Number(mForm.duration) || 30,
-          attendee_ids: [],
+          attendee_ids: user ? [user.id] : [],
           guest_emails: [],
         }),
       });
@@ -308,6 +324,7 @@ export default function CalendarPage() {
                       className={cn(
                         "flex min-h-[88px] flex-col items-stretch bg-background p-1.5 text-left transition-colors hover:bg-muted/60",
                         isSel && "bg-primary/10 ring-1 ring-inset ring-primary/50",
+                        cellBg(evs),
                       )}
                     >
                       <span className={cn(
@@ -465,6 +482,12 @@ function LinkLegend() {
       {(Object.keys(DOT) as EvKind[]).map((k) => (
         <span key={k} className="flex items-center gap-1"><span className={cn("h-1.5 w-1.5 rounded-full", DOT[k])} />{KIND_LABEL[k]}</span>
       ))}
+      <span className="ml-2 border-l border-border pl-2 flex items-center gap-1.5">
+        <span className="h-2.5 w-3 rounded-sm bg-amber-500/20 border-l-2 border-l-amber-500" /> Holiday
+        <span className="h-2.5 w-3 rounded-sm bg-red-500/20 border-l-2 border-l-red-500" /> Leave
+        <span className="h-2.5 w-3 rounded-sm bg-sky-500/20 border-l-2 border-l-sky-500" /> WFH
+        <span className="h-2.5 w-3 rounded-sm bg-emerald-500/20 border-l-2 border-l-emerald-500" /> Present
+      </span>
     </div>
   );
 }

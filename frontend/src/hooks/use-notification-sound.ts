@@ -2,6 +2,7 @@ import { useRef, useCallback, useEffect, useState } from "react";
 
 const STORAGE_KEY_SOUND = "mk_notif_sound";
 const STORAGE_KEY_RINGTONE = "mk_notif_ringtone";
+const STORAGE_KEY_MEETING_TONE = "mk_notif_meeting_tone";
 
 export function getSoundEnabled(): boolean {
   return localStorage.getItem(STORAGE_KEY_SOUND) !== "false";
@@ -9,6 +10,10 @@ export function getSoundEnabled(): boolean {
 
 export function getRingtoneEnabled(): boolean {
   return localStorage.getItem(STORAGE_KEY_RINGTONE) !== "false";
+}
+
+export function getMeetingToneEnabled(): boolean {
+  return localStorage.getItem(STORAGE_KEY_MEETING_TONE) !== "false";
 }
 
 export function setSoundEnabled(v: boolean) {
@@ -19,71 +24,122 @@ export function setRingtoneEnabled(v: boolean) {
   localStorage.setItem(STORAGE_KEY_RINGTONE, String(v));
 }
 
-/** Two-tone chime via Web Audio — no external files needed. */
-function playChime() {
-  try {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const now = ctx.currentTime;
-
-    // Tone 1 — high
-    const osc1 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    osc1.type = "sine";
-    osc1.frequency.value = 880;
-    osc1.connect(gain1);
-    gain1.connect(ctx.destination);
-    gain1.gain.setValueAtTime(0.15, now);
-    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-    osc1.start(now);
-    osc1.stop(now + 0.3);
-
-    // Tone 2 — low, delayed
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-    osc2.type = "sine";
-    osc2.frequency.value = 660;
-    osc2.connect(gain2);
-    gain2.connect(ctx.destination);
-    gain2.gain.setValueAtTime(0, now);
-    gain2.gain.setValueAtTime(0.15, now + 0.15);
-    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-    osc2.start(now + 0.15);
-    osc2.stop(now + 0.45);
-
-    setTimeout(() => ctx.close(), 600);
-  } catch { /* no-op if AudioContext unavailable */ }
+export function setMeetingToneEnabled(v: boolean) {
+  localStorage.setItem(STORAGE_KEY_MEETING_TONE, String(v));
 }
 
-/** Continuous ringtone for incoming calls — returns a stop function. */
+// ─── Web Audio helpers ──────────────────────────────────────────────
+
+function createContext(): AudioContext | null {
+  try {
+    return new (window.AudioContext || (window as any).webkitAudioContext)();
+  } catch {
+    return null;
+  }
+}
+
+/** Play a single tone with exponential decay. */
+function playTone(
+  ctx: AudioContext,
+  freq: number,
+  start: number,
+  duration: number,
+  gain: number,
+  type: OscillatorType = "sine",
+) {
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  osc.connect(g);
+  g.connect(ctx.destination);
+  g.gain.setValueAtTime(gain, start);
+  g.gain.exponentialRampToValueAtTime(0.001, start + duration);
+  osc.start(start);
+  osc.stop(start + duration);
+}
+
+/** Play a harmonic tone (fundamental + overtone). */
+function playHarmonic(
+  ctx: AudioContext,
+  freq: number,
+  start: number,
+  duration: number,
+  gain: number,
+) {
+  // Fundamental
+  playTone(ctx, freq, start, duration, gain, "sine");
+  // Soft overtone for richness
+  playTone(ctx, freq * 2, start, duration * 0.6, gain * 0.25, "sine");
+  // Very subtle triangle body
+  playTone(ctx, freq, start, duration, gain * 0.15, "triangle");
+}
+
+// ─── Notification Chime ─────────────────────────────────────────────
+// Pleasant3-note ascending chime (C5 → E5 → G5) — like a modern app notification.
+// Each note uses harmonic layering for a warm, rich sound.
+
+function playChime() {
+  const ctx = createContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  // C5 → E5 → G5 ascending triad — bright and positive
+  const notes = [
+    { freq: 523.25, delay: 0 },    // C5
+    { freq: 659.25, delay: 0.1 },  // E5
+    { freq: 783.99, delay: 0.2 },  // G5
+  ];
+
+  for (const n of notes) {
+    playHarmonic(ctx, n.freq, now + n.delay, 0.35, 0.12);
+  }
+
+  // Gentle reverb tail — third note rings longer
+  playTone(ctx, 783.99, now + 0.2, 0.6, 0.06, "sine");
+
+  setTimeout(() => { try { ctx.close(); } catch {} }, 1000);
+}
+
+// ─── Call Ringtone ──────────────────────────────────────────────────
+// Dual-tone phone ring pattern: two alternating bursts with a pause.
+// Uses440+480 Hz (US phone standard) for each burst.
+
 function startRingtoneLoop(): () => void {
   let stopped = false;
   let ctx: AudioContext | null = null;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-  const playOnce = () => {
+  const playRing = () => {
     if (stopped) return;
-    try {
-      ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const now = ctx.currentTime;
+    ctx = createContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
 
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(440, now);
-      osc.frequency.setValueAtTime(523, now + 0.2);
-      osc.frequency.setValueAtTime(440, now + 0.4);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-      osc.start(now);
-      osc.stop(now + 0.6);
-      setTimeout(() => { try { ctx?.close(); } catch {} }, 800);
-    } catch {}
-    if (!stopped) timeoutId = setTimeout(playOnce, 1200);
+    // Ring burst 1: dual-tone440+480 Hz, 0.4s on, 0.2s off, 0.4s on
+    // ——— BURST ———
+    playTone(ctx, 440, now, 0.4, 0.1, "sine");
+    playTone(ctx, 480, now, 0.4, 0.08, "sine");
+    // slight harmonic warmth
+    playTone(ctx, 880, now, 0.4, 0.02, "sine");
+    playTone(ctx, 960, now, 0.4, 0.015, "sine");
+
+    // ——— PAUSE ———
+    // (silence from 0.4s to 0.6s)
+
+    // ——— BURST ———
+    playTone(ctx, 440, now + 0.6, 0.4, 0.1, "sine");
+    playTone(ctx, 480, now + 0.6, 0.4, 0.08, "sine");
+    playTone(ctx, 880, now + 0.6, 0.4, 0.02, "sine");
+    playTone(ctx, 960, now + 0.6, 0.4, 0.015, "sine");
+
+    setTimeout(() => { try { ctx?.close(); } catch {} }, 1200);
+
+    // Ring-pause pattern: ring 1s, pause 2s → 3s total cycle
+    if (!stopped) timeoutId = setTimeout(playRing, 3000);
   };
 
-  playOnce();
+  playRing();
   return () => {
     stopped = true;
     if (timeoutId) clearTimeout(timeoutId);
@@ -91,12 +147,33 @@ function startRingtoneLoop(): () => void {
   };
 }
 
+// ─── Meeting Admin Tone ─────────────────────────────────────────────
+// Short2-note descending chime (G5 → C5) — authoritative, distinct from notification.
+// Used when: recording starts, meeting is scheduled, host actions.
+
+function playMeetingTone() {
+  const ctx = createContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  // Descending major third — authoritative "announcement" feel
+  playHarmonic(ctx, 783.99, now, 0.25, 0.1);       // G5
+  playHarmonic(ctx, 523.25, now + 0.15, 0.4, 0.12); // C5
+
+  // Sustain the second note with a soft tail
+  playTone(ctx, 523.25, now + 0.15, 0.55, 0.05, "sine");
+
+  setTimeout(() => { try { ctx.close(); } catch {} }, 900);
+}
+
+// ─── Hooks ──────────────────────────────────────────────────────────
+
 /** Hook — call `play()` when a new notification arrives. */
 export function useNotificationSound() {
   const lastIdRef = useRef<string | null>(null);
 
   const play = useCallback((notifId: string) => {
-    if (notifId === lastIdRef.current) return; // already played for this one
+    if (notifId === lastIdRef.current) return;
     lastIdRef.current = notifId;
     if (getSoundEnabled()) playChime();
   }, []);
@@ -109,7 +186,7 @@ export function useCallRingtone() {
   const stopRef = useRef<(() => void) | null>(null);
 
   const start = useCallback(() => {
-    stop(); // clean up any prior
+    stop();
     if (getRingtoneEnabled()) {
       stopRef.current = startRingtoneLoop();
     }
@@ -125,13 +202,20 @@ export function useCallRingtone() {
   return { start, stop };
 }
 
-/** Reactively read sound/ringtone prefs (re-renders on localStorage change). */
+/** Play the meeting admin tone (one-shot). */
+export function playMeetingAdminTone() {
+  if (getMeetingToneEnabled()) playMeetingTone();
+}
+
+/** Reactively read sound/ringtone/meeting prefs. */
 export function useNotificationPrefs() {
   const [sound, setSound] = useState(getSoundEnabled);
   const [ringtone, setRingtone] = useState(getRingtoneEnabled);
+  const [meetingTone, setMeetingTone] = useState(getMeetingToneEnabled);
 
   const updateSound = useCallback((v: boolean) => { setSoundEnabled(v); setSound(v); }, []);
   const updateRingtone = useCallback((v: boolean) => { setRingtoneEnabled(v); setRingtone(v); }, []);
+  const updateMeetingTone = useCallback((v: boolean) => { setMeetingToneEnabled(v); setMeetingTone(v); }, []);
 
-  return { sound, ringtone, updateSound, updateRingtone };
+  return { sound, ringtone, meetingTone, updateSound, updateRingtone, updateMeetingTone };
 }

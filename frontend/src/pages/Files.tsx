@@ -49,6 +49,7 @@ export default function Files() {
     if (!user || staged.length === 0) return;
     setUploading(true);
     let failed = 0;
+    let lastError = "";
     for (const s of staged) {
       const file = s.file;
       const path = `${user.id}/${Date.now()}-${file.name}`;
@@ -56,6 +57,7 @@ export default function Files() {
         await apiUpload("workplace-files", file, path);
       } catch (err: any) {
         failed++;
+        lastError = err?.message || "Storage upload failed";
         continue;
       }
       const version = files.filter((f) => f.file_name === file.name).length + 1;
@@ -70,8 +72,9 @@ export default function Files() {
           version,
           visibility: "private",
         });
-      } catch {
+      } catch (err: any) {
         failed++;
+        lastError = err?.message || "Database save failed";
       }
     }
     setUploading(false);
@@ -79,9 +82,9 @@ export default function Files() {
     if (failed === 0) {
       toast.success(`${staged.length} file(s) uploaded`);
     } else if (failed === staged.length) {
-      toast.error("Upload failed");
+      toast.error(`Upload failed: ${lastError}`);
     } else {
-      toast.success(`${staged.length - failed} uploaded, ${failed} failed`);
+      toast.warning(`${staged.length - failed} uploaded, ${failed} failed: ${lastError}`);
     }
     refetch();
   };
