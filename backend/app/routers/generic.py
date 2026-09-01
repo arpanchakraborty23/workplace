@@ -131,7 +131,7 @@ def _coerce(colattr, v):
     if pytype in (int, float):
         try:
             return pytype(v)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return v
     return v
 
