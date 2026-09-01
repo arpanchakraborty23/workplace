@@ -5,42 +5,16 @@ GET /api/projects/analytics  — KPI + chart data for dashboard (manager/team_le
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, desc, func, or_, select, true
+from sqlalchemy import and_, cast, Date, desc, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.ist import now_ist
 from app.core.roles import is_privileged, normalize_role
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.project import Project, ProjectMember
 from app.models.task import Task
 
-router = APIRouter(prefix="/api", tags=["projects"])
-
-
-@router.get("", name="list_projects")
-async def list_projects(
-    db: AsyncSession = Depends(get_db),
-    user=Depends(get_current_user),
-):
-    """List projects respecting role gating (enforced by generic.py TABLE_MAP)."""
-    from app.models.project import Project as _Project
-
-    stmt = select(_Project)
-    role = normalize_role(user.get("role"))
-    if role == "team_lead" and not is_privileged(user.get("roles", [])):
-        uid = user.get("user_id")
-        subq = select(Project.id).where(
-            or_(
-                Project.lead_id == uid,
-                Project.id.in_(
-                    select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
-                ),
-            )
-        )
-        stmt = stmt.where(Project.id.in_(subq))
-    res = await db.execute(stmt)
-    return res.scalars().all()
+router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 
 @router.get("/analytics", name="projects_analytics")
@@ -129,30 +103,20 @@ async def projects_analytics(
         )
     ).scalar_one()
 
-    # Overdue tasks (due_date < now and not done)
-    try:
-        overdue_total = (
-            await db.execute(
-                select(func.count(Task.id))
-                .select_from(Task)
-                .where(
-                    and_(
-                        Task.project_id.in_(my_project_ids) if my_project_ids else true(),
-                        Task.due_date < now_ist(),
-                        Task.status != "done",
-                    )
+    # Overdue tasks (due_date < today and not done)
+    overdue_total = (
+        await db.execute(
+            select(func.count(Task.id))
+            .select_from(Task)
+            .where(
+                and_(
+                    Task.project_id.in_(my_project_ids) if my_project_ids else true(),
+                    cast(Task.due_date, Date) < func.current_date(),
+                    Task.status != "done",
                 )
             )
-        ).scalar_one()
-    except Exception:
-        # Fallback: tasks with due_date in the past and not done
-        overdue_total = (
-            await db.execute(
-                select(func.count(Task.id))
-                .select_from(Task)
-                .where(and_(Task.due_date < func.current_timestamp(), Task.status != "done"))
-            )
-        ).scalar_one()
+        )
+    ).scalar_one()
 
     # ---- Chart data ----
     # Status distribution donut

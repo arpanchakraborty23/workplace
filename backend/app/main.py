@@ -27,6 +27,7 @@ from app.routers import (
     meetings,
     policies,
     profiles,
+    projects,
     rpc,
     storage,
 )
@@ -197,6 +198,7 @@ root_router.include_router(storage.router)
 root_router.include_router(rpc.router)
 root_router.include_router(meetings.router)
 root_router.include_router(leaves.router)
+root_router.include_router(projects.router)
 root_router.include_router(generic.router)
 root_router.include_router(audit.router)
 root_router.include_router(policies.router)

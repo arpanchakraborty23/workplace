@@ -173,26 +173,87 @@ nav::-webkit-scrollbar-thumb:hover,
   background: hsl(240 4% 45%);
 }
 
-/* ── Chat workspace background ─────────────────────────────
-   Subtle radial brand gradients + a faint dot grid, layered
-   over the page background. Light and dark aware. */
+/* ── Chat workspace wallpaper ────────────────────────────────
+   Multiple dark wallpaper variants. Applied via JS class. */
 .chat-bg {
-  background-color: hsl(var(--bg, 240 6% 6%));
+  background-color: hsl(240 6% 6%);
   background-image:
     radial-gradient(ellipse 90% 60% at 12% -10%, hsl(var(--primary) / 0.14), transparent 60%),
     radial-gradient(ellipse 70% 50% at 100% 0%, hsl(var(--info) / 0.10), transparent 55%),
     radial-gradient(ellipse 80% 70% at 50% 115%, hsl(var(--primary) / 0.08), transparent 60%),
-    radial-gradient(circle at 1px 1px, hsl(var(--border)) 1px, transparent 1.4px);
+    radial-gradient(circle at 1px 1px, hsl(240 4% 20%) 1px, transparent 1.4px);
   background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
   background-attachment: fixed, fixed, fixed, scroll;
 }
 
-.chat-bg-light {
-  --bg: 0 0% 98%;
+/* Default dark — Nebula */
+.wallpaper-nebula {
+  background-color: hsl(240 6% 6%);
+  background-image:
+    radial-gradient(ellipse 90% 60% at 12% -10%, hsl(260 50% 30% / 0.25), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 100% 0%, hsl(210 60% 25% / 0.20), transparent 55%),
+    radial-gradient(ellipse 80% 70% at 50% 115%, hsl(280 40% 20% / 0.15), transparent 60%),
+    radial-gradient(circle at 1px 1px, hsl(240 4% 18%) 1px, transparent 1.4px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+  background-attachment: fixed, fixed, fixed, scroll;
 }
 
-.chat-bg-dark {
-  --bg: 240 7% 4%;
+/* Midnight blue */
+.wallpaper-midnight {
+  background-color: hsl(222 30% 5%);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 20% -10%, hsl(210 60% 20% / 0.30), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 90% 10%, hsl(199 80% 20% / 0.15), transparent 50%),
+    radial-gradient(ellipse 70% 60% at 50% 120%, hsl(230 40% 15% / 0.20), transparent 55%),
+    radial-gradient(circle at 1px 1px, hsl(220 20% 15%) 1px, transparent 1.4px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 24px 24px;
+  background-attachment: fixed, fixed, fixed, scroll;
+}
+
+/* Forest dark */
+.wallpaper-forest {
+  background-color: hsl(160 20% 4%);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 15% -10%, hsl(150 30% 15% / 0.30), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 85% 5%, hsl(120 25% 12% / 0.20), transparent 50%),
+    radial-gradient(ellipse 70% 60% at 50% 115%, hsl(140 20% 10% / 0.15), transparent 55%),
+    radial-gradient(circle at 1px 1px, hsl(150 15% 12%) 1px, transparent 1.4px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 28px 28px;
+  background-attachment: fixed, fixed, fixed, scroll;
+}
+
+/* Sunset dark */
+.wallpaper-sunset {
+  background-color: hsl(240 6% 5%);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 10% -5%, hsl(350 50% 25% / 0.25), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 90% 10%, hsl(25 70% 20% / 0.20), transparent 50%),
+    radial-gradient(ellipse 70% 60% at 50% 115%, hsl(340 40% 18% / 0.15), transparent 55%),
+    radial-gradient(circle at 1px 1px, hsl(240 4% 16%) 1px, transparent 1.4px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 24px 24px;
+  background-attachment: fixed, fixed, fixed, scroll;
+}
+
+/* Pure dark — minimal */
+.wallpaper-pure {
+  background-color: hsl(240 6% 5%);
+  background-image:
+    radial-gradient(circle at 1px 1px, hsl(240 3% 12%) 1px, transparent 1.4px);
+  background-size: 30px 30px;
+  background-attachment: scroll;
+}
+
+/* Carbon fiber */
+.wallpaper-carbon {
+  background-color: hsl(0 0% 6%);
+  background-image:
+    linear-gradient(45deg, hsl(0 0% 8%) 25%, transparent 25%),
+    linear-gradient(-45deg, hsl(0 0% 8%) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, hsl(0 0% 8%) 75%),
+    linear-gradient(-45deg, transparent 75%, hsl(0 0% 8%) 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+  background-attachment: scroll;
 }
 
 /* Firefox scrollbar */

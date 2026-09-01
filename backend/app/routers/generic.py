@@ -290,6 +290,8 @@ async def generic_insert(
             raise HTTPException(status_code=403, detail="Cannot write audit_logs directly")
         cols = {c.name for c in model.__table__.columns}
         clean = {k: v for k, v in payload.items() if k in cols}
+        # Always let the server set created_at (model default) — avoid string→datetime mismatch
+        clean.pop("created_at", None)
         # Backend enforcement: role-gated table access
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
         employee = normalize_role(user.get("role")) == "employee"
@@ -412,6 +414,9 @@ async def generic_update(
             raise HTTPException(status_code=404, detail="Not found")
         cols = {c.name for c in model.__table__.columns}
         clean = {k: v for k, v in payload.items() if k in cols}
+        # Don't let client override server-managed timestamps
+        clean.pop("created_at", None)
+        clean.pop("updated_at", None)
         for obj in rows:
             for k, v in clean.items():
                 setattr(obj, k, v)

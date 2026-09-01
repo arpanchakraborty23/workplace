@@ -277,7 +277,7 @@ export default function Analytics() {
 
               {/* Completion trend Line */}
               <div className="overflow-hidden rounded-md border border-border bg-card group">
-                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Task completion trend</p>
                   <p className="text-[10px] text-muted-foreground">last 30 days</p>
                 </div>
@@ -296,7 +296,7 @@ export default function Analytics() {
 
               {/* Attendance trend */}
               <div className="overflow-hidden rounded-md border border-border bg-card group">
-                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Attendance trend</p>
                   <p className="text-[10px] text-muted-foreground">present vs late</p>
                 </div>
@@ -327,7 +327,7 @@ export default function Analytics() {
 
               {/* Project health */}
               <div className="overflow-hidden rounded-md border border-border bg-card group">
-                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Project health</p>
                   <p className="text-[10px] text-muted-foreground">completion per project</p>
                 </div>
@@ -348,7 +348,7 @@ export default function Analytics() {
 
               {/* Open vs resolved */}
               <div className="overflow-hidden rounded-md border border-border bg-card group">
-                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Issue open vs resolved</p>
                   <p className="text-[10px] text-muted-foreground">last 30 days</p>
                 </div>
@@ -378,7 +378,7 @@ export default function Analytics() {
 
               {/* Issue status */}
               <div className="overflow-hidden rounded-md border border-border bg-card group">
-                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Issues by status</p>
                   <p className="text-[10px] text-muted-foreground">across the lifecycle</p>
                 </div>
@@ -399,7 +399,7 @@ export default function Analytics() {
 
               {/* Daily log activity */}
               <div className="overflow-hidden rounded-md border border-border bg-card group">
-                <div className="border-b border-border bg-muted/30 px-3 h-2 flex items-center justify-between">
+                <div className="border-b border-border bg-muted/30 px-3 h-9 flex items-center justify-between">
                   <p className="text-[12px] font-medium">Daily log activity</p>
                   <p className="text-[10px] text-muted-foreground">last 30 days Â· logs vs blockers</p>
                 </div>
