@@ -2,6 +2,19 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_ENV_FILE = str(Path(__file__).resolve().parents[2] / ".env")
+
+# Eagerly load .env so GOOGLE_APPLICATION_CREDENTIALS is available to google.auth
+try:
+    for line in Path(_ENV_FILE).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            import os
+            os.environ.setdefault(k.strip(), v.strip())
+except FileNotFoundError:
+    pass
+
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://user:pass@localhost:5432/markom"
@@ -20,7 +33,7 @@ class Settings(BaseSettings):
     app_url: str = "http://localhost:8080"
 
     model_config = SettingsConfigDict(
-        env_file=str(Path(__file__).resolve().parents[2] / ".env"),
+        env_file=_ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
     )

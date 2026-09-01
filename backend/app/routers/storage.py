@@ -2,6 +2,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 
 from app.core.config import settings
 from app.core.security import get_current_user
@@ -83,6 +84,27 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
     else:
         # Local fallback: return file path as public url
         return {"signedUrl": f"/media/{path}", "publicUrl": f"/media/{path}"}
+
+
+@router.get("/{bucket}/content")
+async def get_content(bucket: str, path: str, as_text: bool = False, user=Depends(get_current_user)):
+    """Proxy file content to avoid CORS issues with GCS signed URLs."""
+    backend, _, mode = _get_gcs_bucket(bucket)
+    prefix = _prefix(bucket)
+    full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
+    if mode == "gcs":
+        blob = backend.blob(full_path)
+        if not blob.exists():
+            raise HTTPException(status_code=404, detail="File not found")
+        data = blob.download_as_bytes()
+    else:
+        p = Path(backend) / full_path
+        if not p.exists():
+            raise HTTPException(status_code=404, detail="File not found")
+        data = p.read_bytes()
+    if as_text:
+        return Response(content=data, media_type="text/plain; charset=utf-8")
+    return Response(content=data)
 
 
 @router.delete("/{bucket}")

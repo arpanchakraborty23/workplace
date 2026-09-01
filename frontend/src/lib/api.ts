@@ -96,6 +96,15 @@ export async function apiSignedUrl(bucket: string, path: string, expires = 60) {
   return res.json();
 }
 
+export async function apiFileContent(bucket: string, path: string, asText = false): Promise<string> {
+  const res = await fetch(
+    `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}${asText ? "&as_text=true" : ""}`,
+    { headers: authHeaders() }
+  );
+  if (!res.ok) throw new Error("Failed to fetch file content");
+  return res.text();
+}
+
 export async function apiUploadTaskFile(taskId: string, file: File, uploadedBy: string) {
   const path = `${uploadedBy}/${taskId}/${Date.now()}-${file.name}`;
   await apiUpload("workplace-files", file, path);

@@ -1,40 +1,86 @@
 ﻿import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery, openSignedFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { useDirectory } from "@/hooks/use-workplace";
-import { PageShell, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
+import { PageShell, SectionCard, EmptyState } from "@/components/workplace/PageShell";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Eye, Download, Upload, Search, Trash2, FileText, Loader2, X, CloudUpload } from "lucide-react";
+import {
+  Eye, Upload, Search, Trash2, FileText, Loader2, X, CloudUpload,
+  Image, FileCode, FileSpreadsheet, File,
+} from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
 
 type FileRow = Tables<"workplace_files">;
-
 type StagedFile = { id: number; file: File };
+
+const CODE_EXTS = [".js",".ts",".tsx",".jsx",".py",".java",".go",".rs",".cpp",".c",".h",".css",".html",".json",".yaml",".yml",".toml",".xml",".sql",".sh",".md",".txt"];
+const SHEET_EXTS = [".xlsx",".xls",".csv"];
+const IMG_EXTS = [".png",".jpg",".jpeg",".gif",".webp",".svg",".bmp",".ico"];
+const DOC_EXTS = [".pdf",".doc",".docx",".ppt",".pptx",".odt",".ods"];
+
+const TYPE_TABS = [
+  { key: "all", label: "All" },
+  { key: "docs", label: "Documents" },
+  { key: "images", label: "Images" },
+  { key: "code", label: "Code" },
+  { key: "sheets", label: "Sheets" },
+  { key: "other", label: "Other" },
+] as const;
+
+function matchType(f: FileRow, tab: string): boolean {
+  if (tab === "all") return true;
+  const n = (f.file_name || "").toLowerCase();
+  const m = (f.mime_type || "").toLowerCase();
+  if (tab === "docs") return m === "application/pdf" || DOC_EXTS.some((e) => n.endsWith(e));
+  if (tab === "images") return m.startsWith("image/") || IMG_EXTS.some((e) => n.endsWith(e));
+  if (tab === "code") return CODE_EXTS.some((e) => n.endsWith(e)) || m.startsWith("text/");
+  if (tab === "sheets") return SHEET_EXTS.some((e) => n.endsWith(e));
+  if (tab === "other") {
+    return !m.startsWith("image/") && m !== "application/pdf"
+      && !CODE_EXTS.some((e) => n.endsWith(e)) && !SHEET_EXTS.some((e) => n.endsWith(e))
+      && !IMG_EXTS.some((e) => n.endsWith(e)) && !DOC_EXTS.some((e) => n.endsWith(e));
+  }
+  return true;
+}
+
+function fileIcon(f: FileRow) {
+  const n = (f.file_name || "").toLowerCase();
+  const m = (f.mime_type || "").toLowerCase();
+  if (m.startsWith("image/") || IMG_EXTS.some((e) => n.endsWith(e))) return <Image className="h-4 w-4 text-emerald-400" />;
+  if (m === "application/pdf" || n.endsWith(".pdf")) return <FileText className="h-4 w-4 text-red-400" />;
+  if (CODE_EXTS.some((e) => n.endsWith(e))) return <FileCode className="h-4 w-4 text-sky-400" />;
+  if (SHEET_EXTS.some((e) => n.endsWith(e))) return <FileSpreadsheet className="h-4 w-4 text-green-400" />;
+  return <File className="h-4 w-4 text-muted-foreground" />;
+}
+
+function fmtSize(b: number): string {
+  if (b < 1024) return `${b} B`;
+  if (b < 1048576) return `${(b / 1024).toFixed(0)} KB`;
+  return `${(b / 1048576).toFixed(1)} MB`;
+}
 
 export default function Files() {
   const { user } = useAuth();
-  const { nameOf } = useDirectory();
   const [q, setQ] = useState("");
-  const [project, setProject] = useState("all");
-  const [uploadTo, setUploadTo] = useState("none");
+  const [typeTab, setTypeTab] = useState("all");
   const [staged, setStaged] = useState<StagedFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileRow | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const { data: files = [], refetch } = useQuery<FileRow[]>({
-    queryKey: ["workplace_files"],
-    queryFn: () => apiList<FileRow>("workplace_files", buildQuery({ order: "created_at.desc" })) as Promise<FileRow[]>,
-  });
-
-  const { data: projects = [] } = useQuery<Tables<"projects">[]>({
-    queryKey: ["projects"],
-    queryFn: () => apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })) as Promise<Tables<"projects">[]>,
+    queryKey: ["workplace_files", user?.id],
+    queryFn: async () => {
+      if (!user?.id) return [];
+      return (await apiList<FileRow>("workplace_files", buildQuery({
+        eq__uploaded_by: user.id,
+        order: "created_at.desc",
+      }))) || [];
+    },
+    enabled: !!user?.id,
   });
 
   const stage = (list: FileList | null) => {
@@ -64,11 +110,11 @@ export default function Files() {
       try {
         await apiCreate("workplace_files", {
           uploaded_by: user.id,
-          project_id: uploadTo === "none" ? null : uploadTo,
+          project_id: null,
           file_name: file.name,
           file_path: path,
           file_size: file.size,
-          mime_type: file.type,
+          mime_type: file.type || "application/octet-stream",
           version,
           visibility: "private",
         });
@@ -89,11 +135,6 @@ export default function Files() {
     refetch();
   };
 
-  const openPreview = (f: FileRow) => {
-    setPreviewFile(f);
-    setPreviewOpen(true);
-  };
-
   const remove = async (f: FileRow) => {
     await apiStorageRemove("workplace-files", [f.file_path]);
     try {
@@ -105,45 +146,59 @@ export default function Files() {
     refetch();
   };
 
-  const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name || "General";
-
   const filtered = files.filter(
-    (f) => f.file_name.toLowerCase().includes(q.toLowerCase()) && (project === "all" || f.project_id === project)
+    (f) => f.file_name.toLowerCase().includes(q.toLowerCase()) && matchType(f, typeTab)
   );
+
+  const counts: Record<string, number> = {
+    all: files.length,
+    docs: files.filter((f) => matchType(f, "docs")).length,
+    images: files.filter((f) => matchType(f, "images")).length,
+    code: files.filter((f) => matchType(f, "code")).length,
+    sheets: files.filter((f) => matchType(f, "sheets")).length,
+    other: files.filter((f) => matchType(f, "other")).length,
+  };
 
   return (
     <PageShell
-      title="Files"
+      title="My Files"
       actions={
-        <div className="flex items-center gap-2">
-          <Select value={uploadTo} onValueChange={setUploadTo}>
-            <SelectTrigger className="h-7 w-[150px] text-[11px]"><SelectValue placeholder="Folder" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">General</SelectItem>
-              {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded bg-primary text-primary-foreground text-[12px] cursor-pointer">
-            <Upload className="h-3.5 w-3.5" /> Select files
-            <input type="file" multiple className="hidden" onChange={(e) => { stage(e.target.files); e.currentTarget.value = ""; }} />
-          </label>
-        </div>
+        <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded bg-primary text-primary-foreground text-[12px] cursor-pointer">
+          <Upload className="h-3.5 w-3.5" /> Upload
+          <input type="file" multiple className="hidden" onChange={(e) => { stage(e.target.files); e.currentTarget.value = ""; }} />
+        </label>
       }
     >
-      <div className="flex flex-wrap gap-2">
+      {/* Search + type tabs */}
+      <div className="flex flex-col gap-2">
         <div className="relative max-w-xs flex-1">
           <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files" className="h-7 pl-7 text-[12px]" />
         </div>
-        <Select value={project} onValueChange={setProject}>
-          <SelectTrigger className="h-7 w-[160px] text-[12px]"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All folders</SelectItem>
-            {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <div className="flex gap-1 flex-wrap">
+          {TYPE_TABS.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setTypeTab(t.key)}
+              className={`inline-flex items-center gap-1 h-6 px-2 rounded text-[11px] transition-colors ${
+                typeTab === t.key
+                  ? "bg-primary/15 text-primary font-medium"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              {t.key === "images" && <Image className="h-3 w-3" />}
+              {t.key === "code" && <FileCode className="h-3 w-3" />}
+              {t.key === "sheets" && <FileSpreadsheet className="h-3 w-3" />}
+              {t.key === "docs" && <FileText className="h-3 w-3" />}
+              {t.key === "all" && <File className="h-3 w-3" />}
+              {t.label}
+              <span className="text-[9px] opacity-50">{counts[t.key]}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
+      {/* Staged queue */}
       {staged.length > 0 && (
         <SectionCard title={`Ready to upload (${staged.length})`}>
           <div className="space-y-1.5">
@@ -152,9 +207,11 @@ export default function Files() {
                 <FileText className="h-4 w-4 text-primary shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-[12px] truncate">{s.file.name}</div>
-                  <div className="text-[10px] text-muted-foreground">{(s.file.size / 1024).toFixed(0)} KB</div>
+                  <div className="text-[10px] text-muted-foreground">{fmtSize(s.file.size)}</div>
                 </div>
-                <button onClick={() => unstage(s.id)} disabled={uploading} className="text-muted-foreground hover:text-destructive disabled:opacity-40" title="Remove"><X className="h-3.5 w-3.5" /></button>
+                <button onClick={() => unstage(s.id)} disabled={uploading} className="text-muted-foreground hover:text-destructive disabled:opacity-40" title="Remove">
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             ))}
           </div>
@@ -168,28 +225,35 @@ export default function Files() {
         </SectionCard>
       )}
 
+      {/* File list */}
       <SectionCard title={`${filtered.length} file(s)`}>
         {filtered.length === 0 ? (
-          <EmptyState text="No files found." />
+          <EmptyState text={files.length === 0 ? "No files uploaded yet." : "No files match your search."} />
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-px">
             {filtered.map((f) => (
-              <div key={f.id} className="flex items-center justify-between gap-3 rounded px-2 py-2 hover:bg-muted">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileText className="h-4 w-4 text-primary shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[12px] truncate">{f.file_name}</div>
-                    <div className="text-[10px] text-muted-foreground">
-                      {(f.file_size / 1024).toFixed(0)} KB Â· {nameOf(f.uploaded_by)} Â· {new Date(f.created_at).toLocaleDateString()}
-                    </div>
+              <div key={f.id} className="group flex items-center gap-3 rounded px-2 py-2 hover:bg-muted transition-colors">
+                {fileIcon(f)}
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12px] truncate font-medium">{f.file_name}</div>
+                  <div className="text-[10px] text-muted-foreground flex gap-2">
+                    <span>{fmtSize(f.file_size)}</span>
+                    <span>&middot;</span>
+                    <span>{new Date(f.created_at).toLocaleDateString()}</span>
+                    {f.version > 1 && <><span>&middot;</span><span className="text-primary/70">v{f.version}</span></>}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Chip>{projectName(f.project_id)}</Chip>
-                  <Chip tone="info">v{f.version}</Chip>
-                  <button onClick={() => openPreview(f)} className="text-muted-foreground hover:text-primary" title="View in app"><Eye className="h-3.5 w-3.5" /></button>
+                <div className="flex items-center gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <button onClick={() => openSignedFile({ file_path: f.file_path, file_name: f.file_name })} className="text-muted-foreground hover:text-primary" title="Download">
+                    <CloudUpload className="h-3.5 w-3.5" />
+                  </button>
+                  <button onClick={() => { setPreviewFile(f); setPreviewOpen(true); }} className="text-muted-foreground hover:text-primary" title="Preview">
+                    <Eye className="h-3.5 w-3.5" />
+                  </button>
                   {f.uploaded_by === user?.id && (
-                    <button onClick={() => remove(f)} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <button onClick={() => remove(f)} className="text-muted-foreground hover:text-destructive" title="Delete">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   )}
                 </div>
               </div>
@@ -197,6 +261,7 @@ export default function Files() {
           </div>
         )}
       </SectionCard>
+
       <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
     </PageShell>
   );
