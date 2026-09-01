@@ -4,8 +4,10 @@ Revision ID: emp_no_001
 Revises:
 Create Date: 2026-09-01
 """
-from alembic import op
+
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = "emp_no_001"
 down_revision = None

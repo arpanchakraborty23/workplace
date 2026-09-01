@@ -253,11 +253,7 @@ async def decide_leave(
 
     uid = user["user_id"]
     req = (
-        (
-            await db.execute(
-                select(LeaveRequest).where(LeaveRequest.id == request_id)
-            )
-        )
+        (await db.execute(select(LeaveRequest).where(LeaveRequest.id == request_id)))
         .scalars()
         .first()
     )
@@ -280,7 +276,7 @@ async def decide_leave(
     # Update status
     req.status = payload.status
     req.approver_id = uid
-    req.decided_at = datetime.utcnow()
+    req.decided_at = datetime.utcnow().isoformat()
     await db.flush()
 
     # If approved, deduct from leave balance (real leaves only, not WFH)
@@ -309,9 +305,7 @@ async def decide_leave(
     # Notify requester via in-app + Resend email
     try:
         me_prof = (
-            (await db.execute(sa_select(Profile).where(Profile.user_id == uid)))
-            .scalars()
-            .first()
+            (await db.execute(sa_select(Profile).where(Profile.user_id == uid))).scalars().first()
         )
         my_name = me_prof.full_name if me_prof else "Your manager"
         lt_name = "WFH" if req.is_wfh else "Leave"
@@ -357,11 +351,7 @@ async def cancel_leave(
 ):
     uid = user["user_id"]
     req = (
-        (
-            await db.execute(
-                select(LeaveRequest).where(LeaveRequest.id == request_id)
-            )
-        )
+        (await db.execute(select(LeaveRequest).where(LeaveRequest.id == request_id)))
         .scalars()
         .first()
     )
@@ -373,7 +363,7 @@ async def cancel_leave(
         raise HTTPException(status_code=400, detail="Only pending requests can be cancelled")
 
     req.status = "cancelled"
-    req.decided_at = datetime.utcnow()
+    req.decided_at = datetime.utcnow().isoformat()
     await db.commit()
     await event_bus.broadcast("leave_requests", "update", str(req.id) or "")
 

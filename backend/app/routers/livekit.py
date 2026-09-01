@@ -199,9 +199,7 @@ async def stop_recording(
 ):
     lk_api, lkapi = await _lkapi()
     try:
-        info = await lkapi.egress.stop_egress(
-            lk_api.StopEgressRequest(egress_id=payload.egress_id)
-        )
+        info = await lkapi.egress.stop_egress(lk_api.StopEgressRequest(egress_id=payload.egress_id))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Stop failed: {e}")
     finally:
