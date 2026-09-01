@@ -41,96 +41,112 @@ logger = logging.getLogger("markom")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Create all tables on startup — no seed data, DB stays empty for real use (IST)
-    logger.info("startup: creating database tables if not exist (IST)...")
+    logger.info("========== APPLICATION STARTUP ==========")
+
+    # --- Phase 1: Database tables ---
     try:
+        logger.info("startup: connecting to database...")
         async with engine.begin() as conn:
+            logger.info("startup: database connection established")
             await conn.run_sync(Base.metadata.create_all)
-            # create_all doesn't add columns to existing tables — patch known migrations
-            from sqlalchemy import text as _text
+            logger.info("startup: create_all completed")
+
+            from sqlalchemy import text
 
             await conn.execute(
-                _text(
-                    "ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"
+                text(
+                    "ALTER TABLE meetings "
+                    "ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"
                 )
             )
+            logger.info("startup: meetings migration completed")
+
             await conn.execute(
-                _text(
-                    "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"
+                text(
+                    "ALTER TABLE profiles "
+                    "ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"
                 )
             )
+            logger.info("startup: profiles migration completed")
+
             await conn.execute(
-                _text(
-                    "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                text(
+                    "ALTER TABLE notification_preferences "
+                    "ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"
                 )
             )
+            logger.info("startup: sound_enabled migration completed")
+
             await conn.execute(
-                _text(
-                    "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                text(
+                    "ALTER TABLE notification_preferences "
+                    "ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"
                 )
             )
-        logger.info("startup: database tables ready (incl. audit_logs)")
-        # Idempotent default leave types — Casual 12 / Sick 12 per year (admin-editable in Settings)
-        try:
-            from sqlalchemy import func as _func
-            from sqlalchemy import select as _select
+            logger.info("startup: ringtone_enabled migration completed")
 
-            from app.models.hr import LeaveType
-
-            async with async_session() as s:
-                n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
-                if n == 0:
-                    s.add(LeaveType(name="Casual Leave", default_annual_quota=12))
-                    s.add(LeaveType(name="Sick Leave", default_annual_quota=12))
-                    await s.commit()
-                    logger.info("startup: seeded default leave types (Casual 12, Sick 12)")
-        except Exception as se:
-            logger.warning(f"leave type seed skipped: {se}")
-        # Idempotent default role_permissions — full default matrix (admin-editable in Settings)
-        try:
-            from sqlalchemy import func as _func
-            from sqlalchemy import select as _select
-
-            from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
-            from app.core.roles import PAGE_KEYS as _PAGE_KEYS
-            from app.core.roles import ROLES as _ROLES
-            from app.models.user import RolePermission as _RolePermission
-
-            async with async_session() as s:
-                n = (
-                    await s.execute(_select(_func.count()).select_from(_RolePermission))
-                ).scalar() or 0
-                if n == 0:
-                    for role in _ROLES:
-                        for pk in _PAGE_KEYS:
-                            s.add(
-                                _RolePermission(
-                                    role=role, page_key=pk, granted=_DEFAULTS[role].get(pk, False)
-                                )
-                            )
-                    await s.commit()
-                    logger.info(
-                        "startup: seeded default role_permissions matrix (%d roles x %d pages)",
-                        len(_ROLES),
-                        len(_PAGE_KEYS),
-                    )
-        except Exception as se:
-            logger.warning(f"role_permissions seed skipped: {se}")
-    except Exception as e:
-        ce = CustomException(e, sys)
-        logger.error(f"startup: failed to create tables — {ce}")
+        logger.info("startup: database initialization completed")
+    except Exception:
+        logger.exception("startup: DATABASE INITIALIZATION FAILED")
         raise
+
+    # --- Phase 2: Seed data (best-effort, never blocks startup) ---
+    try:
+        from sqlalchemy import func as _func
+        from sqlalchemy import select as _select
+
+        from app.models.hr import LeaveType
+
+        async with async_session() as s:
+            n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
+            if n == 0:
+                s.add(LeaveType(name="Casual Leave", default_annual_quota=12))
+                s.add(LeaveType(name="Sick Leave", default_annual_quota=12))
+                await s.commit()
+                logger.info("startup: seeded default leave types")
+    except Exception:
+        logger.warning("startup: leave type seed skipped", exc_info=True)
+
+    try:
+        from sqlalchemy import func as _func
+        from sqlalchemy import select as _select
+
+        from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
+        from app.core.roles import PAGE_KEYS as _PAGE_KEYS
+        from app.core.roles import ROLES as _ROLES
+        from app.models.user import RolePermission as _RolePermission
+
+        async with async_session() as s:
+            n = (
+                await s.execute(_select(_func.count()).select_from(_RolePermission))
+            ).scalar() or 0
+            if n == 0:
+                for role in _ROLES:
+                    for pk in _PAGE_KEYS:
+                        s.add(
+                            _RolePermission(
+                                role=role,
+                                page_key=pk,
+                                granted=_DEFAULTS[role].get(pk, False),
+                            )
+                        )
+                await s.commit()
+                logger.info(
+                    "startup: seeded role_permissions (%d roles x %d pages)",
+                    len(_ROLES),
+                    len(_PAGE_KEYS),
+                )
+    except Exception:
+        logger.warning("startup: role_permissions seed skipped", exc_info=True)
+
+    # --- Phase 3: Ready ---
+    logger.info("========== APPLICATION READY ==========")
+
     try:
         yield
-    except Exception as e:
-        logger.error(CustomException(e, sys))
-        raise
     finally:
-        try:
-            logger.info("shutdown: closing db engine")
-            await engine.dispose()
-        except Exception as e:
-            logger.warning(CustomException(e, sys))
+        logger.info("shutdown: closing db engine")
+        await engine.dispose()
 
 
 app = FastAPI(title="Markom Workplace API", version="0.1.0", lifespan=lifespan)
@@ -171,25 +187,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Dict-driven router registration — dict not if/else
-ROUTERS: dict[str, APIRouter] = {
-    "auth": auth.router,
-    "profiles": profiles.router,
-    "employees": employees.router,
-    "livekit": livekit.router,
-    "chat": chat.router,
-    "storage": storage.router,
-    "rpc": rpc.router,
-    "meetings": meetings.router,
-    "leaves": leaves.router,
-    "generic": generic.router,
-    "audit": audit.router,
-    "policies": policies.router,
-    "events": events.router,
-}
+# All routers under a single parent — clean include into app
+root_router = APIRouter()
 
-for r in ROUTERS.values():
-    app.include_router(r)
+root_router.include_router(auth.router)
+root_router.include_router(profiles.router)
+root_router.include_router(employees.router)
+root_router.include_router(livekit.router)
+root_router.include_router(chat.router)
+root_router.include_router(storage.router)
+root_router.include_router(rpc.router)
+root_router.include_router(meetings.router)
+root_router.include_router(leaves.router)
+root_router.include_router(generic.router)
+root_router.include_router(audit.router)
+root_router.include_router(policies.router)
+root_router.include_router(events.router)
+
+app.include_router(root_router)
 
 # Serve local-fallback uploaded files (avatars, workplace files, policy PDFs)
 # under /media/<path> — matches the signed-url publicUrl for LOCAL_FALLBACK mode.

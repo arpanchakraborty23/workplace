@@ -34,6 +34,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+backend/.venv_old
 backend/.env
 backend/uploads/
 backend/markom-realestate-b3146a063e62.json
@@ -44,3 +45,4 @@ alembic/__pycache__/
 .lovable
 .agents
 markom-realestate-b3146a063e62.json
+.vscode

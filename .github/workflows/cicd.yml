@@ -15,7 +15,7 @@ permissions:
 env:
   REGION: asia-south1
   REPOSITORY: cloud-run
-  SERVICE_NAME: my-api
+  SERVICE_NAME: workplace-api
 
 jobs:
   ci:
@@ -34,7 +34,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.13"
 
       - name: Sync dependencies
         run: uv sync --project backend --frozen
@@ -156,16 +156,63 @@ jobs:
           docker tag "$LOCAL_IMAGE" "$REGISTRY_IMAGE"
           docker push "$REGISTRY_IMAGE"
 
+      - name: Check if Cloud Run service exists
+        id: exists
+        run: |
+          if gcloud run services describe "${{ env.SERVICE_NAME }}" \
+            --region="${{ env.REGION }}" --format="value(status.url)" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Service '${{ env.SERVICE_NAME }}' already exists — will update."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Service '${{ env.SERVICE_NAME }}' does not exist — will create."
+          fi
+
       - name: Deploy to Cloud Run
         id: deploy
         run: |
           IMAGE_TAG="${{ github.sha }}"
           REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          gcloud run deploy "${{ env.SERVICE_NAME }}" \
-            --image="$REGISTRY_IMAGE" \
-            --region="${{ env.REGION }}" \
-            --platform=managed \
+
+          # Common flags used for both create and update paths.
+          # A 550 MB image needs generous memory — default 512 MiB is too tight.
+          COMMON_FLAGS=(
+            --image="$REGISTRY_IMAGE"
+            --region="${{ env.REGION }}"
+            --platform=managed
             --quiet
+            --allow-unauthenticated
+            --memory=2Gi
+            --cpu=2
+            --timeout=300
+            --max-instances=10
+            --min-instances=1
+            --set-env-vars="DATABASE_URL=${{ secrets.DATABASE_URL }}"
+            --set-env-vars="JWT_SECRET=${{ secrets.JWT_SECRET }}"
+            --set-env-vars="JWT_EXPIRY=${{ secrets.JWT_EXPIRY }}"
+            --set-env-vars="CORS_ORIGINS=${{ secrets.CORS_ORIGINS }}"
+            --set-env-vars="LIVEKIT_URL=${{ secrets.LIVEKIT_URL }}"
+            --set-env-vars="LIVEKIT_API_KEY=${{ secrets.LIVEKIT_API_KEY }}"
+            --set-env-vars="LIVEKIT_API_SECRET=${{ secrets.LIVEKIT_API_SECRET }}"
+            --set-env-vars="APP_URL=${{ secrets.APP_URL }}"
+            --set-env-vars="GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }}"
+            --set-env-vars="GCP_BUCKET_AVATARS=${{ secrets.GCP_BUCKET_AVATARS }}"
+            --set-env-vars="GCP_BUCKET_FILES=${{ secrets.GCP_BUCKET_FILES }}"
+            --set-env-vars="RESEND_FROM_EMAIL=${{ secrets.RESEND_FROM_EMAIL }}"
+            --set-secrets="RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}:latest"
+          )
+
+          if [ "${{ steps.exists.outputs.exists }}" = "true" ]; then
+            echo "Updating existing service..."
+            gcloud run deploy "${{ env.SERVICE_NAME }}" \
+              "${COMMON_FLAGS[@]}" \
+              --update-env-vars
+          else
+            echo "Creating new service..."
+            gcloud run deploy "${{ env.SERVICE_NAME }}" \
+              "${COMMON_FLAGS[@]}"
+          fi
+
           SERVICE_URL=$(gcloud run services describe "${{ env.SERVICE_NAME }}" \
             --region="${{ env.REGION }}" \
             --format="value(status.url)")
