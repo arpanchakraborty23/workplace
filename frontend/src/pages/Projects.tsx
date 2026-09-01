@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { PageShell, Chip, EmptyState, StatCard, KpiStrip } from "@/components/workplace/PageShell";
-import { FolderKanban, ExternalLink } from "lucide-react";
+import { FolderKanban, ExternalLink, Trash2 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { useAnalytics } from "@/hooks/use-analytics";
-import { apiList } from "@/lib/api";
+import { apiList, apiDelete } from "@/lib/api";
+import { toast } from "sonner";
 
 type Project = Tables<"projects">;
 type ClientRow = Tables<"clients">;
@@ -15,8 +16,9 @@ const STATUS_TONE: Record<string, "success" | "warning" | "muted"> = { active: "
 const statusTone = (s: string) => STATUS_TONE[s] ?? "muted";
 
 export default function Projects() {
-  const { isEmployee } = useAuth();
+  const { isEmployee, isAdmin } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["projects"],

@@ -29,7 +29,7 @@ export default function Leaves() {
   const { nameOf, byId, people } = useDirectory();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTab] = useState<"mine" | "approvals">("mine");
+  const [tab, setTab] = useState<"mine" | "approvals" | "team">("mine");
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
@@ -160,7 +160,7 @@ export default function Leaves() {
 
   const typeName = (id?: string | null) => types.find((t) => t.id === id)?.name || "WFH";
   const pending = team.filter((r) => r.status === "pending");
-  const list = tab === "mine" ? mine : team;
+  const list = tab === "mine" ? mine : tab === "approvals" ? pending : team;
   const approverName = (r: Req) => (r.approver_id ? nameOf(r.approver_id) : "—");
 
   // Yearly summary stats
@@ -267,11 +267,12 @@ export default function Leaves() {
           <TabsList className="h-7">
             <TabsTrigger value="mine" className="text-[12px] h-6">My requests</TabsTrigger>
             <TabsTrigger value="approvals" className="text-[12px] h-6">Approvals {pending.length > 0 && `(${pending.length})`}</TabsTrigger>
+            <TabsTrigger value="team" className="text-[12px] h-6">Team</TabsTrigger>
           </TabsList>
         </Tabs>
       )}
 
-      <SectionCard title={tab === "mine" ? "My requests" : "Team requests"}>
+      <SectionCard title={tab === "mine" ? "My requests" : tab === "approvals" ? "Pending approvals" : "Team requests"}>
         {list.length === 0 ? (
           <EmptyState text="No requests yet." />
         ) : (
@@ -280,13 +281,13 @@ export default function Leaves() {
               <thead>
                 <tr className="border-b text-left text-muted-foreground">
                   <th className="pb-1.5 font-medium px-2">Type</th>
-                  {tab === "approvals" && <th className="pb-1.5 font-medium px-2">Employee</th>}
+                  {(tab === "approvals" || tab === "team") && <th className="pb-1.5 font-medium px-2">Employee</th>}
                   <th className="pb-1.5 font-medium px-2">Reason</th>
                   <th className="pb-1.5 font-medium px-2">From</th>
                   <th className="pb-1.5 font-medium px-2">To</th>
                   <th className="pb-1.5 font-medium px-2 text-right">Days</th>
                   <th className="pb-1.5 font-medium px-2">Status</th>
-                  {tab === "approvals" && <th className="pb-1.5 font-medium px-2">Approved By</th>}
+                  {tab === "team" && <th className="pb-1.5 font-medium px-2">Approved By</th>}
                   <th className="pb-1.5 font-medium px-2 text-right">Actions</th>
                 </tr>
               </thead>
@@ -294,17 +295,17 @@ export default function Leaves() {
                 {list.map((r) => (
                   <tr key={r.id} className="border-b last:border-0 hover:bg-muted/50">
                     <td className="py-1.5 px-2">{r.is_wfh ? "WFH" : typeName(r.leave_type_id)}</td>
-                    {tab === "approvals" && <td className="py-1.5 px-2">{nameOf(r.user_id)}</td>}
+                    {(tab === "approvals" || tab === "team") && <td className="py-1.5 px-2">{nameOf(r.user_id)}</td>}
                     <td className="py-1.5 px-2 max-w-[180px] truncate text-muted-foreground">{r.reason || "\u2014"}</td>
                     <td className="py-1.5 px-2 whitespace-nowrap">{r.from_date}</td>
                     <td className="py-1.5 px-2 whitespace-nowrap">{r.to_date}</td>
                     <td className="py-1.5 px-2 text-right">{daysBetween(r.from_date, r.to_date)}</td>
                     <td className="py-1.5 px-2"><Chip tone={tone(r.status)}>{LEAVE_STATUS_LABELS[r.status]}</Chip></td>
-                    {tab === "approvals" && <td className="py-1.5 px-2">{approverName(r)}</td>}
+                    {tab === "team" && <td className="py-1.5 px-2">{approverName(r)}</td>}
                     <td className="py-1.5 px-2 text-right">
-                      {tab === "mine" && r.status === "pending" && r.user_id === user?.id ? (
+                      {tab === "mine" && (r.status === "pending" || r.status === "approved") && r.user_id === user?.id ? (
                         <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => cancelRequest(r)}><Ban className="h-3 w-3" /> Cancel</Button>
-                      ) : tab === "approvals" && r.status === "pending" && canApprove(r) ? (
+                      ) : (tab === "approvals" || tab === "team") && r.status === "pending" && canApprove(r) ? (
                         <div className="flex gap-1 justify-end">
                           <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "approved")}><Check className="h-3 w-3" /> Approve</Button>
                           <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "rejected")}><X className="h-3 w-3" /> Reject</Button>
