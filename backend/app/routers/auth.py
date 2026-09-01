@@ -1,4 +1,7 @@
+import random
+import string
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr
@@ -13,6 +16,16 @@ from app.models.user import Profile, UserAccount, UserRole
 from app.schemas.auth import AuthResponse, AuthUser, SignInRequest, SignUpRequest
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+async def _generate_emp_no(db: AsyncSession) -> str:
+    """Generate a unique employee number like EMP-A1B2."""
+    while True:
+        suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
+        emp_no = f"EMP-{suffix}"
+        exists = await db.execute(select(Profile).where(Profile.emp_no == emp_no))
+        if not exists.scalars().first():
+            return emp_no
 
 # Dict-driven email templates — no if/else chains
 EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
@@ -83,6 +96,10 @@ class InviteRequest(BaseModel):
     department: str | None = None
     designation: str | None = None
     manager_id: str | None = None
+    emp_no: str | None = None
+    join_date: str | None = None
+    employment_type: str | None = None
+    job_title: str | None = None
 
 
 class ResetRequest(BaseModel):
@@ -100,6 +117,7 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(uuid.uuid4())
+    emp_no = await _generate_emp_no(db)
     account = UserAccount(
         email=payload.email, password_hash=hash_password(payload.password), user_id=user_id
     )
@@ -107,6 +125,8 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
         user_id=user_id,
         full_name=payload.full_name or payload.email.split("@")[0],
         email=payload.email,
+        emp_no=emp_no,
+        join_date=date.today().isoformat(),
     )
     role = UserRole(user_id=user_id, role=DEFAULT_ROLE["new_user"])
     # First user becomes admin (bootstrap)
@@ -160,7 +180,20 @@ async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
 async def me(user=Depends(get_current_user)):
     p = user["profile"]
     return {
-        "user": {"id": user["user_id"], "email": p.email, "full_name": p.full_name},
+        "user": {
+            "id": user["user_id"],
+            "email": p.email,
+            "full_name": p.full_name,
+            "emp_no": p.emp_no,
+            "job_title": p.job_title,
+            "department": p.department,
+            "designation": p.designation,
+            "employment_type": p.employment_type,
+            "join_date": p.join_date,
+            "phone": p.phone,
+            "avatar_url": p.avatar_url,
+            "manager_id": p.manager_id,
+        },
         "roles": user["roles"],
     }
 
@@ -184,6 +217,7 @@ async def invite(
     if exists.scalars().first():
         raise HTTPException(status_code=400, detail="Email already exists")
     user_id = str(uuid.uuid4())
+    emp_no = payload.emp_no or await _generate_emp_no(db)
     account = UserAccount(
         email=payload.email, password_hash=hash_password(payload.password), user_id=user_id
     )
@@ -191,6 +225,10 @@ async def invite(
         user_id=user_id,
         full_name=payload.full_name,
         email=payload.email,
+        emp_no=emp_no,
+        join_date=payload.join_date or date.today().isoformat(),
+        employment_type=payload.employment_type,
+        job_title=payload.job_title,
         department=payload.department,
         designation=payload.designation,
         manager_id=payload.manager_id,

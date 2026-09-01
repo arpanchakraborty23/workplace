@@ -30,14 +30,6 @@ const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
 function ProfileTab() {
   const { user, profile, refreshProfile } = useAuth();
-  const [fullName, setFullName] = useState("");
-  const [jobTitle, setJobTitle] = useState("");
-  const [empNo, setEmpNo] = useState("");
-  const [department, setDepartment] = useState("");
-  const [designation, setDesignation] = useState("");
-  const [employmentType, setEmploymentType] = useState("");
-  const [joinDate, setJoinDate] = useState("");
-  const [saving, setSaving] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -46,71 +38,19 @@ function ProfileTab() {
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
-
     const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    if (!allowedTypes.includes(file.type)) {
-      toast({ title: "Invalid file type", description: "Please upload a JPG, PNG, WebP, or GIF image.", variant: "destructive" });
-      return;
-    }
-
-    const maxSize = 5 * 1024 * 1024; // 5 MB
-    if (file.size > maxSize) {
-      toast({ title: "File too large", description: "Avatar must be under 5 MB.", variant: "destructive" });
-      return;
-    }
-
-    const allowedExts = ["jpg", "jpeg", "png", "webp", "gif"];
-    const fileExt = (file.name.split(".").pop() || "").toLowerCase();
-    if (!allowedExts.includes(fileExt)) {
-      toast({ title: "Invalid file extension", description: "Please upload a JPG, PNG, WebP, or GIF image.", variant: "destructive" });
-      return;
-    }
-
+    if (!allowedTypes.includes(file.type)) { toast({ title: "Invalid file type", variant: "destructive" }); return; }
+    if (file.size > 5 * 1024 * 1024) { toast({ title: "File too large", description: "Avatar must be under 5 MB.", variant: "destructive" }); return; }
     setUploadingAvatar(true);
-    const filePath = `${user.id}/avatar.${fileExt}`;
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    const filePath = `${user.id}/avatar.${ext}`;
     try {
       await apiUpload("avatars", file, filePath);
       await apiUpdate("profiles", `eq__user_id=${user.id}`, { avatar_url: filePath });
       toast({ title: "Avatar updated" });
       await refreshProfile();
-    } catch (e: any) {
-      toast({ title: "Error", description: e?.message || "Upload failed", variant: "destructive" });
-    }
+    } catch (e: any) { toast({ title: "Error", description: e?.message || "Upload failed", variant: "destructive" }); }
     setUploadingAvatar(false);
-  };
-
-  useEffect(() => {
-    if (profile) {
-      setFullName(profile.full_name || "");
-      setJobTitle(profile.job_title || "");
-      setEmpNo((profile as any).emp_no || "");
-      setDepartment(profile.department || "");
-      setDesignation(profile.designation || "");
-      setEmploymentType(profile.employment_type || "");
-      setJoinDate(profile.join_date || "");
-    }
-  }, [profile]);
-
-  const initials = fullName.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
-
-  const handleSaveProfile = async () => {
-    if (!user) return;
-    setSaving(true);
-    try {
-      await apiUpdate("profiles", `eq__user_id=${user.id}`, {
-        full_name: fullName,
-        emp_no: empNo || null,
-        department: department || null,
-        designation: designation || null,
-        employment_type: employmentType || null,
-        join_date: joinDate || null,
-      });
-      toast({ title: "Profile updated" });
-      await refreshProfile();
-    } catch (e: any) {
-      toast({ title: "Error", description: e?.message || "Update failed", variant: "destructive" });
-    }
-    setSaving(false);
   };
 
   const handleChangePassword = async () => {
@@ -126,33 +66,39 @@ function ProfileTab() {
           body: JSON.stringify({ email: user.email, new_password: newPassword }),
         });
         const data = await res.json();
-        if (res.ok) {
-          setChangingPassword(false);
-          toast({ title: "Password updated" });
-          setNewPassword("");
-          return;
-        }
+        if (res.ok) { setChangingPassword(false); toast({ title: "Password updated" }); setNewPassword(""); return; }
       }
     } catch {}
     setChangingPassword(false);
-    try {
-      await apiUpdatePassword(newPassword);
-      toast({ title: "Password updated" });
-      setNewPassword("");
-    } catch (e: any) {
-      toast({ title: "Error", description: e?.message || "Password update failed", variant: "destructive" });
-    }
+    try { await apiUpdatePassword(newPassword); toast({ title: "Password updated" }); setNewPassword(""); }
+    catch (e: any) { toast({ title: "Error", description: e?.message || "Password update failed", variant: "destructive" }); }
+  };
+
+  const Field = ({ label, value }: { label: string; value: string }) => (
+    <div>
+      <Label className="text-[11px]">{label}</Label>
+      <div className="h-8 text-[13px] flex items-center text-foreground bg-muted/30 rounded-md px-3 border border-border/50">
+        {value || <span className="text-muted-foreground italic">Not set</span>}
+      </div>
+    </div>
+  );
+
+  const fullName = profile?.full_name || "";
+  const initials = fullName.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+  const fmtDate = (d: string | null) => {
+    if (!d) return "";
+    try { return new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; }
   };
 
   return (
     <div className="divide-y divide-border">
+      {/* Header */}
       <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Profile Information</p>
-        <div className="flex items-center gap-3 mb-4">
+        <div className="flex items-center gap-3">
           <div className="relative group">
-            <Avatar className="h-10 w-10">
+            <Avatar className="h-12 w-12">
               <AvatarImage src={profile?.avatar_url || ""} className="object-contain" />
-              <AvatarFallback className="text-[12px]">{initials || "?"}</AvatarFallback>
+              <AvatarFallback className="text-[14px]">{initials || "?"}</AvatarFallback>
             </Avatar>
             <label htmlFor="avatar-upload" className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
               {uploadingAvatar ? <Loader2 className="h-3.5 w-3.5 animate-spin text-white" /> : <Camera className="h-3.5 w-3.5 text-white" />}
@@ -160,64 +106,39 @@ function ProfileTab() {
             <input id="avatar-upload" type="file" accept="image/*" className="hidden" onChange={handleAvatarUpload} disabled={uploadingAvatar} />
           </div>
           <div>
-            <p className="text-[13px] font-medium">{fullName || "Your Name"}</p>
+            <p className="text-[14px] font-medium">{fullName || "Your Name"}</p>
             <p className="text-[12px] text-muted-foreground">{user?.email}</p>
+            {profile?.emp_no && <p className="text-[11px] text-muted-foreground font-mono">{profile.emp_no}</p>}
           </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
-          <div className="space-y-1">
-            <Label className="text-[12px]">Full Name</Label>
-            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="John Doe" className="h-8 text-[13px]" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px] flex items-center gap-1">Job Title <Lock className="h-3 w-3 text-muted-foreground" /></Label>
-            <Input value={jobTitle} readOnly placeholder="Set by admin" className="h-8 text-[13px] bg-muted/50 cursor-not-allowed" />
-            <p className="text-[10px] text-muted-foreground">Managed by administrator</p>
-          </div>
-        </div>
-        <Button onClick={handleSaveProfile} disabled={saving} size="sm" className="h-7 text-[12px] mt-3">
-          {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save
-        </Button>
       </div>
 
+      {/* Personal Information */}
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Personal Information</p>
+        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
+          <Field label="Full Name" value={fullName} />
+          <Field label="Phone" value={profile?.phone || ""} />
+        </div>
+      </div>
+
+      {/* Employment Details */}
       <div className="px-4 md:px-6 py-4">
         <p className="text-[12px] text-muted-foreground font-medium mb-3">Employment Details</p>
         <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
-          <div className="space-y-1">
-            <Label className="text-[12px]">Employee ID</Label>
-            <Input value={empNo} onChange={(e) => setEmpNo(e.target.value)} placeholder="EMP001" className="h-8 text-[13px]" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Department</Label>
-            <Input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Engineering" className="h-8 text-[13px]" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Designation</Label>
-            <Input value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="Product Engineer" className="h-8 text-[13px]" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Employment Type</Label>
-            <Input value={employmentType} onChange={(e) => setEmploymentType(e.target.value)} placeholder="Full-time" className="h-8 text-[13px]" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Date of Joining</Label>
-            <Input type="date" value={joinDate} onChange={(e) => setJoinDate(e.target.value)} className="h-8 text-[13px]" />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px] flex items-center gap-1">Job Title <Lock className="h-3 w-3 text-muted-foreground" /></Label>
-            <Input value={jobTitle} readOnly placeholder="Set by admin" className="h-8 text-[13px] bg-muted/50 cursor-not-allowed" />
-            <p className="text-[10px] text-muted-foreground">Managed by administrator</p>
-          </div>
+          <Field label="Employee ID" value={profile?.emp_no || ""} />
+          <Field label="Job Title" value={profile?.job_title || ""} />
+          <Field label="Designation" value={profile?.designation || ""} />
+          <Field label="Department" value={profile?.department || ""} />
+          <Field label="Employment Type" value={profile?.employment_type ? profile.employment_type.charAt(0).toUpperCase() + profile.employment_type.slice(1) : ""} />
+          <Field label="Date of Joining" value={fmtDate(profile?.join_date || null)} />
         </div>
-        <Button onClick={handleSaveProfile} disabled={saving} size="sm" className="h-7 text-[12px] mt-3">
-          {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save Employment Details
-        </Button>
       </div>
 
+      {/* Change Password */}
       <div className="px-4 md:px-6 py-4">
         <p className="text-[12px] text-muted-foreground font-medium mb-3">Change Password</p>
         <div className="max-w-xs space-y-1">
-          <Label className="text-[12px]">New Password</Label>
           <div className="relative">
             <Input
               type={showPassword ? "text" : "password"}
@@ -237,7 +158,7 @@ function ProfileTab() {
           </div>
           <p className="text-[10px] text-muted-foreground">Password is only visible to you</p>
         </div>
-        <Button onClick={handleChangePassword} disabled={changingPassword} variant="outline" size="sm" className="h-7 text-[12px] mt-3">
+        <Button onClick={handleChangePassword} disabled={changingPassword || !newPassword} variant="outline" size="sm" className="h-7 text-[12px] mt-2">
           {changingPassword && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Update Password
         </Button>
       </div>
@@ -263,6 +184,10 @@ function TeamTab() {
   const [managerId, setManagerId] = useState<string>("");
   const [department, setDepartment] = useState("");
   const [designation, setDesignation] = useState("");
+  const [empNo, setEmpNo] = useState("");
+  const [joinDate, setJoinDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [employmentType, setEmploymentType] = useState<string>("full-time");
+  const [jobTitle, setJobTitle] = useState("");
   const [blockingUserId, setBlockingUserId] = useState<string | null>(null);
 
   const { data: members = [], refetch: refetchMembers, isLoading: membersLoading } = useQuery<any[]>({
@@ -295,7 +220,16 @@ function TeamTab() {
       const res = await fetch(`${apiUrl}/api/auth/invite`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ email, full_name: fullName, password, role, department: department || undefined, designation: designation || undefined, manager_id: managerId === "none" || !managerId ? undefined : managerId }),
+        body: JSON.stringify({
+          email, full_name: fullName, password, role,
+          department: department || undefined,
+          designation: designation || undefined,
+          manager_id: managerId === "none" || !managerId ? undefined : managerId,
+          emp_no: empNo || undefined,
+          join_date: joinDate || undefined,
+          employment_type: employmentType || undefined,
+          job_title: jobTitle || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Invite failed");
@@ -315,6 +249,8 @@ function TeamTab() {
   const resetForm = () => {
     setFullName(""); setEmail(""); setPassword(""); setRole("employee");
     setManagerId(""); setDepartment(""); setDesignation("");
+    setEmpNo(""); setJoinDate(new Date().toISOString().split("T")[0]);
+    setEmploymentType("full-time"); setJobTitle("");
   };
 
   const handleInvite = async () => {
@@ -416,6 +352,27 @@ function TeamTab() {
               <Input className="h-8 text-[13px]" value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Engineering" /></div>
             <div><Label className="text-[11px]">Designation</Label>
               <Input className="h-8 text-[13px]" value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="Product Engineer" /></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="text-[11px]">Job Role</Label>
+              <Input className="h-8 text-[13px]" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder="e.g. Frontend Developer" /></div>
+            <div><Label className="text-[11px]">Employment Type</Label>
+              <Select value={employmentType} onValueChange={setEmploymentType}>
+                <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="full-time">Full-time</SelectItem>
+                  <SelectItem value="part-time">Part-time</SelectItem>
+                  <SelectItem value="contract">Contract</SelectItem>
+                  <SelectItem value="intern">Intern</SelectItem>
+                  <SelectItem value="freelance">Freelance</SelectItem>
+                </SelectContent>
+              </Select></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label className="text-[11px]">Employee ID</Label>
+              <Input className="h-8 text-[13px]" value={empNo} onChange={(e) => setEmpNo(e.target.value)} placeholder="Auto-generated if empty" /></div>
+            <div><Label className="text-[11px]">Date of Joining</Label>
+              <Input className="h-8 text-[13px]" type="date" value={joinDate} onChange={(e) => setJoinDate(e.target.value)} /></div>
           </div>
           <div className="flex items-end">
             <Button size="sm" className="h-8 text-[12px] gap-1.5" onClick={handleCreateAccount} disabled={sending}>

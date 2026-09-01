@@ -92,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
   }, []);
 
-  const applyAuth = (token: string, backendUser: { id: string; email: string; full_name?: string | null }, backendRoles: string[]) => {
+  const applyAuth = (token: string, backendUser: { id: string; email: string; full_name?: string | null; emp_no?: string | null; job_title?: string | null; department?: string | null; designation?: string | null; employment_type?: string | null; join_date?: string | null; phone?: string | null; avatar_url?: string | null; manager_id?: string | null }, backendRoles: string[]) => {
     const mockUser: MockAuthUser = { id: backendUser.id, email: backendUser.email, user_metadata: { full_name: backendUser.full_name || undefined } };
     const mockSession: MockAuthSession = {
       access_token: token,
@@ -106,14 +106,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user_id: backendUser.id,
       email: backendUser.email,
       full_name: backendUser.full_name || backendUser.email.split("@")[0],
-      department: null,
-      designation: null,
-      job_title: null,
-      employment_type: null,
-      join_date: null,
-      manager_id: null,
-      phone: null,
-      avatar_url: null,
+      emp_no: backendUser.emp_no || null,
+      job_title: backendUser.job_title || null,
+      department: backendUser.department || null,
+      designation: backendUser.designation || null,
+      employment_type: backendUser.employment_type || null,
+      join_date: backendUser.join_date || null,
+      manager_id: backendUser.manager_id || null,
+      phone: backendUser.phone || null,
+      avatar_url: backendUser.avatar_url || null,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     } as unknown as Profile;
@@ -136,8 +137,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await fetch(`${API}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error("Session expired");
     const data = await res.json();
-    // data: { user: {id,email,full_name}, roles: [] }
-    return data as { user: { id: string; email: string; full_name: string | null }; roles: string[] };
+    // data: { user: {id,email,full_name,emp_no,...}, roles: [] }
+    return data as { user: { id: string; email: string; full_name: string | null; emp_no?: string | null; job_title?: string | null; department?: string | null; designation?: string | null; employment_type?: string | null; join_date?: string | null; phone?: string | null; avatar_url?: string | null; manager_id?: string | null }; roles: string[] };
   };
 
   useEffect(() => {

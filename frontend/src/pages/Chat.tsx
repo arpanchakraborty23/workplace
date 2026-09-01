@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiList, apiCreate, apiGet, buildQuery, authHeaders, openSignedFile } from "@/lib/api";
+import { apiList, apiCreate, apiGet, apiUpload, buildQuery, authHeaders, openSignedFile } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveCall } from "@/contexts/LiveCallContext";
@@ -65,46 +65,42 @@ export default function Chat() {
   const [attachedFile, setAttachedFile] = useState<{ name: string; url?: string; uploading?: boolean } | null>(null);
   const [showFilePicker, setShowFilePicker] = useState(false);
 
-  // Fetch workspace files for the picker
+  // Fetch workspace files for the picker (only current user's files)
   const { data: workspaceFiles = [] } = useQuery<{ id: string; file_name: string; file_path: string; file_size: number }[]>({
     queryKey: ["workspace_files"],
     queryFn: async () => {
       try {
-        return (await apiList("workplace_files", buildQuery({ order: "created_at.desc", limit: 50 }))) || [];
+        return (await apiList<{ id: string; file_name: string; file_path: string; file_size: number }>(
+          "workplace_files", buildQuery({ eq__uploaded_by: user?.id, order: "created_at.desc", limit: 50 })
+        )) || [];
       } catch { return []; }
     },
-    enabled: showFilePicker,
+    enabled: showFilePicker && !!user?.id,
   });
 
   const handleLocalUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !user) return;
     setAttachedFile({ name: file.name, uploading: true });
     try {
-      // Upload via backend if available, otherwise just attach name
-      const formData = new FormData();
-      formData.append("file", file);
-      const apiUrl = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
-      const authHeader = authHeaders();
-      const r = await fetch(`${apiUrl}/api/files/upload`, {
-        method: "POST",
-        headers: authHeader,
-        body: formData,
-      });
-      if (r.ok) {
-        const j = await r.json();
-        setAttachedFile({ name: file.name, url: j.url || j.file_path, uploading: false });
-      } else {
-        // Fallback: just attach the file name
-        setAttachedFile({ name: file.name, uploading: false });
-      }
+      // Upload to storage backend (correct endpoint: /api/storage/workplace-files/upload)
+      const uploadResult = await apiUpload("workplace-files", file);
+      // Create a DB record so the file is trackable
+      const dbFile = await apiCreate("workplace_files", {
+        file_name: file.name,
+        file_path: uploadResult.path,
+        file_size: file.size,
+        mime_type: file.type || "application/octet-stream",
+        uploaded_by: user.id,
+      }) as { id: string; file_name: string; file_path: string; file_size: number; mime_type: string };
+      setAttachedFile({ name: file.name, url: dbFile.file_path, uploading: false });
     } catch {
       setAttachedFile({ name: file.name, uploading: false });
     }
     if (fileInputRef.current) fileInputRef.current.value = "";
-  }, []);
+  }, [user]);
 
-  const attachWorkspaceFile = useCallback((f: { file_name: string; file_path: string }) => {
+  const attachWorkspaceFile = useCallback((f: { id: string; file_name: string; file_path: string }) => {
     setAttachedFile({ name: f.file_name, url: f.file_path });
     setShowFilePicker(false);
   }, []);
@@ -182,13 +178,20 @@ export default function Chat() {
     if (!activeId || (!draft.trim() && !attachedFile) || !selfId) return;
     setSending(true);
     const text = draft.trim();
-    // Build content with file info if attached
+    // Build content — file info as markdown link for proper rendering
     let content = text;
     if (attachedFile) {
-      const fileLine = `[File: ${attachedFile.name}${attachedFile.url ? ` | ${attachedFile.url}` : ""}]`;
-      content = text ? `${text}\n${fileLine}` : fileLine;
+      const fileLink = attachedFile.url
+        ? `[📄 ${attachedFile.name}](file:${attachedFile.url})`
+        : `📄 ${attachedFile.name}`;
+      content = text ? `${text}\n${fileLink}` : fileLink;
     }
-    await apiCreate("messages", { channel_id: activeId, sender_id: selfId, content, file_id: null });
+    await apiCreate("messages", {
+      channel_id: activeId,
+      sender_id: selfId,
+      content,
+      file_id: attachedFile?.url || null,
+    });
     setDraft("");
     setAttachedFile(null);
     queryClient.invalidateQueries({ queryKey: ["messages"], exact: false });

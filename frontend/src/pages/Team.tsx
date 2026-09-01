@@ -115,6 +115,7 @@ export default function Team() {
         full_name: edit.full_name,
         designation: edit.designation,
         department: edit.department,
+        job_title: edit.job_title,
         employment_type: edit.employment_type,
         join_date: edit.join_date,
         phone: edit.phone,
@@ -169,7 +170,7 @@ export default function Team() {
   // Allow users to edit their own profile while keeping admin-only changes for org management.
   const canEdit = (p: Profile) => isAdmin || (user?.id && p.user_id === user.id);
 
-  const empNumber = (userId: string) => `EMP-${userId.replace(/-/g, "").slice(-4).toUpperCase()}`;
+  const empNumber = (userId: string, empNo?: string | null) => empNo || `EMP-${userId.replace(/-/g, "").slice(-4).toUpperCase()}`;
 
   const OrgNode = ({ p, depth }: { p: Profile; depth: number }) => (
     <div style={{ marginLeft: depth * 16 }} className="border-l border-border pl-3 py-1">
@@ -240,12 +241,9 @@ export default function Team() {
                       </Chip>
                     </div>
                   </div>
-                  <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => openProfile(me)}>
-                    <Pencil className="h-3 w-3" /> Edit
-                  </Button>
                 </div>
                 <div className="mt-1">
-                  {row("Employee #", empNumber(me.user_id))}
+                  {row("Employee #", empNumber(me.user_id, me.emp_no))}
                   {row("Joined", me.join_date || "")}
                   {row("Designation", me.designation || "")}
                   {row("Job role", me.job_title || "")}
@@ -281,7 +279,7 @@ export default function Team() {
                         </div>
                       </div>
                       <div className="mt-2 space-y-0.5 text-[10px] text-muted-foreground">
-                        <p className="font-mono">{empNumber(p.user_id)}</p>
+                        <p className="font-mono">{empNumber(p.user_id, p.emp_no)}</p>
                         <p>{p.department || "\u2014"}{p.designation ? ` \u00B7 ${p.designation}` : ""}</p>
                         <p>Reports to {p.manager_id ? nameOf(p.manager_id) : "\u2014"}</p>
                       </div>
@@ -351,6 +349,8 @@ export default function Team() {
                         <Input className="h-8 text-[12px]" value={edit.designation || ""} onChange={(e) => setEdit({ ...edit, designation: e.target.value })} /></div>
                       <div><Label className="text-[11px]">Department</Label>
                         <Input className="h-8 text-[12px]" value={edit.department || ""} onChange={(e) => setEdit({ ...edit, department: e.target.value })} /></div>
+                      <div><Label className="text-[11px]">Job Title</Label>
+                        <Input className="h-8 text-[12px]" value={edit.job_title || ""} onChange={(e) => setEdit({ ...edit, job_title: e.target.value })} placeholder="e.g. Frontend Developer" /></div>
                       <div><Label className="text-[11px]">Contact email</Label>
                         <Input className="h-8 text-[12px]" value={edit.email || ""} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></div>
                       <div><Label className="text-[11px]">Phone</Label>

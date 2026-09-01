@@ -79,23 +79,34 @@ def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
 
 @router.get("")
 async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    # All authenticated can list — privacy: no filtering by admin bypass, just return roster
+    # All authenticated can list — but sensitive fields hidden for non-admins
     profiles = (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
     roles = {r.user_id: r.role for r in (await db.execute(select(UserRole))).scalars().all()}
-    # Build response via dict comprehension — no if/else
+    is_admin = "admin" in user["roles"]
+    # Backfill emp_no for existing users who don't have one
+    from app.routers.auth import _generate_emp_no
+    backfilled = False
+    for p in profiles:
+        if not p.emp_no:
+            p.emp_no = await _generate_emp_no(db)
+            backfilled = True
+    if backfilled:
+        await db.commit()
+    # Build response via dict comprehension — sensitive fields only for admins
     return [
         {
             "user_id": p.user_id,
             "full_name": p.full_name,
-            "email": p.email,
+            "email": p.email if is_admin else None,
             "avatar_url": p.avatar_url,
+            "emp_no": p.emp_no,
             "department": p.department,
             "designation": p.designation,
             "job_title": p.job_title,
-            "employment_type": p.employment_type,
-            "join_date": p.join_date,
+            "employment_type": p.employment_type if is_admin else None,
+            "join_date": p.join_date if is_admin else None,
             "manager_id": p.manager_id,
-            "phone": p.phone,
+            "phone": p.phone if is_admin else None,
             "role": normalize_role(roles.get(p.user_id)),
             "created_at": p.created_at.isoformat() if p.created_at else None,
         }
@@ -111,18 +122,22 @@ async def get_employee(
     if not p:
         raise HTTPException(status_code=404, detail="Employee not found")
     r = (await db.execute(select(UserRole).where(UserRole.user_id == user_id))).scalars().first()
+    is_self = cur["user_id"] == user_id
+    is_admin = "admin" in cur["roles"]
+    show_sensitive = is_admin or is_self
     return {
         "user_id": p.user_id,
         "full_name": p.full_name,
-        "email": p.email,
+        "email": p.email if show_sensitive else None,
         "avatar_url": p.avatar_url,
+        "emp_no": p.emp_no,
         "department": p.department,
         "designation": p.designation,
         "job_title": p.job_title,
-        "employment_type": p.employment_type,
-        "join_date": p.join_date,
+        "employment_type": p.employment_type if show_sensitive else None,
+        "join_date": p.join_date if show_sensitive else None,
         "manager_id": p.manager_id,
-        "phone": p.phone,
+        "phone": p.phone if show_sensitive else None,
         "role": normalize_role(r.role if r else None),
     }
 

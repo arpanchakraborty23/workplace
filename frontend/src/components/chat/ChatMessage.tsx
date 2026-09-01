@@ -4,7 +4,8 @@ import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
-import { Copy, Check, FileCode } from "lucide-react";
+import { Copy, Check, FileCode, FileDown, FileIcon } from "lucide-react";
+import { openSignedFile } from "@/lib/api";
 
 interface ChatMessageProps {
   content: string;
@@ -84,6 +85,21 @@ function ChatMessageInner({ content, isMine }: ChatMessageProps) {
           },
           // Links
           a({ href, children, ...props }) {
+            // File attachment links — render as download/preview button
+            if (href?.startsWith("file:")) {
+              const filePath = href.replace("file:", "");
+              const fileName = String(children).replace(/^📄\s*/, "");
+              return (
+                <button
+                  onClick={() => openSignedFile({ file_path: filePath, file_name: fileName })}
+                  className="inline-flex items-center gap-2 px-3 py-2 my-1 rounded-lg bg-white/[0.06] border border-white/[0.1] hover:bg-white/[0.1] transition-colors text-left"
+                >
+                  <FileIcon className="h-4 w-4 text-sky-400 shrink-0" />
+                  <span className="text-[12px] text-sky-300 hover:text-sky-200">{children}</span>
+                  <FileDown className="h-3 w-3 text-white/30 shrink-0" />
+                </button>
+              );
+            }
             return (
               <a
                 href={href}
