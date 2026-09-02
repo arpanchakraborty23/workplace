@@ -15,6 +15,7 @@ from app.core.events import event_bus
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.hr import LeaveBalance, LeaveRequest, LeaveType
+from app.services.cache import invalidate_table
 
 router = APIRouter(prefix="/api/leaves", tags=["leaves"])
 
@@ -185,6 +186,8 @@ async def apply_leave(
     await db.commit()
     await db.refresh(req)
     await event_bus.broadcast("leave_requests", "insert", str(req.id) or "")
+    # Invalidate cache
+    await invalidate_table("leave_requests", uid, str(req.id))
 
     # Notify the reporting person so they see it in approvals
     try:
@@ -302,6 +305,9 @@ async def decide_leave(
 
     await db.commit()
 
+    # Invalidate cache
+    await invalidate_table("leave_requests", req.user_id, str(req.id))
+
     # Notify requester via in-app + Resend email
     try:
         me_prof = (
@@ -390,5 +396,7 @@ async def cancel_leave(
     req.decided_at = datetime.utcnow().isoformat()
     await db.commit()
     await event_bus.broadcast("leave_requests", "update", str(req.id) or "")
+    # Invalidate cache
+    await invalidate_table("leave_requests", uid, str(req.id))
 
     return {"id": req.id, "status": req.status}

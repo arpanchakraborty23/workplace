@@ -1,3 +1,4 @@
+import os
 import uuid
 from pathlib import Path
 
@@ -32,14 +33,35 @@ def _get_gcs_bucket(bucket_key: str):
     bucket_name = BUCKET_MAP.get(bucket_key)
     if not bucket_name:
         raise HTTPException(status_code=404, detail=f"Unknown bucket {bucket_key}")
-    # Try GCS; fallback to local
+    # Cloud Run uses Application Default Credentials from its attached service
+    # account. A credentials file is only needed for local development.
     try:
         from google.cloud import storage
 
-        # Will use GOOGLE_APPLICATION_CREDENTIALS if set
-        client = storage.Client(project=settings.gcp_project_id or None)
+        credentials_path = settings.google_application_credentials or os.getenv(
+            "GOOGLE_APPLICATION_CREDENTIALS", ""
+        )
+        client_kwargs = {"project": settings.gcp_project_id or None}
+        if credentials_path and Path(credentials_path).is_file():
+            from google.oauth2 import service_account
+
+            client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
+                credentials_path
+            )
+        client = storage.Client(**client_kwargs)
         return client.bucket(bucket_name), bucket_name, "gcs"
-    except Exception:
+    except Exception as exc:
+        # Cloud Run's filesystem is ephemeral; never report a durable upload
+        # when GCS authentication is unavailable there.
+        if os.getenv("K_SERVICE"):
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Cloud Storage is unavailable. Verify GCP_BUCKET_FILES and that "
+                    "the Cloud Run service account has storage.objectAdmin permission. "
+                    f"Cause: {exc}"
+                ),
+            ) from exc
         LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
         return LOCAL_FALLBACK, bucket_name, "local"
 
@@ -63,8 +85,19 @@ async def upload(
         dest_path = f"{prefix}/{dest_path}"
     data = await file.read()
     if mode == "gcs":
-        blob = backend.blob(dest_path)
-        blob.upload_from_string(data, content_type=file.content_type or "application/octet-stream")
+        try:
+            blob = backend.blob(dest_path)
+            blob.upload_from_string(
+                data, content_type=file.content_type or "application/octet-stream"
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Cloud Storage upload failed. Verify the bucket exists and the "
+                    f"Cloud Run service account can write objects: {exc}"
+                ),
+            ) from exc
     else:
         p = Path(backend) / dest_path
         p.parent.mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,8 @@
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiDelete, buildQuery } from "@/lib/api";
+import { useOptimisticDelete } from "@/hooks/use-optimistic-delete";
+import { useOptimisticCreate } from "@/hooks/use-optimistic-create";
 import { useAuth } from "@/contexts/AuthContext";
 import { PageShell, Chip, EmptyState, KpiStrip, StatCard } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
@@ -40,6 +42,16 @@ export default function Clients() {
     },
   });
 
+  const deleteMutation = useOptimisticDelete({
+    queryKey: ["clients"],
+    deleteFn: (id) => apiDelete("clients", `eq__id=${id}`),
+  });
+
+  const createMutation = useOptimisticCreate<Client>({
+    queryKey: ["clients"],
+    createFn: (data) => apiCreate("clients", data),
+  });
+
   const counts = useMemo(() => {
     const m: Record<string, { total: number; active: number }> = {};
     allProjects.forEach((row) => {
@@ -69,7 +81,7 @@ export default function Clients() {
 
   const create = async () => {
     if (!form.name.trim()) return;
-    await apiCreate("clients", {
+    createMutation.mutate({
       name: form.name.trim(),
       contact_person: form.contact_person.trim() || null,
       contact_email: form.contact_email.trim() || null,
@@ -80,10 +92,8 @@ export default function Clients() {
       notes: form.notes.trim() || null,
       logo_url: form.logo_url || null,
     });
-    toast.success("Client added");
     setOpen(false);
     setForm({ name: "", contact_person: "", contact_email: "", phone: "", industry: "", address: "", status: "active", notes: "", logo_url: "" });
-    queryClient.invalidateQueries({ queryKey: ["clients"], exact: false });
   };
 
   const filtered = useMemo(() => {
@@ -97,7 +107,7 @@ export default function Clients() {
     );
   }, [clients, query]);
 
-  const deleteClient = async (e: React.MouseEvent, c: Client) => {
+  const deleteClient = (e: React.MouseEvent, c: Client) => {
     e.preventDefault();
     e.stopPropagation();
     const projectCount = counts[c.id]?.total || 0;
@@ -105,14 +115,7 @@ export default function Clients() {
       ? `Delete client "${c.name}" and its ${projectCount} project(s)? This cannot be undone.`
       : `Delete client "${c.name}"? This cannot be undone.`;
     if (!window.confirm(msg)) return;
-    try {
-      await apiDelete("clients", `eq__id=${c.id}`);
-      toast.success("Client deleted");
-      queryClient.invalidateQueries({ queryKey: ["clients"] });
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-    } catch (e: any) {
-      toast.error(e?.message || "Delete failed");
-    }
+    deleteMutation.mutate(c.id);
   };
 
   const totalProjects = clients.reduce((s, c) => s + (counts[c.id]?.total || 0), 0);

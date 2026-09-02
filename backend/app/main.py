@@ -31,6 +31,7 @@ from app.routers import (
     rpc,
     storage,
 )
+from app.services.redis import close_redis, init_redis
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,6 +44,9 @@ logger = logging.getLogger("markom")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("========== APPLICATION STARTUP ==========")
+
+    # --- Phase 0: Redis ---
+    await init_redis()
 
     # --- Phase 1: Database tables ---
     try:
@@ -144,6 +148,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        logger.info("shutdown: closing redis")
+        await close_redis()
         logger.info("shutdown: closing db engine")
         await engine.dispose()
 
@@ -170,6 +176,7 @@ async def log_requests(request: Request, call_next):
             logger.info(
                 f"[AUDIT-HTTP] {request.method} {request.url.path}?{request.url.query} -> {response.status_code}"
             )
+        response.headers["X-Response-Time"] = f"{dur_ms:.0f}ms"
         return response
     except Exception as e:
         ce = CustomException(e, sys)

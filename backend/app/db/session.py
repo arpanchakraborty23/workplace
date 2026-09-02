@@ -31,7 +31,15 @@ def _normalize_url(url: str) -> str:
 
 
 _normalized = _normalize_url(settings.database_url)
-engine = create_async_engine(_normalized, echo=False, pool_pre_ping=True)
+engine = create_async_engine(
+    _normalized,
+    echo=False,
+    pool_pre_ping=True,
+    pool_size=20,
+    max_overflow=40,
+    pool_timeout=10,
+    pool_recycle=300,
+)
 
 async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 

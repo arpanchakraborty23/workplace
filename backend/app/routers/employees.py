@@ -1,5 +1,3 @@
-from typing import Any
-
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -10,6 +8,7 @@ from app.core.roles import ROLES, normalize_role
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.user import Profile, UserRole
+from app.services.cache import CacheKeys, cache
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
 
@@ -79,39 +78,50 @@ def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
 
 @router.get("")
 async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    # All authenticated can list — but sensitive fields hidden for non-admins
-    profiles = (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
-    roles = {r.user_id: r.role for r in (await db.execute(select(UserRole))).scalars().all()}
+    # Single JOIN query: Profile + UserRole
+    res = await db.execute(
+        select(Profile, UserRole.role)
+        .outerjoin(UserRole, Profile.user_id == UserRole.user_id)
+        .order_by(Profile.full_name)
+    )
+    rows = res.all()
     is_admin = "admin" in user["roles"]
+
+    # Cache employee list
+    cache_key = CacheKeys.employees()
+    await cache.set(cache_key, [{"user_id": r[0].user_id, "role": r[1]} for r in rows], ttl=120)
+
     # Backfill emp_no for existing users who don't have one
     from app.routers.auth import _generate_emp_no
 
     backfilled = False
-    for p in profiles:
+    for row in rows:
+        p = row[0]
         if not p.emp_no:
             p.emp_no = await _generate_emp_no(db)
             backfilled = True
     if backfilled:
         await db.commit()
-    # Build response via dict comprehension — sensitive fields only for admins
+
+    # Build response via dict comprehension
     return [
         {
-            "user_id": p.user_id,
-            "full_name": p.full_name,
-            "email": p.email if is_admin else None,
-            "avatar_url": p.avatar_url,
-            "emp_no": p.emp_no,
-            "department": p.department,
-            "designation": p.designation,
-            "job_title": p.job_title,
-            "employment_type": p.employment_type if is_admin else None,
-            "join_date": p.join_date if is_admin else None,
-            "manager_id": p.manager_id,
-            "phone": p.phone if is_admin else None,
-            "role": normalize_role(roles.get(p.user_id)),
-            "created_at": p.created_at.isoformat() if p.created_at else None,
+            "user_id": row[0].user_id,
+            "full_name": row[0].full_name,
+            "email": row[0].email if is_admin else None,
+            "avatar_url": row[0].avatar_url,
+            "emp_no": row[0].emp_no,
+            "department": row[0].department,
+            "designation": row[0].designation,
+            "job_title": row[0].job_title,
+            "employment_type": row[0].employment_type if is_admin else None,
+            "join_date": row[0].join_date if is_admin else None,
+            "manager_id": row[0].manager_id,
+            "phone": row[0].phone if is_admin else None,
+            "role": normalize_role(row[1]),
+            "created_at": row[0].created_at.isoformat() if row[0].created_at else None,
         }
-        for p in profiles
+        for row in rows
     ]
 
 
@@ -119,13 +129,21 @@ async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_cu
 async def get_employee(
     user_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)
 ):
-    p = (await db.execute(select(Profile).where(Profile.user_id == user_id))).scalars().first()
-    if not p:
+    # Single JOIN query
+    res = await db.execute(
+        select(Profile, UserRole.role)
+        .outerjoin(UserRole, Profile.user_id == UserRole.user_id)
+        .where(Profile.user_id == user_id)
+    )
+    row = res.first()
+    if not row:
         raise HTTPException(status_code=404, detail="Employee not found")
-    r = (await db.execute(select(UserRole).where(UserRole.user_id == user_id))).scalars().first()
+
+    p, role = row[0], row[1]
     is_self = cur["user_id"] == user_id
     is_admin = "admin" in cur["roles"]
     show_sensitive = is_admin or is_self
+
     return {
         "user_id": p.user_id,
         "full_name": p.full_name,
@@ -139,7 +157,7 @@ async def get_employee(
         "join_date": p.join_date if show_sensitive else None,
         "manager_id": p.manager_id,
         "phone": p.phone if show_sensitive else None,
-        "role": normalize_role(r.role if r else None),
+        "role": normalize_role(role),
     }
 
 
@@ -207,19 +225,18 @@ async def update_employee(
 
 @router.get("/hierarchy/org")
 async def org_hierarchy(db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
-    profiles = (await db.execute(select(Profile))).scalars().all()
-    # Dict-driven tree: map manager_id -> [children]
-    by_manager: dict[str | None, list[Any]] = {}
-    for p in profiles:
-        by_manager.setdefault(p.manager_id, []).append(p)
-    # Return flat with manager info — frontend builds tree
-    roles = {r.user_id: r.role for r in (await db.execute(select(UserRole))).scalars().all()}
+    # Single JOIN query
+    res = await db.execute(
+        select(Profile, UserRole.role).outerjoin(UserRole, Profile.user_id == UserRole.user_id)
+    )
+    rows = res.all()
+
     return [
         {
-            "user_id": p.user_id,
-            "full_name": p.full_name,
-            "manager_id": p.manager_id,
-            "role": normalize_role(roles.get(p.user_id)),
+            "user_id": row[0].user_id,
+            "full_name": row[0].full_name,
+            "manager_id": row[0].manager_id,
+            "role": normalize_role(row[1]),
         }
-        for p in profiles
+        for row in rows
     ]

@@ -19,28 +19,7 @@ import { Plus, Loader2 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
 import { toast } from "sonner";
-import { apiUploadTaskFile, openSignedFile } from "@/lib/api";
-
-const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
-function authHeaders(): Record<string, string> {
-  const t = localStorage.getItem("mk_token");
-  return t ? { Authorization: `Bearer ${t}` } : {};
-}
-async function apiCreate(table: string, payload: any) {
-  const res = await fetch(`${API}/api/g/${table}`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload) });
-  if (!res.ok) throw new Error((await res.json()).detail || "Create failed");
-  return res.json();
-}
-async function apiUpdate(table: string, query: string, payload: any) {
-  const res = await fetch(`${API}/api/g/${table}?${query}`, { method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload) });
-  if (!res.ok) throw new Error((await res.json()).detail || "Update failed");
-  return res.json();
-}
-async function apiDelete(table: string, query: string) {
-  const res = await fetch(`${API}/api/g/${table}?${query}`, { method: "DELETE", headers: authHeaders() });
-  if (!res.ok) throw new Error((await res.json()).detail || "Delete failed");
-  return res.json();
-}
+import { apiUploadTaskFile, openSignedFile, apiCreate, apiUpdate, apiDelete } from "@/lib/api";
 
 const EMPTY_FORM = {
   title: "", description: "", priority: "medium", status: "todo", task_type: "engineering",

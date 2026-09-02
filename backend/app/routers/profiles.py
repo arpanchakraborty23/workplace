@@ -14,6 +14,7 @@ from app.core.roles import (
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.user import Profile, RolePermission, UserPermission, UserRole
+from app.services.cache import invalidate_table
 
 router = APIRouter(prefix="/api", tags=["profiles"])
 
@@ -81,6 +82,7 @@ async def update_profile(
     await db.commit()
     await db.refresh(p)
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
+    await invalidate_table("profiles", str(user_id))
     return p
 
 
@@ -114,6 +116,7 @@ async def update_role(
         r.role = payload.role
     await db.commit()
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
+    await invalidate_table("user_roles", str(user_id))
     return {"user_id": user_id, "role": r.role}
 
 

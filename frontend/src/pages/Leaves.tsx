@@ -61,6 +61,7 @@ export default function Leaves() {
     if (!user) return [];
     const myReports = people.filter((p) => p.manager_id === user.id).map((p) => p.user_id);
     return allRequests.filter((r) => {
+      if (r.status === "cancelled") return false;
       if (myReports.includes(r.user_id)) return true;
       const boss = r.user_id in byId ? byId[r.user_id].manager_id : null;
       return !boss && isAdmin;
@@ -125,6 +126,16 @@ export default function Leaves() {
 
   const decide = async (r: Req, status: "approved" | "rejected") => {
     if (!user) return;
+
+    // Optimistic: immediately update status in all caches
+    const optimisticUpdate = (queryKey: string[]) => {
+      queryClient.setQueryData<Req[]>(queryKey, (old) =>
+        old?.map((item) => (item.id === r.id ? { ...item, status } : item)) ?? []
+      );
+    };
+    optimisticUpdate(["leave_requests", "mine"]);
+    optimisticUpdate(["leave_requests", "all"]);
+
     try {
       const t = getToken();
       const res = await fetch(`${API}/api/leaves/${r.id}/decide`, {
@@ -134,6 +145,8 @@ export default function Leaves() {
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Update failed");
     } catch (err: any) {
+      // Rollback on error
+      queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
       return toast.error(err?.message || "Update failed");
     }
     toast.success(`Request ${status}`);
@@ -143,6 +156,16 @@ export default function Leaves() {
 
   const cancelRequest = async (r: Req) => {
     if (!user) return;
+
+    // Optimistic: immediately mark as cancelled in all caches
+    const optimisticUpdate = (queryKey: string[]) => {
+      queryClient.setQueryData<Req[]>(queryKey, (old) =>
+        old?.map((item) => (item.id === r.id ? { ...item, status: "cancelled" as const } : item)) ?? []
+      );
+    };
+    optimisticUpdate(["leave_requests", "mine"]);
+    optimisticUpdate(["leave_requests", "all"]);
+
     try {
       const t = getToken();
       const res = await fetch(`${API}/api/leaves/${r.id}/cancel`, {
@@ -151,6 +174,8 @@ export default function Leaves() {
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Cancel failed");
     } catch (err: any) {
+      // Rollback on error
+      queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
       return toast.error(err?.message || "Cancel failed");
     }
     toast.success("Request cancelled");

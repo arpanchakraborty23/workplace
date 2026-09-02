@@ -152,7 +152,7 @@ export default function CalendarPage() {
         tone: a.status === "present" ? "success" : "info",
       }),
     );
-    ((leaves as Tables<"leave_requests">[]) || []).forEach((l) => {
+    ((leaves as Tables<"leave_requests">[]) || []).filter((l) => l.status !== "cancelled").forEach((l) => {
       try {
         const s = new Date(l.from_date), e = new Date(l.to_date);
         for (let d = new Date(s); d <= e && (e.getTime() - d.getTime()) / 86400000 < 30; d.setDate(d.getDate() + 1)) {

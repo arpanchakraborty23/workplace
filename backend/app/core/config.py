@@ -33,6 +33,17 @@ class Settings(BaseSettings):
     resend_from_email: str = "Markom Workplace <onboarding@resend.dev>"
     app_url: str = "http://localhost:8080"
 
+    # Redis / Cache
+    redis_url: str = "redis://localhost:6379/0"
+    cache_ttl_user: int = 60
+    cache_ttl_permissions: int = 300
+    cache_ttl_clients: int = 300
+    cache_ttl_projects: int = 300
+    cache_ttl_employees: int = 600
+    cache_ttl_roles: int = 1800
+    cache_ttl_department: int = 1800
+    cache_ttl_chat: int = 60
+
     model_config = SettingsConfigDict(
         env_file=_ENV_FILE,
         env_file_encoding="utf-8",
