@@ -177,23 +177,23 @@ curl http://localhost:8080/health
 
 ## 6. CI/CD Pipeline
 
-The pipeline runs automatically on push to `main`:
+The pipeline runs for pull requests targeting `main`, then deploys after the
+successful squash merge:
 
 ```
-Push to main
-  └─→ CI (.github/workflows/ci.yml)
-        ├─ uv sync
-        ├─ ruff check + format
-        ├─ mypy
-        └─ pytest
-              └─→ CD (.github/workflows/cd.yml)
-                    ├─ docker build (backend/)
-                    ├─ image size check (< 1GB)
-                    ├─ trivy security scan
-                    └─→ Deploy (.github/workflows/deploy.yml)
-                          ├─ docker build + push to Artifact Registry
-                          └─ gcloud run deploy
+Create PR → CI (.github/workflows/ci.yml)
+      ├─ backend lint, format, typecheck, and tests
+      └─ frontend typecheck, tests, and build
+        └─→ Auto-merge (.github/workflows/auto-merge.yml)
+          └─ squash merge after CI succeeds
+            └─→ CD (.github/workflows/cd.yml)
+              ├─ docker build and Trivy scan
+              ├─ push to Artifact Registry
+              └─ gcloud run deploy
 ```
+
+Enable **Allow auto-merge** in the repository settings. Configure `main` branch
+protection to require the CI checks before merging.
 
 ### Manual Deploy (if needed)
 
