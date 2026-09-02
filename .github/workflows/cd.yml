@@ -146,7 +146,9 @@ jobs:
       - name: Deploy to Cloud Run
         id: deploy
         run: |
-          REGISTRY_IMAGE="${{ needs.build-scan.outputs.registry_image }}"
+          # Rebuild this value in the deploy job. GitHub Actions may suppress
+          # job outputs that contain secret-derived values such as the project ID.
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
 
           COMMON_FLAGS=(
             --image="$REGISTRY_IMAGE"
