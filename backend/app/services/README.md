@@ -1,65 +1,54 @@
-# Backend Optimization Phases
+# Backend Services
 
-## Phase 1 — Infrastructure (DONE)
-- Redis connection pool (`services/redis.py`)
-- DB session pool tuning (`db/session.py`: pool_size=20, max_overflow=40)
-- Cache service with L1 (TTLCache) + L2 (Redis) (`services/cache.py`)
-- Cache keys centralized in `CacheKeys` class
-- Cache invalidation by table name via `INVALIDATION_MAP`
-- Dependencies: `redis>=5.0`, `cachetools>=5.3`
-- Config: Redis URL, 7 cache TTL settings in `core/config.py`
-- Response timing middleware in `main.py`
+Business logic layer for MarKom Workplace API.
 
-## Phase 2 — Service Layer (DONE)
-- `services/redis.py` — Redis client (init/close/get)
-- `services/db.py` — DB session helper (get_db/get_session)
-- `services/cache.py` — L1+L2 cache + keys + invalidation (all-in-one)
-- Removed old `utils/cache.py`, `utils/redis.py`, `utils/cache_keys.py`, `utils/cache_invalidation.py`
+## Services
 
-## Phase 3 — Security (DONE)
-- `core/security.py`: Replaced 2 DB calls per request with cached lookup
-- Single JOIN query on cache miss
-- Cache TTL: 5 minutes
+| File | Purpose |
+|------|---------|
+| `redis.py` | Redis async client with connection pool. Auto-connects to Redis Cloud in production. |
+| `db.py` | Async PostgreSQL session helper. Pool: 20 connections, 40 overflow. |
+| `cache.py` | Two-level cache: L1 (in-memory TTLCache) + L2 (Redis). Centralized cache keys and invalidation. |
+| `storage.py` | Google Cloud Storage operations (upload, signed URLs, delete). Local fallback for dev. |
+| `livekit.py` | LiveKit video call token generation and room management. |
+| `email.py` | Resend transactional email via asyncio (non-blocking). |
+| `seed.py` | Demo data seeder — colleagues, clients, projects, tasks, attendance, chat messages. |
 
-## Phase 4 — Auth (DONE)
-- `routers/auth.py`: Optimized signin (3→1 queries)
-- Single JOIN query: UserAccount + Profile + UserRole
-- Cache user on signin for future requests
+## Caching Strategy
 
-## Phase 5 — Chat (DONE)
-- `routers/chat.py`: Fixed N+1 in channels list
-- Single batch query for channel membership
-- Cache membership set for 2 minutes
+```
+Request → L1 (TTLCache, per-process, fast) → L2 (Redis, shared across instances) → DB
+```
 
-## Phase 6 — Employees (DONE)
-- `routers/employees.py`: JOIN optimization
-- list_employees: 2 queries → 1 JOIN
-- get_employee: 2 queries → 1 JOIN
-- org_hierarchy: 2 queries → 1 JOIN
-- Cache employee list for 2 minutes
+- **L1**: In-memory, 60-1800s TTL depending on entity
+- **L2**: Redis Cloud, shared across Cloud Run instances
+- **Invalidation**: Write operations invalidate both L1 and L2 by table name
+- **Cache keys**: Centralized in `CacheKeys` class
 
-## Phase 7 — Generic (DONE)
-- `routers/generic.py`: Cache-aside + invalidation
-- Cache list reads with table+query params key
-- TTL: 2 minutes
-- Invalidate on insert/update/delete
+### Cache TTLs
 
-## Phase 8 — Remaining Routers (DONE)
-- `routers/leaves.py`: Invalidate on apply/decide/cancel
-- `routers/meetings.py`: Invalidate on create/update/delete
-- `routers/profiles.py`: Invalidate on profile update/role update
+| Entity | TTL |
+|--------|-----|
+| User profile | 60s |
+| Permissions | 300s |
+| Clients | 300s |
+| Projects | 300s |
+| Employees | 600s |
+| Roles | 1800s |
+| Chat | 60s |
 
-## Phase 9 — Background Email (DONE)
-- `utils/notifications.py`: asyncio.create_task for Resend email (non-blocking)
+## Performance Optimizations
 
-## Phase 10 — Verify (DONE)
-- ruff lint: all checks passed
-- ruff format: all files unchanged
-- mypy: 0 errors (44 files checked)
-- pytest: 14 tests passing
+- **Auth**: Single JOIN query (User + Profile + Role) instead of 3 separate queries
+- **Employees**: JOIN optimization (2 queries → 1)
+- **Chat channels**: Batch query for membership (fixed N+1)
+- **Background email**: `asyncio.create_task` for non-blocking Resend sends
+- **DB pool**: 20 connections, 40 overflow, pre_ping enabled
 
-## Phase 11 — CI/CD (DONE)
-- `.github/workflows/cicd.yml` already exists with:
-  - Lint, format, mypy, pytest
-  - Docker build + deploy to Cloud Run
-  - Trivy security scanning
+## Running
+
+```bash
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload --port 8000
+```
