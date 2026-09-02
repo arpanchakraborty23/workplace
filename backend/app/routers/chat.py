@@ -7,6 +7,7 @@ from app.core.events import event_bus
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.workplace import Channel, ChannelMember, Message
+from app.services.cache import CacheKeys, cache
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -45,15 +46,27 @@ async def _is_member(db: AsyncSession, channel_id: str, user_id: str) -> bool:
 @router.get("/channels")
 async def list_channels(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     uid = user["user_id"]
-    # Company channels visible to all authenticated; others only if member — dict drives filter
+
+    # Batch query: get all channel IDs where user is a member (single query)
+    member_res = await db.execute(
+        select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+    )
+    member_ids = set(member_res.scalars().all())
+
+    # Cache membership for future requests
+    cache_key = CacheKeys.channels(uid)
+    await cache.set(cache_key, list(member_ids), ttl=120)
+
+    # Get all channels
     all_channels = (await db.execute(select(Channel))).scalars().all()
-    # Filter via dict: membership check
+
+    # Filter: company channels visible to all, others only if member
     visible: list[Channel] = []
     for ch in all_channels:
         policy = VISIBILITY.get(ch.type, "member_only")
-        if policy == "all_authenticated" or await _is_member(db, ch.id, uid):
+        if policy == "all_authenticated" or ch.id in member_ids:
             visible.append(ch)
-        # admin does NOT bypass — privacy enforced (no role check here)
+
     return visible
 
 
