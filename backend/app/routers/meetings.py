@@ -13,6 +13,7 @@ from app.db.session import get_db
 from app.models.hr import Attendance, LeaveRequest
 from app.models.project import Project
 from app.models.workplace import Meeting, MeetingAttendee
+from app.services.cache import invalidate_table
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
@@ -111,6 +112,7 @@ async def create_meeting(
     await db.commit()
     await db.refresh(meeting)
     await event_bus.broadcast("meetings", "insert", str(meeting.id) or "")
+    await invalidate_table("meetings", user["user_id"], str(meeting.id))
     return meeting
 
 
@@ -216,6 +218,7 @@ async def direct_call(
     await db.commit()
     await db.refresh(meeting)
     await event_bus.broadcast("meetings", "insert", str(meeting.id) or "")
+    await invalidate_table("meetings", user["user_id"], str(meeting.id))
     return {"meeting_id": meeting.id, "room": room, "title": payload.title or ""}
 
 
@@ -435,6 +438,7 @@ async def end_meeting(
                 pass
     await db.commit()
     await event_bus.broadcast("meetings", "update", meeting_id)
+    await invalidate_table("meetings", user["user_id"], meeting_id)
     return {"ok": True, "meeting_id": meeting_id}
 
 
@@ -658,6 +662,7 @@ async def delete_meeting(
     await db.delete(mt)
     await db.commit()
     await event_bus.broadcast("meetings", "delete", str(meeting_id) or "")
+    await invalidate_table("meetings", user["user_id"], str(meeting_id))
     return {"ok": True}
 
 
