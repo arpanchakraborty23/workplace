@@ -1,10 +1,7 @@
-name: CI/CD
+name: CD
 
 on:
   push:
-    branches:
-      - main
-  pull_request:
     branches:
       - main
 
@@ -18,81 +15,52 @@ env:
   SERVICE_NAME: workplace-api
 
 jobs:
-  ci:
-    name: Lint, Typecheck & Test
+  build-scan:
+    name: Build & Scan
     runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      registry_image: ${{ steps.meta.outputs.registry_image }}
+      size_mb: ${{ steps.size.outputs.size_mb }}
+      critical: ${{ steps.scan.outputs.critical }}
+      high: ${{ steps.scan.outputs.high }}
+      total: ${{ steps.scan.outputs.total }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: latest
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Sync dependencies
-        run: uv sync --project backend --frozen
-
-      - name: Ruff lint
-        run: uv run --project backend ruff check backend
-
-      - name: Ruff format
-        run: uv run --project backend ruff format --check backend
-
-      - name: MyPy
-        run: uv run --project backend mypy backend/app --disable-error-code=import-untyped
-
-      - name: Tests
-        run: uv run --project backend pytest backend/tests -v
-
-  cd:
-    name: Build & Deploy
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Compute image metadata
+        id: meta
+        run: |
+          IMAGE_TAG="${{ github.sha }}"
+          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "registry_image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "local_image=$LOCAL_IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
-      - name: Setup gcloud
-        uses: google-github-actions/setup-gcloud@v3
+      - uses: google-github-actions/setup-gcloud@v3
 
       - name: Configure Docker
-        run: |
-          gcloud auth configure-docker \
-            ${{ env.REGION }}-docker.pkg.dev \
-            --quiet
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
       - name: Build Docker image
-        id: build
         run: |
-          IMAGE_TAG="${{ github.sha }}"
-          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
           docker build \
             --pull \
             -f backend/Dockerfile \
-            -t "$LOCAL_IMAGE" \
+            -t "${{ steps.meta.outputs.local_image }}" \
             backend
-          echo "local_image=$LOCAL_IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Check image size
         id: size
         run: |
-          IMAGE_TAG="${{ github.sha }}"
-          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          SIZE=$(docker image inspect "$LOCAL_IMAGE" --format='{{.Size}}')
+          SIZE=$(docker image inspect "${{ steps.meta.outputs.local_image }}" --format='{{.Size}}')
           SIZE_MB=$((SIZE / 1024 / 1024))
           echo "Image size: ${SIZE_MB} MB"
           echo "size_mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
@@ -102,16 +70,13 @@ jobs:
             exit 1
           fi
 
-      - name: Install Trivy
-        uses: aquasecurity/setup-trivy@v0.2.6
+      - uses: aquasecurity/setup-trivy@v0.2.6
 
       - name: Scan Docker image
         id: scan
         run: |
-          IMAGE_TAG="${{ github.sha }}"
-          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          LOCAL_IMAGE="${{ steps.meta.outputs.local_image }}"
 
-          # Run trivy and capture JSON output
           trivy image \
             --severity CRITICAL,HIGH \
             --ignore-unfixed \
@@ -119,7 +84,6 @@ jobs:
             -o /tmp/trivy-report.json \
             "$LOCAL_IMAGE" || true
 
-          # Count total HIGH/CRITICAL issues
           TOTAL=$(jq '[.Results[]?.Vulnerabilities[]?] | length' /tmp/trivy-report.json)
           CRITICAL=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' /tmp/trivy-report.json)
           HIGH=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' /tmp/trivy-report.json)
@@ -129,7 +93,6 @@ jobs:
           echo "high=$HIGH" >> "$GITHUB_OUTPUT"
           echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
 
-          # Fail only if more than 4 vulnerabilities
           MAX_VULNS=4
           if [ "$TOTAL" -gt "$MAX_VULNS" ]; then
             echo "::error::Found $TOTAL vulnerabilities (CRITICAL=$CRITICAL, HIGH=$HIGH) — exceeds threshold of $MAX_VULNS"
@@ -137,24 +100,38 @@ jobs:
           else
             echo "Within threshold ($TOTAL <= $MAX_VULNS), continuing..."
           fi
+
+      - name: Push image to registry
+        run: |
+          docker tag "${{ steps.meta.outputs.local_image }}" "${{ steps.meta.outputs.registry_image }}"
+          docker push "${{ steps.meta.outputs.registry_image }}"
+
+  deploy:
+    name: Deploy to Cloud Run
+    needs: build-scan
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
       - name: Validate GCP configuration
         run: |
           set -euo pipefail
-
           if [ -z "${{ secrets.GCP_PROJECT_ID }}" ]; then
             echo "::error::GCP_PROJECT_ID GitHub variable is missing"
             exit 1
           fi
-
           echo "GCP project ID is configured"
-          
-      - name: Tag & push image
-        run: |
-          IMAGE_TAG="${{ github.sha }}"
-          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          docker tag "$LOCAL_IMAGE" "$REGISTRY_IMAGE"
-          docker push "$REGISTRY_IMAGE"
 
       - name: Check if Cloud Run service exists
         id: exists
@@ -171,11 +148,8 @@ jobs:
       - name: Deploy to Cloud Run
         id: deploy
         run: |
-          IMAGE_TAG="${{ github.sha }}"
-          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
+          REGISTRY_IMAGE="${{ needs.build-scan.outputs.registry_image }}"
 
-          # Common flags used for both create and update paths.
-          # A 550 MB image needs generous memory — default 512 MiB is too tight.
           COMMON_FLAGS=(
             --image="$REGISTRY_IMAGE"
             --region="${{ env.REGION }}"
@@ -204,12 +178,10 @@ jobs:
 
           if [ "${{ steps.exists.outputs.exists }}" = "true" ]; then
             echo "Updating existing service..."
-            gcloud run deploy "${{ env.SERVICE_NAME }}" \
-              "${COMMON_FLAGS[@]}"
+            gcloud run deploy "${{ env.SERVICE_NAME }}" "${COMMON_FLAGS[@]}"
           else
             echo "Creating new service..."
-            gcloud run deploy "${{ env.SERVICE_NAME }}" \
-              "${COMMON_FLAGS[@]}"
+            gcloud run deploy "${{ env.SERVICE_NAME }}" "${COMMON_FLAGS[@]}"
           fi
 
           SERVICE_URL=$(gcloud run services describe "${{ env.SERVICE_NAME }}" \
@@ -220,20 +192,17 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          IMAGE_TAG="${{ github.sha }}"
-          LOCAL_IMAGE="${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          REGISTRY_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${IMAGE_TAG}"
-          IMAGE_SIZE="${{ steps.size.outputs.size_mb || 'N/A' }}"
+          REGISTRY_IMAGE="${{ needs.build-scan.outputs.registry_image }}"
+          IMAGE_SIZE="${{ needs.build-scan.outputs.size_mb || 'N/A' }}"
           SERVICE_URL="${{ steps.deploy.outputs.url || 'N/A' }}"
-          CRITICAL="${{ steps.scan.outputs.critical || '0' }}"
-          HIGH="${{ steps.scan.outputs.high || '0' }}"
-          TOTAL="${{ steps.scan.outputs.total || '0' }}"
+          CRITICAL="${{ needs.build-scan.outputs.critical || '0' }}"
+          HIGH="${{ needs.build-scan.outputs.high || '0' }}"
+          TOTAL="${{ needs.build-scan.outputs.total || '0' }}"
 
           echo "## Deployment Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Item | Value |" >> "$GITHUB_STEP_SUMMARY"
           echo "|------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| **Image** | \`$LOCAL_IMAGE\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Registry** | \`$REGISTRY_IMAGE\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Image Size** | ${IMAGE_SIZE} MB |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **CRITICAL** | ${CRITICAL} |" >> "$GITHUB_STEP_SUMMARY"
@@ -241,4 +210,15 @@ jobs:
           echo "| **Total Vulns** | ${TOTAL} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Service URL** | ${SERVICE_URL} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| **Commit** | \`${{ github.sha }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| **Branch** | \`${{ github.ref_name }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "### Running Containers" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          docker ps --format "table {{.ID}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}" >> "$GITHUB_STEP_SUMMARY" 2>&1 || echo "No running containers" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "### Docker Images" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" >> "$GITHUB_STEP_SUMMARY" 2>&1 || echo "No images found" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

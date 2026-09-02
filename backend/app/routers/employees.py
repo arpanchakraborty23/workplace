@@ -227,8 +227,7 @@ async def update_employee(
 async def org_hierarchy(db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)):
     # Single JOIN query
     res = await db.execute(
-        select(Profile, UserRole.role)
-        .outerjoin(UserRole, Profile.user_id == UserRole.user_id)
+        select(Profile, UserRole.role).outerjoin(UserRole, Profile.user_id == UserRole.user_id)
     )
     rows = res.all()
 
