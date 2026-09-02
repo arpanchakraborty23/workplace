@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  checks: read
   pull-requests: write
 
 jobs:
@@ -20,6 +21,49 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Wait for all CI jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          required_checks=(
+            "Ruff Lint & Format"
+            "MyPy"
+            "Pytest"
+            "Frontend TypeCheck"
+          )
+
+          for attempt in {1..60}; do
+            checks=$(gh api \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${{ github.repository }}/commits/$HEAD_SHA/check-runs?per_page=100")
+
+            failed=$(jq --argjson names "$(printf '%s\n' "${required_checks[@]}" | jq -R . | jq -s .)" \
+              '[.check_runs[] | select(.name as $name | $names | index($name)) | select(.status == "completed" and .conclusion != "success")] | length' \
+              <<< "$checks")
+            completed=$(jq --argjson names "$(printf '%s\n' "${required_checks[@]}" | jq -R . | jq -s .)" \
+              '[.check_runs[] | select(.name as $name | $names | index($name)) | select(.status == "completed" and .conclusion == "success")] | unique_by(.name) | length' \
+              <<< "$checks")
+
+            if [ "$failed" -gt 0 ]; then
+              echo "A required CI job failed."
+              exit 1
+            fi
+
+            if [ "$completed" -eq "${#required_checks[@]}" ]; then
+              echo "All required CI jobs passed."
+              break
+            fi
+
+            if [ "$attempt" -eq 60 ]; then
+              echo "Timed out waiting for CI jobs."
+              exit 1
+            fi
+
+            echo "Waiting for CI jobs ($completed/${#required_checks[@]} passed)..."
+            sleep 10
+          done
 
       - name: Enable auto-merge
         run: gh pr merge ${{ github.event.pull_request.number }} --auto --squash
