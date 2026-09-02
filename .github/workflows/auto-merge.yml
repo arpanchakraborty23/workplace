@@ -19,6 +19,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Wait for CI checks
         run: gh pr checks ${{ github.event.pull_request.number }} --required --watch --fail-fast
         env:
