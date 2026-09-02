@@ -3,33 +3,34 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSSE } from "@/hooks/use-sse";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { LiveCallProvider } from "@/contexts/LiveCallContext";
 import { CallProvider } from "@/contexts/CallContext";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
-import Auth from "./pages/Auth";
-import Index from "./pages/Index";
-import Home from "./pages/Home";
-import Tasks from "./pages/Tasks";
-import Projects from "./pages/Projects";
-import ProjectDetail from "./pages/ProjectDetail";
-import ProjectReport from "./pages/ProjectReport";
-import Team from "./pages/Team";
-import Attendance from "./pages/Attendance";
-import Leaves from "./pages/Leaves";
-import Files from "./pages/Files";
-import Meetings from "./pages/Meetings";
-import GuestJoin from "./pages/GuestJoin";
-import CalendarPage from "./pages/Calendar";
-import DailyLogs from "./pages/DailyLogs";
-import Analytics from "./pages/Analytics";
-import Clients from "./pages/Clients";
-import ClientDetail from "./pages/ClientDetail";
-import Chat from "./pages/Chat";
-import Settings from "./pages/Settings";
-import NotFound from "./pages/NotFound";
+const Auth = lazy(() => import("./pages/Auth"));
+const Index = lazy(() => import("./pages/Index"));
+const Home = lazy(() => import("./pages/Home"));
+const Tasks = lazy(() => import("./pages/Tasks"));
+const Projects = lazy(() => import("./pages/Projects"));
+const ProjectDetail = lazy(() => import("./pages/ProjectDetail"));
+const ProjectReport = lazy(() => import("./pages/ProjectReport"));
+const Team = lazy(() => import("./pages/Team"));
+const Attendance = lazy(() => import("./pages/Attendance"));
+const Leaves = lazy(() => import("./pages/Leaves"));
+const Files = lazy(() => import("./pages/Files"));
+const Meetings = lazy(() => import("./pages/Meetings"));
+const GuestJoin = lazy(() => import("./pages/GuestJoin"));
+const CalendarPage = lazy(() => import("./pages/Calendar"));
+const DailyLogs = lazy(() => import("./pages/DailyLogs"));
+const Analytics = lazy(() => import("./pages/Analytics"));
+const Clients = lazy(() => import("./pages/Clients"));
+const ClientDetail = lazy(() => import("./pages/ClientDetail"));
+const Chat = lazy(() => import("./pages/Chat"));
+const Settings = lazy(() => import("./pages/Settings"));
+const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -58,6 +59,7 @@ const App = () => (
           <AuthProvider>
             <LiveCallProvider>
               <CallProvider>
+                <Suspense fallback={<div className="min-h-screen bg-background" />}>
                 <Routes>
                 <Route path="/auth" element={<Auth />} />
                 <Route path="/" element={<Index />} />
@@ -81,6 +83,7 @@ const App = () => (
                 <Route path="/settings" element={<ProtectedRoute permission="settings"><Settings /></ProtectedRoute>} />
                 <Route path="*" element={<NotFound />} />
                 </Routes>
+                </Suspense>
               </CallProvider>
             </LiveCallProvider>
           </AuthProvider>
