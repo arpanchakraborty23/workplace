@@ -4,6 +4,9 @@ updates:
     directory: "/backend"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "19:00"
+      timezone: "Asia/Kolkata"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -13,6 +16,9 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "19:00"
+      timezone: "Asia/Kolkata"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
@@ -22,6 +28,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "19:00"
+      timezone: "Asia/Kolkata"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
