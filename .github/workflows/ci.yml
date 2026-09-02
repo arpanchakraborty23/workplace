@@ -94,3 +94,23 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  ci:
+    name: CI
+    needs:
+      - backend-lint
+      - backend-typecheck
+      - backend-test
+      - frontend-typecheck
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Verify all checks passed
+        run: |
+          if [ "${{ needs.backend-lint.result }}" != "success" ] || \
+             [ "${{ needs.backend-typecheck.result }}" != "success" ] || \
+             [ "${{ needs.backend-test.result }}" != "success" ] || \
+             [ "${{ needs.frontend-typecheck.result }}" != "success" ]; then
+            echo "One or more CI jobs failed or were cancelled."
+            exit 1
+          fi
