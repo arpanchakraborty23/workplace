@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiGet, apiUpload, buildQuery, authHeaders, openSignedFile } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
@@ -51,6 +51,18 @@ export default function Chat() {
   const [activePolicyId, setActivePolicyId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ── URL params for file sharing from Files page ──
+  const [searchParams, setSearchParams] = useSearchParams();
+  const attachFile = searchParams.get("attach_file");
+  const attachName = searchParams.get("attach_name");
+
+  useEffect(() => {
+    if (attachFile && attachName) {
+      setAttachedFile({ name: attachName, url: attachFile });
+      setSearchParams({}, { replace: true });
+    }
+  }, [attachFile, attachName]);
 
   // ── Wallpaper ──
   const [wallpaper, setWallpaper] = useState<string>(() => localStorage.getItem(WP_KEY) || "nebula");

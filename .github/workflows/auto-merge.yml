@@ -5,6 +5,7 @@ on:
     types:
       - opened
       - synchronize
+      - reopened
 
 permissions:
   contents: write
@@ -13,10 +14,9 @@ permissions:
 jobs:
   auto-merge:
     name: Auto-merge when CI passes
-    runs-on: ubuntu-latest
     if: >-
-      github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

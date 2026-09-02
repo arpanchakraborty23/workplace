@@ -7,11 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Eye, Upload, Search, Trash2, FileText, Loader2, X, CloudUpload,
-  Image, FileCode, FileSpreadsheet, File,
+  Image, FileCode, FileSpreadsheet, File, Share2,
 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
+import { ShareFileDialog } from "@/components/ShareFileDialog";
 
 type FileRow = Tables<"workplace_files">;
 type StagedFile = { id: number; file: File };
@@ -70,6 +71,8 @@ export default function Files() {
   const [uploading, setUploading] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileRow | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [shareFile, setShareFile] = useState<FileRow | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const { data: files = [], refetch } = useQuery<FileRow[]>({
     queryKey: ["workplace_files", user?.id],
@@ -250,6 +253,9 @@ export default function Files() {
                   <button onClick={() => { setPreviewFile(f); setPreviewOpen(true); }} className="text-muted-foreground hover:text-primary" title="Preview">
                     <Eye className="h-3.5 w-3.5" />
                   </button>
+                  <button onClick={() => { setShareFile(f); setShareOpen(true); }} className="text-muted-foreground hover:text-primary" title="Share to project or chat">
+                    <Share2 className="h-3.5 w-3.5" />
+                  </button>
                   {f.uploaded_by === user?.id && (
                     <button onClick={() => remove(f)} className="text-muted-foreground hover:text-destructive" title="Delete">
                       <Trash2 className="h-3.5 w-3.5" />
@@ -263,6 +269,7 @@ export default function Files() {
       </SectionCard>
 
       <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
+      <ShareFileDialog file={shareFile} open={shareOpen} onOpenChange={setShareOpen} />
     </PageShell>
   );
 }

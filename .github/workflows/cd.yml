@@ -160,7 +160,7 @@ jobs:
             --cpu=2
             --timeout=300
             --max-instances=10
-            --min-instances=1
+            --min-instances=0
             --set-env-vars="DATABASE_URL=${{ secrets.DATABASE_URL }}"
             --set-env-vars="JWT_SECRET=${{ secrets.JWT_SECRET }}"
             --set-env-vars="JWT_EXPIRY=${{ secrets.JWT_EXPIRY }}"
@@ -174,6 +174,8 @@ jobs:
             --set-env-vars="GCP_BUCKET_FILES=${{ secrets.GCP_BUCKET_FILES }}"
             --set-env-vars="RESEND_FROM_EMAIL=${{ secrets.RESEND_FROM_EMAIL }}"
             --set-env-vars="RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}"
+            --set-env-vars="REDIS_URL=${{ secrets.REDIS_URL }}"
+            --set-env-vars="CORS_ORIGINS=${{ secrets.CORS_ORIGINS }}"
           )
 
           if [ "${{ steps.exists.outputs.exists }}" = "true" ]; then
