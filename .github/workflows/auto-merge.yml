@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  checks: read
   pull-requests: write
 
 jobs:
@@ -20,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Wait for CI checks
-        run: gh pr checks ${{ github.event.pull_request.number }} --watch --fail-fast
+        run: gh pr checks ${{ github.event.pull_request.number }} --required --watch --fail-fast
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
