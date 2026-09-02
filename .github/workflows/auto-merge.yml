@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: write
-  checks: read
   pull-requests: write
 
 jobs:
@@ -21,11 +20,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
-      - name: Wait for CI checks
-        run: gh pr checks ${{ github.event.pull_request.number }} --required --watch --fail-fast
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Enable auto-merge
         run: gh pr merge ${{ github.event.pull_request.number }} --auto --squash
