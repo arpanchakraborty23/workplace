@@ -18,7 +18,7 @@ jobs:
       github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
     steps:
-            - name: Checkout repository
+      - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Enable auto-merge
