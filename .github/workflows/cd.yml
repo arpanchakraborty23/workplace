@@ -175,6 +175,7 @@ jobs:
             --set-env-vars="RESEND_FROM_EMAIL=${{ secrets.RESEND_FROM_EMAIL }}"
             --set-env-vars="RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}"
             --set-env-vars="REDIS_URL=${{ secrets.REDIS_URL }}"
+            --set-env-vars="CORS_ORIGINS=${{ secrets.CORS_ORIGINS }}"
           )
 
           if [ "${{ steps.exists.outputs.exists }}" = "true" ]; then
