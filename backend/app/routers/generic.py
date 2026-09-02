@@ -21,6 +21,7 @@ from app.core.roles import (
 )
 from app.core.security import get_current_user
 from app.db.session import get_db
+from app.services.cache import CacheKeys, cache, invalidate_table
 
 logger = logging.getLogger("markom")
 
@@ -177,6 +178,14 @@ async def generic_list(
         model = TABLE_MAP.get(table)
         if not model:
             raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+
+        # Cache-aside: build cache key from table + query params
+        q = dict(request.query_params)
+        cache_key = CacheKeys.table_list(table, str(sorted(q.items())))
+        cached = await cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         stmt = select(model)
         # Backend enforcement: role-gated table access
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
@@ -265,6 +274,10 @@ async def generic_list(
                 logger.warning(CustomException(e, sys))
         res = await db.execute(stmt)
         rows = res.scalars().all()
+
+        # Cache result for 2 minutes
+        await cache.set(cache_key, rows, ttl=120)
+
         if single == "true":
             return rows[0] if rows else None
         return rows
@@ -363,6 +376,8 @@ async def generic_insert(
         )
         if table != "audit_logs":
             await event_bus.broadcast(table, "insert", str(getattr(obj, "id", "")) or "")
+            # Invalidate cache for this table
+            await invalidate_table(table, user.get("user_id", ""), str(getattr(obj, "id", "")))
         return obj
     except HTTPException:
         raise
@@ -443,6 +458,8 @@ async def generic_update(
         if table != "audit_logs":
             for obj in rows:
                 await event_bus.broadcast(table, "update", str(getattr(obj, "id", "")) or "")
+            # Invalidate cache for this table
+            await invalidate_table(table, user.get("user_id", ""), str(getattr(rows[0], "id", "")))
         return rows[0] if len(rows) == 1 else rows
     except HTTPException:
         raise
@@ -552,6 +569,8 @@ async def generic_delete(
         logger.info(f"[AUDIT] {user.get('user_id')} delete {table} count={len(rows)}")
         if table != "audit_logs":
             await event_bus.broadcast(table, "delete", "")
+            # Invalidate cache for this table
+            await invalidate_table(table, user.get("user_id", ""), "")
         return {"deleted": len(rows)}
     except HTTPException:
         raise
