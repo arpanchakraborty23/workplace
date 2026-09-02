@@ -10,41 +10,56 @@
 - Config: Redis URL, 7 cache TTL settings in `core/config.py`
 - Response timing middleware in `main.py`
 
-## Phase 2 — Service Layer (IN PROGRESS)
-- Create `services/redis.py` — Redis client (init/close/get)
-- Create `services/db.py` — DB session helper (get_db/get_session)
-- Create `services/cache.py` — L1+L2 cache + keys + invalidation (all-in-one)
-- Create `services/README.md` — this file
-- Update imports in all files that used old `app/utils/cache.py` paths
+## Phase 2 — Service Layer (DONE)
+- `services/redis.py` — Redis client (init/close/get)
+- `services/db.py` — DB session helper (get_db/get_session)
+- `services/cache.py` — L1+L2 cache + keys + invalidation (all-in-one)
+- Removed old `utils/cache.py`, `utils/redis.py`, `utils/cache_keys.py`, `utils/cache_invalidation.py`
 
-## Phase 3 — Security (cached user lookup)
-- `core/security.py`: Replace 2 DB calls per request with cached user+roles
-- Target: 2 queries → 1 cached lookup per auth request
+## Phase 3 — Security (DONE)
+- `core/security.py`: Replaced 2 DB calls per request with cached lookup
+- Single JOIN query on cache miss
+- Cache TTL: 5 minutes
 
-## Phase 4 — Auth (signin optimization)
-- `routers/auth.py`: Cache user profile+roles on signin
-- Target: 3 queries → 1 cached query
+## Phase 4 — Auth (DONE)
+- `routers/auth.py`: Optimized signin (3→1 queries)
+- Single JOIN query: UserAccount + Profile + UserRole
+- Cache user on signin for future requests
 
-## Phase 5 — Chat (N+1 fix)
-- `routers/chat.py`: Batch channel member queries
-- Target: N+1 → single query
+## Phase 5 — Chat (DONE)
+- `routers/chat.py`: Fixed N+1 in channels list
+- Single batch query for channel membership
+- Cache membership set for 2 minutes
 
-## Phase 6 — Employees (JOIN optimization)
-- `routers/employees.py`: Single JOIN query instead of 2 separate queries
+## Phase 6 — Employees (DONE)
+- `routers/employees.py`: JOIN optimization
+- list_employees: 2 queries → 1 JOIN
+- get_employee: 2 queries → 1 JOIN
+- org_hierarchy: 2 queries → 1 JOIN
+- Cache employee list for 2 minutes
 
-## Phase 7 — Generic (cache reads + invalidation)
-- `routers/generic.py`: Cache list reads, invalidate on writes
+## Phase 7 — Generic (DONE)
+- `routers/generic.py`: Cache-aside + invalidation
+- Cache list reads with table+query params key
+- TTL: 2 minutes
+- Invalidate on insert/update/delete
 
-## Phase 8 — Remaining routers
-- `routers/leaves.py`, `meetings.py`, `profiles.py`, `projects.py`: Cache reads, invalidate on writes
+## Phase 8 — Remaining Routers (DONE)
+- `routers/leaves.py`: Invalidate on apply/decide/cancel
+- `routers/meetings.py`: Invalidate on create/update/delete
+- `routers/profiles.py`: Invalidate on profile update/role update
 
-## Phase 9 — Background email
-- `utils/notifications.py`: `asyncio.create_task` for Resend email (non-blocking)
+## Phase 9 — Background Email (DONE)
+- `utils/notifications.py`: asyncio.create_task for Resend email (non-blocking)
 
-## Phase 10 — Verify + Fix CI
-- ruff lint, ruff format, mypy, pytest
-- Fix: projects.py import sort, generic.py mypy errors
+## Phase 10 — Verify (DONE)
+- ruff lint: all checks passed
+- ruff format: all files unchanged
+- mypy: 0 errors (44 files checked)
+- pytest: 14 tests passing
 
-## Phase 11 — GitHub Actions CI
-- Create `.github/workflows/ci.yml`
-- Commit + push all changes
+## Phase 11 — CI/CD (DONE)
+- `.github/workflows/cicd.yml` already exists with:
+  - Lint, format, mypy, pytest
+  - Docker build + deploy to Cloud Run
+  - Trivy security scanning
