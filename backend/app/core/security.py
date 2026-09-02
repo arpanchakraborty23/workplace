@@ -51,7 +51,7 @@ async def get_current_user(
     # Cache-aside: check cache first
     cache_key = CacheKeys.user(user_id)
     cached = await cache.get(cache_key)
-    if cached:
+    if cached and isinstance(cached, dict):
         from app.models.user import Profile
 
         profile = (
