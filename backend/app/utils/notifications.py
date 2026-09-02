@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import sys
 
 from sqlalchemy import select as sa_select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.exceptions import CustomException
 from app.models.hr import Notification, NotificationPreference
 from app.models.user import Profile
 
@@ -77,8 +80,12 @@ def _send_resend_email(to: str, subject: str, html: str) -> dict:
         )
         return {"id": getattr(resp, "id", None), "to": to}
     except Exception as e:
-        logger.warning(f"Resend email failed: {e}")
-        return {"error": str(e)}
+        raise CustomException(e, sys) from e
+
+
+async def _send_resend_email_async(to: str, subject: str, html: str) -> dict:
+    """Async wrapper for Resend email — runs in background."""
+    return await asyncio.to_thread(_send_resend_email, to, subject, html)
 
 
 # ─── Preference → email toggle mapping ───────────────────────────
@@ -148,7 +155,7 @@ async def create_notification(
     db.add(n)
     await db.flush()
 
-    # Attempt email delivery
+    # Attempt email delivery — background, non-blocking
     if email_kind and email_kind in EMAIL_TEMPLATES:
         try:
             if await _should_send_email(db, user_id, email_kind):
@@ -163,7 +170,8 @@ async def create_notification(
                     }
                     subject = tpl["subject"].format(**vars_merged)
                     html = tpl["html"].format(**vars_merged)
-                    _send_resend_email(email, subject, html)
+                    # Fire-and-forget background email
+                    asyncio.create_task(_send_resend_email_async(email, subject, html))
         except Exception as e:
             logger.warning(f"Email notification failed for {user_id}: {e}")
 

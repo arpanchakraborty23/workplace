@@ -31,7 +31,7 @@ from app.routers import (
     rpc,
     storage,
 )
-from app.utils.redis import close_redis, init_redis
+from app.services.redis import close_redis, init_redis
 
 logging.basicConfig(
     level=logging.INFO,
