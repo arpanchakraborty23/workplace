@@ -147,25 +147,39 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
 
 @router.post("/signin", response_model=AuthResponse)
 async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(UserAccount).where(UserAccount.email == payload.email))
-    account = res.scalars().first()
-    if not account or not verify_password(payload.password, account.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    # Check if user is blocked
-    prof_check = (
-        (await db.execute(select(Profile).where(Profile.user_id == account.user_id)))
-        .scalars()
-        .first()
+    # Single JOIN query: UserAccount + Profile + UserRole
+    res = await db.execute(
+        select(UserAccount, Profile, UserRole.role)
+        .outerjoin(Profile, UserAccount.user_id == Profile.user_id)
+        .outerjoin(UserRole, UserAccount.user_id == UserRole.user_id)
+        .where(UserAccount.email == payload.email)
     )
-    if prof_check and prof_check.is_blocked:
+    rows = res.all()
+    if not rows:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    account, profile, *role_rows = rows[0]
+    if not verify_password(payload.password, account.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    # Check if user is blocked
+    if profile and profile.is_blocked:
         raise HTTPException(
             status_code=403, detail="Account has been blocked. Contact your administrator."
         )
-    r = await db.execute(select(UserRole.role).where(UserRole.user_id == account.user_id))
-    roles = [row[0] for row in r.all()] or ["user"]
-    p = await db.execute(select(Profile).where(Profile.user_id == account.user_id))
-    profile = p.scalars().first()
+
+    roles = [r[0] for r in role_rows if r[0]] or ["user"]
     token = create_access_token(account.user_id, roles[0])
+
+    # Cache user for future requests
+    from app.services.cache import CacheKeys, cache
+
+    await cache.set(
+        CacheKeys.user(account.user_id),
+        {"roles": roles, "role": roles[0]},
+        ttl=300,
+    )
+
     return AuthResponse(
         user=AuthUser(
             id=account.user_id,
