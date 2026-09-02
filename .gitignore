@@ -46,3 +46,4 @@ alembic/__pycache__/
 .agents
 markom-realestate-b3146a063e62.json
 .vscode
+*.zip
