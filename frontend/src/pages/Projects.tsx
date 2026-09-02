@@ -7,6 +7,7 @@ import { FolderKanban, ExternalLink, Trash2 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { useAnalytics } from "@/hooks/use-analytics";
 import { apiList, apiDelete } from "@/lib/api";
+import { useOptimisticDelete } from "@/hooks/use-optimistic-delete";
 import { toast } from "sonner";
 
 type Project = Tables<"projects">;
@@ -38,20 +39,19 @@ export default function Projects() {
 
   const { data: analytics } = useAnalytics();
 
+  const deleteMutation = useOptimisticDelete({
+    queryKey: ["projects"],
+    deleteFn: (id) => apiDelete("projects", `eq__id=${id}`),
+  });
+
   const loading = false;
 
   const clientMap = Object.fromEntries(clients.map((cl) => [cl.id, cl]));
 
-  const deleteProject = async (e: React.MouseEvent, p: Project) => {
+  const deleteProject = (e: React.MouseEvent, p: Project) => {
     e.stopPropagation();
     if (!window.confirm(`Delete project "${p.name}"? This cannot be undone.`)) return;
-    try {
-      await apiDelete("projects", `eq__id=${p.id}`);
-      toast.success("Project deleted");
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-    } catch (e: any) {
-      toast.error(e?.message || "Delete failed");
-    }
+    deleteMutation.mutate(p.id);
   };
 
   const analyticsHeader = isEmployee ? null : (

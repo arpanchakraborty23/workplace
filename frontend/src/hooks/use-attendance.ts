@@ -53,10 +53,10 @@ export function useAttendance() {
       });
       if (!res.ok) throw new Error((await res.json()).detail || "Check-in failed");
       toast.success(`Checked in at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST`);
+      reload();
     } catch (e: any) {
       toast.error(e.message);
     }
-    reload();
   };
 
   const checkOut = async () => {
@@ -69,10 +69,10 @@ export function useAttendance() {
       });
       if (!res.ok) throw new Error((await res.json()).detail || "Check-out failed");
       toast.success("Checked out");
+      reload();
     } catch (e: any) {
       toast.error(e.message);
     }
-    reload();
   };
 
   return { today, loading: isLoading, checkIn, checkOut, reload };

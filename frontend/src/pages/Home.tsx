@@ -1,5 +1,5 @@
 ﻿import { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, buildQuery, getToken } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -34,6 +34,7 @@ export default function Home() {
   const { today, checkIn, checkOut } = useAttendance();
   const { nameOf, people } = useDirectory();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   const { data: tasks = [] } = useQuery<Tables<"tasks">[]>({
     queryKey: ["tasks", "home"],
@@ -294,7 +295,7 @@ export default function Home() {
               </TableHeader>
               <TableBody>
                 {tasks.slice(0, 6).map((t) => (
-                  <TableRow key={t.id} className="cursor-pointer" onClick={() => (window.location.href = "/tasks")}>
+                  <TableRow key={t.id} className="cursor-pointer" onClick={() => navigate("/tasks")}>
                     <TableCell className="text-[12px]">{t.title}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{TASK_STATUS_LABELS[t.status]}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{t.due_date || "—"}</TableCell>
@@ -360,7 +361,7 @@ export default function Home() {
               </TableHeader>
               <TableBody>
                 {projects.slice(0, 6).map((p) => (
-                  <TableRow key={p.id} className="cursor-pointer" onClick={() => (window.location.href = `/projects/${p.id}`)}>
+                  <TableRow key={p.id} className="cursor-pointer" onClick={() => navigate(`/projects/${p.id}`)}>
                     <TableCell className="text-[12px]">{p.name}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{p.client_name || "Internal"}</TableCell>
                   </TableRow>

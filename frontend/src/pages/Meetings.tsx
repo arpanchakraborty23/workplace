@@ -67,7 +67,6 @@ export default function Meetings() {
       const data = await apiList("meetings", buildQuery({ order: "scheduled_at.asc" }));
       return (data as any) || [];
     },
-    refetchInterval: 30000,
   });
 
   const { data: history = [] } = useQuery<any[]>({
@@ -80,7 +79,6 @@ export default function Meetings() {
       } catch {}
       return [];
     },
-    refetchInterval: 30000,
   });
 
   const loadProjects = async () => {
