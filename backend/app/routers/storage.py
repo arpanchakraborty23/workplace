@@ -1,6 +1,7 @@
 import os
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -70,6 +71,10 @@ def _prefix(bucket_key: str) -> str:
     return PREFIX_MAP.get(bucket_key, "files")
 
 
+def build_content_proxy_url(bucket: str, path: str) -> str:
+    return f"/api/storage/{bucket}/content?path={quote(path, safe='')}"
+
+
 @router.post("/{bucket}/upload")
 async def upload(
     bucket: str,
@@ -112,8 +117,17 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
         from google.cloud import storage  # noqa
 
         blob = backend.blob(path)
-        url = blob.generate_signed_url(expiration=expires)
-        return {"signedUrl": url, "publicUrl": url}
+        try:
+            url = blob.generate_signed_url(expiration=expires, method="GET")
+            return {"signedUrl": url, "publicUrl": url}
+        except Exception as exc:
+            proxy_url = build_content_proxy_url(bucket, path)
+            return {
+                "signedUrl": proxy_url,
+                "publicUrl": proxy_url,
+                "fallback": True,
+                "reason": str(exc),
+            }
     else:
         # Local fallback: return file path as public url
         return {"signedUrl": f"/media/{path}", "publicUrl": f"/media/{path}"}

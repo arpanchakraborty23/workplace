@@ -92,8 +92,14 @@ export async function apiSignedUrl(bucket: string, path: string, expires = 60) {
     `${API}/api/storage/${bucket}/signed-url?path=${encodeURIComponent(path)}&expires=${expires}`,
     { headers: authHeaders() }
   );
-  if (!res.ok) throw new Error((await res.json()).detail || "Signed URL failed");
-  return res.json();
+  if (!res.ok) {
+    const fallback = `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}`;
+    return { signedUrl: fallback, publicUrl: fallback, fallback: true };
+  }
+  const data = await res.json();
+  if (data?.signedUrl) return data;
+  const fallback = `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}`;
+  return { signedUrl: fallback, publicUrl: fallback, fallback: true };
 }
 
 export async function apiFileContent(bucket: string, path: string, asText = false): Promise<string> {
