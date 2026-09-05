@@ -3,6 +3,7 @@ Provides PostgREST-like query params for the frontend adapter.
 """
 
 import logging
+import json
 import sys
 from typing import Any, cast
 
@@ -70,8 +71,6 @@ def _audit(
     entity_id: str | None,
     details: dict | None = None,
 ):
-    import json
-
     try:
         ip = request.client.host if request.client else None
     except Exception:
@@ -119,6 +118,10 @@ TABLE_MAP: dict[str, Any] = {
     "user_roles": UserRole,
     "audit_logs": AuditLog,
 }
+
+
+def _serialize_row(obj: Any, model: Any) -> dict[str, Any]:
+    return {column.name: getattr(obj, column.name) for column in model.__table__.columns}
 
 # Operator map — dict dispatch
 OP_MAP: dict[str, Any] = {}
@@ -179,12 +182,10 @@ async def generic_list(
         if not model:
             raise HTTPException(status_code=404, detail=f"Unknown table {table}")
 
-        # Cache-aside: build cache key from table + query params
+        # Parse the query before caching so pagination and filters are scoped.
         q = dict(request.query_params)
-        cache_key = CacheKeys.table_list(table, str(sorted(q.items())))
-        cached = await cache.get(cache_key)
-        if cached is not None:
-            return cached
+        user_scope = f"user={user.get('user_id')}&roles={','.join(sorted(user.get('roles', [])))}"
+        cache_key = CacheKeys.table_list(table, f"{user_scope}&query={sorted(q.items())}")
 
         stmt = select(model)
         # Backend enforcement: role-gated table access
@@ -255,10 +256,14 @@ async def generic_list(
                 stmt = stmt.where(model.id == None)
         elif table == "task_assignees" and not is_manager:
             stmt = stmt.where(model.user_id == user.get("user_id"))
-        q = dict(request.query_params)
         single = q.pop("single", None)
         order = q.pop("order", None)
-        limit = q.pop("limit", None)
+        requested_limit = q.pop("limit", None)
+        offset = q.pop("offset", None)
+        try:
+            limit = min(max(int(requested_limit or 100), 1), 200)
+        except (TypeError, ValueError):
+            limit = 100
         stmt = _apply_filters(stmt, model, q)
         if order:
             for part in order.split(","):
@@ -267,20 +272,25 @@ async def generic_list(
                 if hasattr(model, col_name):
                     col = getattr(model, col_name)
                     stmt = stmt.order_by(asc(col) if direction == "asc" else desc(col))
-        if limit:
+        stmt = stmt.limit(limit)
+        if offset:
             try:
-                stmt = stmt.limit(int(limit))
-            except Exception as e:
-                logger.warning(CustomException(e, sys))
+                stmt = stmt.offset(max(int(offset), 0))
+            except (TypeError, ValueError):
+                pass
+
+        cached = await cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         res = await db.execute(stmt)
         rows = res.scalars().all()
 
-        # Cache result for 2 minutes
-        await cache.set(cache_key, rows, ttl=120)
-
-        if single == "true":
-            return rows[0] if rows else None
-        return rows
+        result = _serialize_row(rows[0], model) if single == "true" and rows else None
+        if single != "true":
+            result = [_serialize_row(row, model) for row in rows]
+        await cache.set(cache_key, result, ttl=120)
+        return result
     except HTTPException:
         raise
     except Exception as e:
@@ -378,7 +388,7 @@ async def generic_insert(
             await event_bus.broadcast(table, "insert", str(getattr(obj, "id", "")) or "")
             # Invalidate cache for this table
             await invalidate_table(table, user.get("user_id", ""), str(getattr(obj, "id", "")))
-        return obj
+        return _serialize_row(obj, model)
     except HTTPException:
         raise
     except Exception as e:
@@ -460,7 +470,7 @@ async def generic_update(
                 await event_bus.broadcast(table, "update", str(getattr(obj, "id", "")) or "")
             # Invalidate cache for this table
             await invalidate_table(table, user.get("user_id", ""), str(getattr(rows[0], "id", "")))
-        return rows[0] if len(rows) == 1 else rows
+        return _serialize_row(rows[0], model) if len(rows) == 1 else [_serialize_row(row, model) for row in rows]
     except HTTPException:
         raise
     except Exception as e:

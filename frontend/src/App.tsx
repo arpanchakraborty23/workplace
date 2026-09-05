@@ -1,8 +1,7 @@
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useSSE } from "@/hooks/use-sse";
+import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
@@ -10,6 +9,7 @@ import { AuthProvider } from "@/contexts/AuthContext";
 import { LiveCallProvider } from "@/contexts/LiveCallContext";
 import { CallProvider } from "@/contexts/CallContext";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { Loader2 } from "lucide-react";
 const Auth = lazy(() => import("./pages/Auth"));
 const Index = lazy(() => import("./pages/Index"));
 const Home = lazy(() => import("./pages/Home"));
@@ -43,15 +43,46 @@ const queryClient = new QueryClient({
   },
 });
 
-const RealtimeBridge = () => {
-  useSSE();
-  return null;
-};
+const QUERY_CACHE_KEY = "mk_query_cache_v1";
+
+try {
+  const rawCache = localStorage.getItem(QUERY_CACHE_KEY);
+  if (rawCache) hydrate(queryClient, JSON.parse(rawCache));
+} catch {
+  localStorage.removeItem(QUERY_CACHE_KEY);
+}
+
+let persistTimer: number | undefined;
+queryClient.getQueryCache().subscribe(() => {
+  window.clearTimeout(persistTimer);
+  persistTimer = window.setTimeout(() => {
+    try {
+      const state = dehydrate(queryClient, {
+        shouldDehydrateQuery: (query) => query.state.status === "success",
+      });
+      localStorage.setItem(QUERY_CACHE_KEY, JSON.stringify(state));
+    } catch {
+      // A full browser cache should never block the app.
+    }
+  }, 250);
+});
+
+const AppLoading = () => (
+  <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background text-muted-foreground">
+    <div className="flex items-center gap-2 text-foreground">
+      <img src="/markom-logo.png" alt="MarKom" className="h-7 w-7" />
+      <span className="text-sm font-medium">MarKom Workplace</span>
+    </div>
+    <div className="flex items-center gap-2 text-xs">
+      <Loader2 className="h-4 w-4 animate-spin text-primary" />
+      Loading your workspace...
+    </div>
+  </div>
+);
 
 const App = () => (
   <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
     <QueryClientProvider client={queryClient}>
-      <RealtimeBridge />
       <TooltipProvider>
         <Toaster />
         <Sonner />
@@ -59,7 +90,7 @@ const App = () => (
           <AuthProvider>
             <LiveCallProvider>
               <CallProvider>
-                <Suspense fallback={<div className="min-h-screen bg-background" />}>
+                <Suspense fallback={<AppLoading />}>
                 <Routes>
                 <Route path="/auth" element={<Auth />} />
                 <Route path="/" element={<Index />} />

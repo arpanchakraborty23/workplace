@@ -213,6 +213,7 @@ gcloud run deploy my-api \
   --cpu=1 \
   --min-instances=0 \
   --max-instances=10 \
+  --set-env-vars="STARTUP_DB_INIT=false" \
   --set-env-vars="DATABASE_URL=postgresql+asyncpg://...,JWT_SECRET=...,LIVEKIT_URL=...,LIVEKIT_API_KEY=...,LIVEKIT_API_SECRET=...,RESEND_API_KEY=...,RESEND_FROM_EMAIL=...,APP_URL=https://your-backend.run.app,CORS_ORIGINS=https://your-frontend.run.app"
 ```
 
@@ -240,6 +241,7 @@ gcloud run services update my-api \
 | `RESEND_API_KEY` | No | Resend API key for emails |
 | `RESEND_FROM_EMAIL` | No | Sender email address |
 | `APP_URL` | Yes | Public backend URL |
+| `STARTUP_DB_INIT` | No | Set to `false` after the production database schema is provisioned |
 | `GCP_PROJECT_ID` | Yes | GCP project for storage |
 | `GCP_BUCKET_AVATARS` | No | Avatars bucket name |
 | `GCP_BUCKET_FILES` | No | Files bucket name |

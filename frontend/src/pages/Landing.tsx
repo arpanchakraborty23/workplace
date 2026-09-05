@@ -3,6 +3,7 @@ import { ArrowRight, Moon, Sun } from "lucide-react";
 import { MarkomLogo } from "@/components/MarkomLogo";
 import { useTheme } from "next-themes";
 import { useEffect } from "react";
+import { warmBackend } from "@/lib/api";
 
 const SLATE_HSL = "215 16% 47%";
 const SLATE_DARK = "215 14% 55%";
@@ -11,6 +12,7 @@ const Landing = () => {
   const { theme, setTheme } = useTheme();
 
   useEffect(() => {
+    warmBackend();
     const root = document.documentElement;
     const hsl = theme === "dark" ? SLATE_DARK : SLATE_HSL;
     root.style.setProperty("--primary", hsl);
@@ -60,7 +62,7 @@ const Landing = () => {
             Tasks, projects and people — in one private workspace for the MarKom team.
           </p>
 
-          <Link to="/auth" className="mt-8">
+          <Link to="/auth" className="mt-8" onClick={warmBackend}>
             <button className="group inline-flex items-center gap-2 bg-foreground text-background px-7 py-3 text-[14px] font-medium hover:bg-foreground/90 transition-colors">
               Enter workplace
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />

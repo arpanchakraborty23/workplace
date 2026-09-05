@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import sys
 import time
@@ -41,61 +42,8 @@ logging.basicConfig(
 logger = logging.getLogger("markom")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    logger.info("========== APPLICATION STARTUP ==========")
-
-    # --- Phase 0: Redis ---
-    await init_redis()
-
-    # --- Phase 1: Database tables ---
-    try:
-        logger.info("startup: connecting to database...")
-        async with engine.begin() as conn:
-            logger.info("startup: database connection established")
-            await conn.run_sync(Base.metadata.create_all)
-            logger.info("startup: create_all completed")
-
-            from sqlalchemy import text
-
-            await conn.execute(
-                text(
-                    "ALTER TABLE meetings "
-                    "ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"
-                )
-            )
-            logger.info("startup: meetings migration completed")
-
-            await conn.execute(
-                text(
-                    "ALTER TABLE profiles "
-                    "ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"
-                )
-            )
-            logger.info("startup: profiles migration completed")
-
-            await conn.execute(
-                text(
-                    "ALTER TABLE notification_preferences "
-                    "ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"
-                )
-            )
-            logger.info("startup: sound_enabled migration completed")
-
-            await conn.execute(
-                text(
-                    "ALTER TABLE notification_preferences "
-                    "ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"
-                )
-            )
-            logger.info("startup: ringtone_enabled migration completed")
-
-        logger.info("startup: database initialization completed")
-    except Exception:
-        logger.exception("startup: DATABASE INITIALIZATION FAILED")
-        raise
-
-    # --- Phase 2: Seed data (best-effort, never blocks startup) ---
+async def seed_default_data() -> None:
+    """Seed small defaults without delaying the HTTP server becoming ready."""
     try:
         from sqlalchemy import func as _func
         from sqlalchemy import select as _select
@@ -108,9 +56,9 @@ async def lifespan(app: FastAPI):
                 s.add(LeaveType(name="Casual Leave", default_annual_quota=12))
                 s.add(LeaveType(name="Sick Leave", default_annual_quota=12))
                 await s.commit()
-                logger.info("startup: seeded default leave types")
+                logger.info("background: seeded default leave types")
     except Exception:
-        logger.warning("startup: leave type seed skipped", exc_info=True)
+        logger.warning("background: leave type seed skipped", exc_info=True)
 
     try:
         from sqlalchemy import func as _func
@@ -135,15 +83,47 @@ async def lifespan(app: FastAPI):
                         )
                 await s.commit()
                 logger.info(
-                    "startup: seeded role_permissions (%d roles x %d pages)",
+                    "background: seeded role_permissions (%d roles x %d pages)",
                     len(_ROLES),
                     len(_PAGE_KEYS),
                 )
     except Exception:
-        logger.warning("startup: role_permissions seed skipped", exc_info=True)
+        logger.warning("background: role_permissions seed skipped", exc_info=True)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("========== APPLICATION STARTUP ==========")
+
+    # --- Phase 0: Redis ---
+    # Redis is an optional cache. Do not hold the web server on its network ping.
+    asyncio.create_task(init_redis())
+
+    # --- Phase 1: Database tables ---
+    if settings.startup_db_init:
+        try:
+            logger.info("startup: connecting to database...")
+            async with engine.begin() as conn:
+                logger.info("startup: database connection established")
+                await conn.run_sync(Base.metadata.create_all)
+                logger.info("startup: create_all completed")
+
+                from sqlalchemy import text
+
+                await conn.execute(text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"))
+                await conn.execute(text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"))
+                await conn.execute(text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
+                await conn.execute(text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
+            logger.info("startup: database initialization completed")
+        except Exception:
+            logger.exception("startup: DATABASE INITIALIZATION FAILED")
+            raise
+    else:
+        logger.info("startup: database initialization skipped; schema is managed externally")
 
     # --- Phase 3: Ready ---
     logger.info("========== APPLICATION READY ==========")
+    asyncio.create_task(seed_default_data())
 
     try:
         yield

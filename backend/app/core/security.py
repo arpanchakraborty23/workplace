@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -8,6 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.roles import normalize_role
+from app.models.user import Profile, UserRole
 from app.services.cache import CacheKeys, cache
 from app.services.db import get_db
 
@@ -15,6 +18,11 @@ pwd_ctx = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 bearer = HTTPBearer(auto_error=False)
 
 ALGO = "HS256"
+PROFILE_CACHE_FIELDS = (
+    "user_id", "email", "full_name", "emp_no", "job_title", "department",
+    "designation", "employment_type", "join_date", "phone", "avatar_url", "manager_id",
+    "is_blocked",
+)
 
 
 def hash_password(pw: str) -> str:
@@ -52,26 +60,18 @@ async def get_current_user(
     cache_key = CacheKeys.user(user_id)
     cached = await cache.get(cache_key)
     if cached and isinstance(cached, dict):
-        from app.models.user import Profile
-
-        profile = (
-            (await db.execute(select(Profile).where(Profile.user_id == user_id))).scalars().first()
-        )
-        if not profile:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Profile not found"
-            )
-        return {
-            "user_id": user_id,
-            "profile": profile,
-            "roles": cached.get("roles", []),
-            "role": cached.get("role", "user"),
-            "payload": payload,
-        }
+        cached_profile = cached.get("profile")
+        if isinstance(cached_profile, dict):
+            profile = SimpleNamespace(**cached_profile)
+            return {
+                "user_id": user_id,
+                "profile": profile,
+                "roles": [normalize_role(role) for role in cached.get("roles", [])],
+                "role": normalize_role(cached.get("role")),
+                "payload": payload,
+            }
 
     # Cache miss — single JOIN query
-    from app.models.user import Profile, UserRole
-
     res = await db.execute(
         select(Profile, UserRole.role)
         .outerjoin(UserRole, Profile.user_id == UserRole.user_id)
@@ -82,13 +82,21 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Profile not found")
 
     profile = row[0]
-    roles = [row[1]] if row[1] else []
+    roles = [normalize_role(row[1])] if row[1] else []
     primary = next(
         (rl for rl in ("admin", "manager", "team_lead", "employee") if rl in roles), "user"
     )
 
     # Cache for 5 minutes
-    await cache.set(cache_key, {"roles": roles, "role": primary}, ttl=300)
+    await cache.set(
+        cache_key,
+        {
+            "roles": roles,
+            "role": primary,
+            "profile": {field: getattr(profile, field, None) for field in PROFILE_CACHE_FIELDS},
+        },
+        ttl=300,
+    )
 
     return {
         "user_id": user_id,

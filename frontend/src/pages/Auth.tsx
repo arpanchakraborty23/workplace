@@ -7,6 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Loader2 } from "lucide-react";
 import { MarkomLogo } from "@/components/MarkomLogo";
 import { useToast } from "@/hooks/use-toast";
+import { warmBackend } from "@/lib/api";
+import { useEffect } from "react";
 
 export default function Auth() {
   const { user, loading, signIn } = useAuth();
@@ -15,6 +17,10 @@ export default function Auth() {
 
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
+
+  useEffect(() => {
+    warmBackend();
+  }, []);
 
   if (loading) {
     return (

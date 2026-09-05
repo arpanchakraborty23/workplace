@@ -5,7 +5,7 @@ GET /api/projects/analytics  — KPI + chart data for dashboard (manager/team_le
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import Date, and_, cast, desc, func, or_, select, true
+from sqlalchemy import Date, and_, case, cast, desc, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.roles import is_privileged, normalize_role
@@ -146,8 +146,6 @@ async def projects_analytics(
     proj_task_counts = [c or 0 for _, c in tasks_proj_rows]
 
     # Project completion percentages (top 8) — SQLAlchemy-compatible
-    from sqlalchemy import case
-
     proj_comp_rows = (
         await db.execute(
             select(
