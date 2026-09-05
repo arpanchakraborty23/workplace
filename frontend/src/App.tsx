@@ -2,6 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useSSE } from "@/hooks/use-sse";
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
@@ -67,6 +68,11 @@ queryClient.getQueryCache().subscribe(() => {
   }, 250);
 });
 
+const RealtimeBridge = () => {
+  useSSE();
+  return null;
+};
+
 const AppLoading = () => (
   <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background text-muted-foreground">
     <div className="flex items-center gap-2 text-foreground">
@@ -83,6 +89,7 @@ const AppLoading = () => (
 const App = () => (
   <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
     <QueryClientProvider client={queryClient}>
+      <RealtimeBridge />
       <TooltipProvider>
         <Toaster />
         <Sonner />
