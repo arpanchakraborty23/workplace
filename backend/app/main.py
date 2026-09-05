@@ -110,10 +110,26 @@ async def lifespan(app: FastAPI):
 
                 from sqlalchemy import text
 
-                await conn.execute(text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"))
-                await conn.execute(text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"))
-                await conn.execute(text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
-                await conn.execute(text("ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
+                await conn.execute(
+                    text(
+                        "ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                    )
+                )
             logger.info("startup: database initialization completed")
         except Exception:
             logger.exception("startup: DATABASE INITIALIZATION FAILED")

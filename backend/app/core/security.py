@@ -19,8 +19,18 @@ bearer = HTTPBearer(auto_error=False)
 
 ALGO = "HS256"
 PROFILE_CACHE_FIELDS = (
-    "user_id", "email", "full_name", "emp_no", "job_title", "department",
-    "designation", "employment_type", "join_date", "phone", "avatar_url", "manager_id",
+    "user_id",
+    "email",
+    "full_name",
+    "emp_no",
+    "job_title",
+    "department",
+    "designation",
+    "employment_type",
+    "join_date",
+    "phone",
+    "avatar_url",
+    "manager_id",
     "is_blocked",
 )
 
