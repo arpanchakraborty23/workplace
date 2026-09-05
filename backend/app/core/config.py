@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     resend_from_email: str = "Markom Workplace <onboarding@resend.dev>"
     app_url: str = "http://localhost:8080"
+    startup_db_init: bool = True
 
     # Redis / Cache
     redis_url: str = "redis://localhost:6379/0"

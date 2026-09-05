@@ -138,7 +138,8 @@ def normalize_role(role: str | None) -> str:
     """Map legacy role names to current ones."""
     if not role:
         return "employee"
-    return LEGACY_ALIASES.get(role, role)
+    normalized = LEGACY_ALIASES.get(role, role)
+    return normalized if normalized in ROLES else "employee"
 
 
 def is_privileged(roles: list[str]) -> bool:

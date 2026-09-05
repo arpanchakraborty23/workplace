@@ -8,6 +8,7 @@ from app.core.roles import ROLES, normalize_role
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.user import Profile, UserRole
+from app.routers.auth import _generate_emp_no
 from app.services.cache import CacheKeys, cache
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
@@ -92,8 +93,6 @@ async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_cu
     await cache.set(cache_key, [{"user_id": r[0].user_id, "role": r[1]} for r in rows], ttl=120)
 
     # Backfill emp_no for existing users who don't have one
-    from app.routers.auth import _generate_emp_no
-
     backfilled = False
     for row in rows:
         p = row[0]

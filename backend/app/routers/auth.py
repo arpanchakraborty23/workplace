@@ -9,11 +9,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.roles import ROLES
+from app.core.roles import ROLES, normalize_role
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.db.session import get_db
 from app.models.user import Profile, UserAccount, UserRole
 from app.schemas.auth import AuthResponse, AuthUser, SignInRequest, SignUpRequest
+from app.services.cache import CacheKeys, cache
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -168,15 +169,34 @@ async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
             status_code=403, detail="Account has been blocked. Contact your administrator."
         )
 
-    roles = [r[0] for r in role_rows if r[0]] or ["user"]
+    roles = [normalize_role(r[0]) for r in role_rows if r[0]] or ["employee"]
     token = create_access_token(account.user_id, roles[0])
 
     # Cache user for future requests
-    from app.services.cache import CacheKeys, cache
-
     await cache.set(
         CacheKeys.user(account.user_id),
-        {"roles": roles, "role": roles[0]},
+        {
+            "roles": roles,
+            "role": roles[0],
+            "profile": {
+                field: getattr(profile, field, None)
+                for field in (
+                    "user_id",
+                    "email",
+                    "full_name",
+                    "emp_no",
+                    "job_title",
+                    "department",
+                    "designation",
+                    "employment_type",
+                    "join_date",
+                    "phone",
+                    "avatar_url",
+                    "manager_id",
+                    "is_blocked",
+                )
+            },
+        },
         ttl=300,
     )
 

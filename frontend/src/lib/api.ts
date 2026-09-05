@@ -1,5 +1,9 @@
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
+export function warmBackend(): void {
+  void fetch(`${API}/health`, { method: "GET", cache: "no-store" }).catch(() => undefined);
+}
+
 export function authHeaders(): Record<string, string> {
   const t = localStorage.getItem("mk_token");
   return t ? { Authorization: `Bearer ${t}` } : {};

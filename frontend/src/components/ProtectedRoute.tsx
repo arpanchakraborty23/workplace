@@ -1,4 +1,4 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
 import type { PageKey } from "@/lib/permissions";
@@ -11,6 +11,7 @@ export function ProtectedRoute({
   permission?: PageKey;
 }) {
   const { user, loading, permissions } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -24,7 +25,7 @@ export function ProtectedRoute({
 
   // Permission-based access: if the user doesn't have the granted permission
   // for this page, redirect home (which everyone can always access).
-  if (permission && permissions[permission] === false) {
+  if (permission && permissions[permission] === false && location.pathname !== "/home") {
     return <Navigate to="/home" replace state={{ denied: permission }} />;
   }
 

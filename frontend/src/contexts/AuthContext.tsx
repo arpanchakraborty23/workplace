@@ -143,16 +143,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const init = async () => {
-      const { token } = readStored();
+      const { token, user: storedUser, roles: storedRoles } = readStored();
       if (!token) {
         setLoading(false);
         return;
       }
+
+      // Render the cached session while the backend validates it.
+      if (storedUser) {
+        applyAuth(token, storedUser, storedRoles);
+        setLoading(false);
+      }
+
       try {
         const data = await fetchMe(token);
         applyAuth(token, data.user, data.roles);
       } catch {
         clearAuth();
+        setUser(null);
+        setSession(null);
+        setProfile(null);
+        setRoles([]);
+        setPermissions({});
       } finally {
         setLoading(false);
       }

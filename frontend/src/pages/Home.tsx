@@ -154,7 +154,7 @@ export default function Home() {
 
   const attendanceTrend = useMemo(() => {
     return myAttendance.map((a) => ({
-      date: a.work_date.slice(5),
+      date: a.work_date ? a.work_date.slice(5) : "—",
       check_in: a.check_in ? fmtTime(a.check_in) : "—",
       hours: a.check_in && a.check_out
         ? Math.round(((new Date(a.check_out).getTime() - new Date(a.check_in).getTime()) / 3600000) * 10) / 10
