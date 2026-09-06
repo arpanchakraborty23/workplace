@@ -9,8 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.roles import ROLES, normalize_role
+from app.core.roles import ROLES
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
+from app.core.roles import normalize_role
 from app.db.session import get_db
 from app.models.user import Profile, UserAccount, UserRole
 from app.schemas.auth import AuthResponse, AuthUser, SignInRequest, SignUpRequest
@@ -181,19 +182,9 @@ async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
             "profile": {
                 field: getattr(profile, field, None)
                 for field in (
-                    "user_id",
-                    "email",
-                    "full_name",
-                    "emp_no",
-                    "job_title",
-                    "department",
-                    "designation",
-                    "employment_type",
-                    "join_date",
-                    "phone",
-                    "avatar_url",
-                    "manager_id",
-                    "is_blocked",
+                    "user_id", "email", "full_name", "emp_no", "job_title", "department",
+                    "designation", "employment_type", "join_date", "phone", "avatar_url",
+                    "manager_id", "is_blocked",
                 )
             },
         },
