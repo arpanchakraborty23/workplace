@@ -155,6 +155,14 @@ async def create_notification(
     db.add(n)
     await db.flush()
 
+    try:
+        from app.services.cache import invalidate_table
+        from app.core.events import event_bus
+        await invalidate_table("notifications", user_id)
+        await event_bus.broadcast("notifications", "insert", n.id)
+    except Exception as e:
+        logger.debug(f"Notification cache/event broadcast error: {e}")
+
     # Attempt email delivery — background, non-blocking
     if email_kind and email_kind in EMAIL_TEMPLATES:
         try:

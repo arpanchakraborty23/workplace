@@ -125,9 +125,22 @@ async def direct_call(
         raise HTTPException(status_code=400, detail="callee_ids required")
     # Room for ringing: call:{sortedIds}:{uuid} — or the existing room being invited into
     if payload.room_override:
-        room = payload.room_override
+        room = payload.room_override.strip()
+        colon_room = room.replace("-", ":")
+        hyphen_room = room.replace(":", "-")
         meeting = (
-            (await db.execute(select(Meeting).where(Meeting.meeting_link == room)))
+            (
+                await db.execute(
+                    select(Meeting).where(
+                        or_(
+                            Meeting.meeting_link == room,
+                            Meeting.meeting_link == colon_room,
+                            Meeting.meeting_link == hyphen_room,
+                            Meeting.id == room,
+                        )
+                    )
+                )
+            )
             .scalars()
             .first()
         )
@@ -156,6 +169,11 @@ async def direct_call(
                     )
                 )
         else:
+            if meeting.status == "scheduled":
+                meeting.status = "ongoing"
+            if payload.title and (not meeting.title or meeting.title == "Unlisted Meeting" or meeting.title.startswith("call-") or meeting.title.startswith("call:")):
+                meeting.title = payload.title
+
             for uid in payload.callee_ids:
                 exists = (
                     (
@@ -171,6 +189,8 @@ async def direct_call(
                 )
                 if not exists:
                     db.add(MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="ringing"))
+                else:
+                    exists.status = "ringing"
     else:
         all_ids = sorted({*payload.callee_ids, host_id})
         short = uuid.uuid4().hex[:6]
@@ -200,26 +220,34 @@ async def direct_call(
                     is_host=is_host,
                 )
             )
+
+    caller_name = "A colleague"
+    if user.get("profile"):
+        caller_name = getattr(user["profile"], "full_name", None) or "A colleague"
+
     # Ringtone notifications dict
     from app.utils.notifications import create_notification
 
+    call_title = payload.title or (meeting.title if meeting else "Meeting")
     for uid in payload.callee_ids:
         await create_notification(
             db,
             user_id=uid,
-            title=f"Incoming call from {user['profile'].full_name}",
-            body=payload.title or "",
+            title=f"Incoming call from {caller_name}",
+            body=call_title,
             kind="call",
             link=f"/meetings?room={room}",
             email_kind="call_incoming",
             email_vars={"room": room},
-            email_actor=user["profile"].full_name,
+            email_actor=caller_name,
         )
     await db.commit()
     await db.refresh(meeting)
     await event_bus.broadcast("meetings", "insert", str(meeting.id) or "")
     await invalidate_table("meetings", user["user_id"], str(meeting.id))
-    return {"meeting_id": meeting.id, "room": room, "title": payload.title or ""}
+    for uid in payload.callee_ids:
+        await invalidate_table("notifications", uid)
+    return {"meeting_id": meeting.id, "room": room, "title": call_title}
 
 
 @router.get("/meetings")
@@ -376,6 +404,85 @@ async def calendar_events(
     return {"month": month, "events": events}
 
 
+@router.patch("/meetings/by-link/{meeting_link:path}")
+async def update_meeting_title(
+    meeting_link: str,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    clean_link = meeting_link.strip()
+    colon_link = clean_link.replace("-", ":")
+    hyphen_link = clean_link.replace(":", "-")
+    mt = (
+        (
+            await db.execute(
+                select(Meeting).where(
+                    or_(
+                        Meeting.meeting_link == clean_link,
+                        Meeting.meeting_link == colon_link,
+                        Meeting.meeting_link == hyphen_link,
+                        Meeting.id == clean_link,
+                    )
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    title = (payload.get("title") or "").strip()[:200]
+    if not title:
+        title = "Unlisted Meeting"
+
+    if not mt:
+        now_iso = now_ist().isoformat()
+        mt = Meeting(
+            created_by=user["user_id"],
+            title=title,
+            agenda="",
+            kind="meeting",
+            status="ongoing",
+            scheduled_at=now_iso,
+            duration_minutes=30,
+            meeting_link=clean_link,
+        )
+        db.add(mt)
+        await db.flush()
+        db.add(
+            MeetingAttendee(
+                meeting_id=mt.id,
+                user_id=user["user_id"],
+                status="joined",
+                joined_at=now_iso,
+                is_host=1,
+            )
+        )
+    else:
+        is_admin_mgr = any(r in ("admin", "manager") for r in user.get("roles", []))
+        is_creator = mt.created_by == user["user_id"]
+        att = (
+            (
+                await db.execute(
+                    select(MeetingAttendee).where(
+                        MeetingAttendee.meeting_id == mt.id,
+                        MeetingAttendee.user_id == user["user_id"],
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if not (is_admin_mgr or is_creator or att):
+            raise HTTPException(status_code=403, detail="Not authorized to rename this meeting")
+        mt.title = title
+
+    await db.commit()
+    await db.refresh(mt)
+    await event_bus.broadcast("meetings", "update", mt.id)
+    await invalidate_table("meetings", user["user_id"], mt.id)
+    return {"ok": True, "title": mt.title}
+
+
 @router.get("/meetings/{meeting_id}")
 async def get_meeting(
     meeting_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
@@ -485,12 +592,22 @@ async def list_knocks(
 
     from app.models.workplace import MeetingKnock
 
+    clean = room.strip()
+    room_variants = {
+        clean,
+        clean.replace(":", "-"),
+        clean.replace("-", ":"),
+        clean.lower(),
+        clean.lower().replace(":", "-"),
+        clean.lower().replace("-", ":"),
+    }
+
     # Lazy-expire stale pendings so the host never sees ghosts
     rows = (
         (
             await db.execute(
                 select(MeetingKnock).where(
-                    MeetingKnock.meeting_link == room, MeetingKnock.status == "pending"
+                    MeetingKnock.meeting_link.in_(room_variants), MeetingKnock.status == "pending"
                 )
             )
         )

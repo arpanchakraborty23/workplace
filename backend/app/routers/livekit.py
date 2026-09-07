@@ -15,7 +15,12 @@ from app.schemas.livekit import TokenRequest, TokenResponse
 router = APIRouter(prefix="/api/livekit", tags=["livekit"])
 
 # Dict-driven grant builder — no if/else chain, uses dict mapping
-GRANT_DEFAULTS: dict = {"room_join": True, "can_publish": True, "can_subscribe": True}
+GRANT_DEFAULTS: dict = {
+    "room_join": True,
+    "can_publish": True,
+    "can_subscribe": True,
+    "can_publish_data": True,
+}
 
 
 @router.post("/token", response_model=TokenResponse)
@@ -289,7 +294,13 @@ def _mint_token(room: str, identity: str, name: str) -> str:
         .with_identity(identity)
         .with_name(name)
         .with_grants(
-            lk_api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True)
+            lk_api.VideoGrants(
+                room_join=True,
+                room=room,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=True,
+            )
         )
         .to_jwt()
     )
@@ -315,6 +326,39 @@ async def guest_knock(
 
     k = MeetingKnock(meeting_link=room, guest_name=name)
     db.add(k)
+
+    # Try to notify meeting host if meeting exists in DB
+    try:
+        from sqlalchemy import select as sa_select
+
+        from app.models.notification import Notification
+        from app.models.workplace import Meeting
+
+        room_variants = {
+            room,
+            room.replace(":", "-"),
+            room.replace("-", ":"),
+            room.lower(),
+            room.lower().replace(":", "-"),
+            room.lower().replace("-", ":"),
+        }
+        mt = (
+            (await db.execute(sa_select(Meeting).where(Meeting.meeting_link.in_(room_variants))))
+            .scalars()
+            .first()
+        )
+        if mt and mt.created_by:
+            notif = Notification(
+                user_id=mt.created_by,
+                title="Guest waiting to join",
+                body=f"{name} is waiting in the lobby to join {mt.title}",
+                kind="meeting",
+                link=f"/meetings?room={room}",
+            )
+            db.add(notif)
+    except Exception:
+        pass
+
     await db.commit()
     await db.refresh(k)
     return {"knock_id": k.id, "room": room}
@@ -324,12 +368,28 @@ async def guest_knock(
 async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
-    from sqlalchemy import select as sa_select
+    from sqlalchemy import or_, select as sa_select
 
     from app.models.workplace import Meeting
 
+    clean_room = room.strip()
+    colon_room = clean_room.replace("-", ":")
+    hyphen_room = clean_room.replace(":", "-")
     mt = (
-        (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+        (
+            await db.execute(
+                sa_select(Meeting).where(
+                    or_(
+                        Meeting.meeting_link == clean_room,
+                        Meeting.meeting_link == colon_room,
+                        Meeting.meeting_link == hyphen_room,
+                        Meeting.id == clean_room,
+                    )
+                )
+            )
+        )
+        .scalars()
+        .first()
     )
     if not mt or mt.status == "ended":
         # Ad-hoc rooms are still joinable; expose minimal info either way

@@ -280,9 +280,11 @@ async def generic_list(
             except (TypeError, ValueError):
                 pass
 
-        cached = await cache.get(cache_key)
-        if cached is not None:
-            return cached
+        UNCACHED_TABLES = {"notifications", "messages"}
+        if table not in UNCACHED_TABLES:
+            cached = await cache.get(cache_key)
+            if cached is not None:
+                return cached
 
         res = await db.execute(stmt)
         rows = res.scalars().all()
@@ -292,7 +294,8 @@ async def generic_list(
         )
         if single != "true":
             result = [_serialize_row(row, model) for row in rows]
-        await cache.set(cache_key, result, ttl=120)
+        if table not in UNCACHED_TABLES:
+            await cache.set(cache_key, result, ttl=120)
         return result
     except HTTPException:
         raise

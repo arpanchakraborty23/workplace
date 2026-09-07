@@ -177,7 +177,14 @@ async def log_requests(request: Request, call_next):
     except Exception as e:
         ce = CustomException(e, sys)
         logger.error(f"[HTTP-ERROR] {request.method} {request.url.path} -> {ce}")
-        raise
+        origin = request.headers.get("origin") or "*"
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "*",
+            "Access-Control-Allow-Headers": "*",
+        }
+        return JSONResponse(status_code=500, content={"detail": str(ce)}, headers=headers)
 
 
 # Dict-driven CORS — no if/else
@@ -222,25 +229,38 @@ except Exception as me:
 # Global single handler — CustomException handles all at once (no multiple exception classes)
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    # HTTPException should pass through with its own status
     from fastapi import HTTPException as FastHTTPException
 
+    origin = request.headers.get("origin") or "*"
+    headers = {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Access-Control-Allow-Methods": "*",
+        "Access-Control-Allow-Headers": "*",
+    }
     if isinstance(exc, FastHTTPException):
         logger.warning(
             f"{request.method} {request.url.path} -> {exc.status_code} {exc.detail} | {CustomException(exc, sys)}"
         )
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=headers)
     ce = CustomException(exc, sys)
     logger.error(f"Unhandled {request.method} {request.url.path} -> {ce}")
-    return JSONResponse(status_code=500, content={"detail": str(ce)})
+    return JSONResponse(status_code=500, content={"detail": str(ce)}, headers=headers)
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    origin = request.headers.get("origin") or "*"
+    headers = {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Access-Control-Allow-Methods": "*",
+        "Access-Control-Allow-Headers": "*",
+    }
     logger.warning(
         f"Validation {request.method} {request.url.path} -> {exc} | {CustomException(exc, sys)}"
     )
-    return JSONResponse(status_code=422, content={"detail": exc.errors()})
+    return JSONResponse(status_code=422, content={"detail": exc.errors()}, headers=headers)
 
 
 @app.get("/health")

@@ -53,17 +53,26 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
       try {
         const rawUser = localStorage.getItem("mk_user");
         const email = rawUser ? JSON.parse(rawUser)?.user?.email : undefined;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         const res = await fetch(`${API_URL}/api/livekit/token`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...h },
           body: JSON.stringify({ room_name: room, participant_identity: email, participant_name: email }),
+          signal: controller.signal,
         });
+        clearTimeout(timeoutId);
         if (res.ok) {
           const j = await res.json();
           data = { token: j.participant_token, url: j.server_url, room: j.room };
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `Server returned ${res.status}`);
         }
-      } catch {}
-      if (!data) throw new Error("Failed to get LiveKit token — is the backend running?");
+      } catch (fetchErr: any) {
+        throw new Error(fetchErr.message || "Could not connect to backend");
+      }
+      if (!data) throw new Error("Failed to get LiveKit token");
       setSession({
         token: data.token,
         url: data.url || data.server_url,
@@ -74,8 +83,7 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not start call";
       setError(msg);
-      // Surface failures no matter which page the user is on
-      toast.error(`Call failed: ${msg} — is the backend running?`);
+      toast.error(`Call failed: ${msg}`);
     } finally {
       setJoining(false);
     }

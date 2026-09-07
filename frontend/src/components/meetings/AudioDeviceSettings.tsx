@@ -791,36 +791,16 @@ export function AudioDeviceSettingsModal({
                 </div>
               </div>
 
-              {/* Download & Storage behavior */}
-              <div className="space-y-3 rounded-lg border border-border/50 bg-muted/20 p-3">
-                <div className="flex items-center justify-between">
+              {/* Cloud storage info */}
+              <div className="rounded-lg border border-border/50 bg-muted/20 p-3">
+                <div className="flex items-center gap-2">
+                  <CloudUpload className="h-4 w-4 text-primary" />
                   <div>
-                    <div className="text-[12px] font-medium flex items-center gap-1.5">
-                      <Download className="h-3.5 w-3.5 text-primary" /> Auto-Download Recording
-                    </div>
+                    <div className="text-[12px] font-medium">Cloud Recording Storage</div>
                     <div className="text-[10px] text-muted-foreground">
-                      Saves a local copy directly to your computer when stopped
+                      Recordings are automatically saved to cloud storage and appear in your dashboard.
                     </div>
                   </div>
-                  <Switch
-                    checked={recSettings.autoDownload}
-                    onCheckedChange={(checked) => updateRecSetting("autoDownload", checked)}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-[12px] font-medium flex items-center gap-1.5">
-                      <CloudUpload className="h-3.5 w-3.5 text-primary" /> Save to Workplace Files
-                    </div>
-                    <div className="text-[10px] text-muted-foreground">
-                      Uploads recording to Markom Workplace Files history
-                    </div>
-                  </div>
-                  <Switch
-                    checked={recSettings.autoUpload}
-                    onCheckedChange={(checked) => updateRecSetting("autoUpload", checked)}
-                  />
                 </div>
               </div>
             </TabsContent>
