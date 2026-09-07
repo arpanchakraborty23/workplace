@@ -98,7 +98,7 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={{ session, joining, error, minimized, startCall, leave, minimize: () => setMinimized(true), restore: () => setMinimized(false) }}>
       {children}
       {session && (
-        <div className={minimized ? "" : "fixed inset-0 z-[70] bg-background text-foreground"}>
+        <div className={minimized ? "" : "fixed inset-0 z-40 bg-background text-foreground"}>
           <LiveKitRoom
             key={session.roomName}
             token={session.token}

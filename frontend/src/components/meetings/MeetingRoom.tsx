@@ -28,7 +28,7 @@ import {
   Pin,
   Send,
   Link as LinkIcon,
-  Settings2,
+  Settings2 as _Settings2,
   ChevronDown,
   Trash2,
   Pencil,
@@ -44,6 +44,14 @@ import {
   Info,
   UserPlus,
   PhoneCall,
+  LayoutGrid,
+  Columns,
+  Focus,
+  Sparkles,
+  Ban,
+  Eye,
+  Image as ImageIcon,
+  Sliders,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -55,6 +63,10 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
+  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
@@ -67,9 +79,17 @@ import {
   QuickMicPopover,
   loadSavedAudioSettings,
   loadSavedMeetingOptions,
+  applyAudioSettingsToRoom,
   type AudioSettingsState,
   type MeetingOptionsState,
 } from "./AudioDeviceSettings";
+import {
+  VirtualBackgroundModal,
+  type VirtualBackgroundConfig,
+  loadSavedVirtualBackground,
+  saveVirtualBackground,
+  PRESET_BACKGROUNDS,
+} from "./VirtualBackgroundModal";
 
 const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
@@ -321,6 +341,28 @@ export default function MeetingRoom({
     toast.info(next ? "You raised your hand ✋" : "You lowered your hand");
   };
 
+  // ---- Layout Modes: grid | spotlight | sidebar ----
+  const [layoutMode, setLayoutMode] = useState<"grid" | "spotlight" | "sidebar">(() => {
+    try {
+      return (localStorage.getItem("mk_meeting_layout") as any) || "grid";
+    } catch {
+      return "grid";
+    }
+  });
+  const [layoutModalOpen, setLayoutModalOpen] = useState(false);
+  const [pinnedIdentity, setPinnedIdentity] = useState<string | null>(null);
+
+  // ---- Virtual Background State ----
+  const [virtualBg, setVirtualBg] = useState<VirtualBackgroundConfig>(loadSavedVirtualBackground);
+  const [bgModalOpen, setBgModalOpen] = useState(false);
+
+  // Apply saved audio DSP settings (Noise Cancellation, echo, AGC) when connected to room
+  useEffect(() => {
+    if (room) {
+      void applyAudioSettingsToRoom(room, loadSavedAudioSettings());
+    }
+  }, [room]);
+
   // ---- Server-Side Egress Recording ----
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -341,6 +383,34 @@ export default function MeetingRoom({
     const s = recordingSeconds % 60;
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }, [recordingSeconds]);
+
+  // Switch layout and synchronize with active LiveKit composite egress recording
+  const updateLayout = async (newMode: "grid" | "spotlight" | "sidebar") => {
+    setLayoutMode(newMode);
+    try {
+      localStorage.setItem("mk_meeting_layout", newMode);
+    } catch {}
+    toast.success(`Meeting layout switched to ${newMode.toUpperCase()}`);
+
+    // If recording is active, update the server-side egress composite template on the fly
+    if (isRecording && egressId) {
+      const t = localStorage.getItem("mk_token");
+      if (t) {
+        try {
+          const lkLayout =
+            newMode === "spotlight" ? "single-speaker" : newMode === "sidebar" ? "speaker" : "grid";
+          await fetch(`${API_URL}/api/livekit/recording/layout`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
+            body: JSON.stringify({ egress_id: egressId, layout: lkLayout }),
+          });
+          toast.info(`Cloud recording layout synced to ${lkLayout}`);
+        } catch (err) {
+          console.warn("Could not update recording layout:", err);
+        }
+      }
+    }
+  };
 
   const toggleRecording = async () => {
     const t = localStorage.getItem("mk_token");
@@ -369,12 +439,14 @@ export default function MeetingRoom({
       setEgressId(null);
       playMeetingAdminTone();
     } else {
-      // START recording via server-side egress
+      // START recording via server-side composite egress using active layout
       try {
+        const lkLayout =
+          layoutMode === "spotlight" ? "single-speaker" : layoutMode === "sidebar" ? "speaker" : "grid";
         const r = await fetch(`${API_URL}/api/livekit/recording/start`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
-          body: JSON.stringify({ room_name: roomName, layout: "grid" }),
+          body: JSON.stringify({ room_name: roomName, layout: lkLayout }),
         });
         if (!r.ok) {
           const err = await r.json().catch(() => ({}));
@@ -388,7 +460,7 @@ export default function MeetingRoom({
           setRecordingSeconds((s) => s + 1);
         }, 1000);
         playMeetingAdminTone();
-        toast.success("Recording started — saved to cloud when meeting ends");
+        toast.success(`Recording started (${lkLayout} layout) — saved to cloud`);
       } catch {
         toast.error("Failed to start recording");
       }
@@ -716,6 +788,23 @@ export default function MeetingRoom({
     return tiles.find((t) => !t.isYou) || tiles[0];
   }, [tiles]);
 
+  const spotlightTile = useMemo(() => {
+    if (pinnedIdentity) {
+      const found = tiles.find((t) => t.identity === pinnedIdentity);
+      if (found) return found;
+    }
+    if (speaker) {
+      const found = tiles.find((t) => t.identity === speaker);
+      if (found) return found;
+    }
+    return tiles[0] || null;
+  }, [tiles, pinnedIdentity, speaker]);
+
+  const otherSpotlightTiles = useMemo(() => {
+    if (!spotlightTile) return [];
+    return tiles.filter((t) => t.identity !== spotlightTile.identity);
+  }, [tiles, spotlightTile]);
+
   // Filtered chat messages
   const filteredChat = useMemo(() => {
     if (!chatSearch.trim()) return chatMsgs;
@@ -738,22 +827,22 @@ export default function MeetingRoom({
 
       {/* Floating Guest Knock Admission Banner (Top Center - Highly Visible) */}
       {isHost && knocks.length > 0 && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 min-w-[340px] max-w-md rounded-2xl bg-[#28292c] border border-sky-400/40 p-4 shadow-2xl animate-in slide-in-from-top-4 duration-300">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 min-w-[340px] max-w-md rounded-2xl bg-black border border-white/20 p-4 shadow-2xl animate-in slide-in-from-top-4 duration-300">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-sky-400 animate-pulse" />
+              <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
               <span className="text-[13px] font-semibold text-white">Someone wants to join this call</span>
             </div>
-            <span className="rounded-full bg-sky-400/20 text-sky-300 text-[10px] font-bold px-2 py-0.5">
+            <span className="rounded-full bg-white/10 text-white text-[10px] font-bold px-2 py-0.5 border border-white/15">
               {knocks.length} waiting
             </span>
           </div>
           <div className="space-y-2 mt-1 max-h-60 overflow-y-auto">
             {knocks.map((k) => (
-              <div key={k.id} className="flex items-center justify-between gap-3 bg-[#202124] rounded-xl p-2.5">
+              <div key={k.id} className="flex items-center justify-between gap-3 bg-white/5 border border-white/10 rounded-xl p-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar className="h-8 w-8">
-                    <AvatarFallback className="bg-[#1a73e8] text-white text-[12px] font-bold">
+                    <AvatarFallback className="bg-white text-black text-[12px] font-bold">
                       {nameInitials(k.name)}
                     </AvatarFallback>
                   </Avatar>
@@ -773,7 +862,7 @@ export default function MeetingRoom({
                   <button
                     type="button"
                     onClick={() => decideKnock(k.id, "admitted")}
-                    className="rounded-full bg-[#1a73e8] hover:bg-[#1558b0] px-3.5 py-1 text-[11px] font-semibold text-white transition-colors shadow"
+                    className="rounded-full bg-white hover:bg-white/90 px-3.5 py-1 text-[11px] font-semibold text-black transition-colors shadow"
                   >
                     Admit
                   </button>
@@ -854,7 +943,7 @@ export default function MeetingRoom({
                 <Button size="sm" variant="ghost" className="h-7 text-[11px] text-white/70 hover:text-white hover:bg-white/10" onClick={() => setIsEditingTitle(false)}>
                   Cancel
                 </Button>
-                <Button size="sm" className="h-7 text-[11px] bg-[#1a73e8] hover:bg-[#1558b0] text-white" onClick={saveTitle}>
+                <Button size="sm" className="h-7 text-[11px] bg-white hover:bg-white/90 text-black font-semibold" onClick={saveTitle}>
                   Save
                 </Button>
               </div>
@@ -866,7 +955,7 @@ export default function MeetingRoom({
         <button
           type="button"
           onClick={() => setInviteOpen(true)}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1a73e8]/20 hover:bg-[#1a73e8]/30 border border-[#1a73e8]/40 text-[#8ab4f8] hover:text-white text-[11px] font-medium transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-medium transition-colors cursor-pointer shadow-sm"
           title="Add employee to meeting"
         >
           <UserPlus className="h-3 w-3" />
@@ -996,14 +1085,37 @@ export default function MeetingRoom({
               )}
             </div>
           ) : isSolo ? (
-            /* Google Meet Solo Stage: Clean Rounded Card matching Screenshot 3 */
+            /* Google Meet Solo Stage: Clean Rounded Card matching Screenshot 3 with Virtual Background */
             <div className="relative w-full h-full max-w-6xl max-h-[86vh] rounded-3xl overflow-hidden border border-white/10 bg-gradient-to-b from-[#242724] to-[#1a1c1a] flex items-center justify-center shadow-2xl">
+              {/* Virtual Background image layer if preset or custom */}
+              {tiles[0]?.isYou &&
+                virtualBg &&
+                (virtualBg.type === "preset" || virtualBg.type === "custom") &&
+                virtualBg.url && (
+                  <img
+                    src={virtualBg.url}
+                    alt="Virtual Background"
+                    className="absolute inset-0 h-full w-full object-cover z-0"
+                  />
+                )}
+
               {tiles[0]?.camRef ? (
-                <div className="relative h-full w-full">
-                  <VideoTrack trackRef={tiles[0].camRef} className="h-full w-full object-cover rounded-3xl" />
+                <div className="relative h-full w-full z-10">
+                  <VideoTrack
+                    trackRef={tiles[0].camRef}
+                    className={cn(
+                      "h-full w-full object-cover rounded-3xl transition-all duration-200",
+                      tiles[0]?.isYou && virtualBg?.type === "blur-slight" && "blur-sm",
+                      tiles[0]?.isYou && virtualBg?.type === "blur-heavy" && "blur-xl",
+                      tiles[0]?.isYou &&
+                        (virtualBg?.type === "preset" || virtualBg?.type === "custom") &&
+                        virtualBg?.url &&
+                        "mix-blend-luminosity opacity-90",
+                    )}
+                  />
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center animate-in fade-in zoom-in-95 duration-200">
+                <div className="relative z-10 flex flex-col items-center justify-center animate-in fade-in zoom-in-95 duration-200">
                   <Avatar className="h-32 w-32 border-2 border-white/10 shadow-2xl ring-4 ring-white/5">
                     <AvatarFallback className="bg-[#202124] text-white text-4xl font-semibold">
                       {nameInitials(tiles[0]?.name || "User")}
@@ -1034,7 +1146,7 @@ export default function MeetingRoom({
                 <button
                   type="button"
                   onClick={() => setInviteOpen(true)}
-                  className="flex items-center gap-1 rounded-full bg-[#1a73e8] hover:bg-[#1558b0] text-white px-2.5 py-1 text-[11px] font-semibold transition-colors shadow cursor-pointer"
+                  className="flex items-center gap-1 rounded-full bg-white hover:bg-white/90 text-black px-3 py-1 text-[11px] font-semibold transition-colors shadow cursor-pointer"
                 >
                   <UserPlus className="h-3 w-3" /> Add people
                 </button>
@@ -1047,8 +1159,84 @@ export default function MeetingRoom({
                 </button>
               </div>
             </div>
+          ) : layoutMode === "spotlight" && spotlightTile ? (
+            /* Google Meet Spotlight Layout: Focused Speaker Canvas + Bottom Ribbon */
+            <div className="relative flex flex-col h-full w-full gap-2.5 p-2 overflow-hidden">
+              {/* Primary Spotlight Tile */}
+              <div className="relative flex-1 min-h-0 w-full rounded-2xl overflow-hidden shadow-2xl">
+                <SoloOrTileCard
+                  tile={spotlightTile}
+                  speaking={speaker === spotlightTile.identity}
+                  raised={!!raisedHands[spotlightTile.identity]}
+                  isSolo={true}
+                  virtualBg={spotlightTile.isYou ? virtualBg : undefined}
+                  className="h-full w-full rounded-2xl"
+                />
+              </div>
+
+              {/* Bottom Ribbon of Other Participants */}
+              {otherSpotlightTiles.length > 0 && (
+                <div className="flex items-center gap-2.5 h-28 shrink-0 overflow-x-auto py-1 px-1">
+                  {otherSpotlightTiles.map((t) => (
+                    <div
+                      key={t.identity}
+                      className="h-full w-44 shrink-0 cursor-pointer transition-transform hover:scale-[1.03]"
+                      onClick={() => setPinnedIdentity(t.identity)}
+                      title="Click to spotlight this participant"
+                    >
+                      <SoloOrTileCard
+                        tile={t}
+                        speaking={speaker === t.identity}
+                        raised={!!raisedHands[t.identity]}
+                        isSolo={false}
+                        virtualBg={t.isYou ? virtualBg : undefined}
+                        className="h-full w-full rounded-xl hover:border-sky-400/60"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : layoutMode === "sidebar" && spotlightTile ? (
+            /* Google Meet Sidebar Layout: Main Stage + Vertical Filmstrip */
+            <div className="relative flex flex-col md:flex-row h-full w-full gap-2.5 p-2 overflow-hidden">
+              {/* Main Stage */}
+              <div className="relative flex-1 min-h-0 min-w-0 h-full rounded-2xl overflow-hidden shadow-2xl">
+                <SoloOrTileCard
+                  tile={spotlightTile}
+                  speaking={speaker === spotlightTile.identity}
+                  raised={!!raisedHands[spotlightTile.identity]}
+                  isSolo={true}
+                  virtualBg={spotlightTile.isYou ? virtualBg : undefined}
+                  className="h-full w-full rounded-2xl"
+                />
+              </div>
+
+              {/* Vertical Filmstrip Column */}
+              {otherSpotlightTiles.length > 0 && (
+                <div className="hidden md:flex flex-col gap-2 w-52 shrink-0 h-full overflow-y-auto pr-1">
+                  {otherSpotlightTiles.map((t) => (
+                    <div
+                      key={t.identity}
+                      className="h-32 shrink-0 cursor-pointer transition-transform hover:scale-[1.02]"
+                      onClick={() => setPinnedIdentity(t.identity)}
+                      title="Click to focus this participant"
+                    >
+                      <SoloOrTileCard
+                        tile={t}
+                        speaking={speaker === t.identity}
+                        raised={!!raisedHands[t.identity]}
+                        isSolo={false}
+                        virtualBg={t.isYou ? virtualBg : undefined}
+                        className="h-full w-full rounded-xl hover:border-sky-400/60"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ) : (
-            /* Google Meet Multi-Participant Grid */
+            /* Google Meet Auto Tiled Grid */
             <div
               className="grid h-full w-full content-center gap-3 p-2 overflow-y-auto"
               style={{
@@ -1063,6 +1251,7 @@ export default function MeetingRoom({
                   speaking={speaker === t.identity}
                   raised={!!raisedHands[t.identity]}
                   isSolo={false}
+                  virtualBg={t.isYou ? virtualBg : undefined}
                   className="h-full w-full rounded-2xl"
                 />
               ))}
@@ -1072,7 +1261,7 @@ export default function MeetingRoom({
 
         {/* RIGHT DRAWER: CHAT, PEOPLE, MEETING DETAILS */}
         {panel !== "none" && (
-          <aside className="relative z-40 flex h-full w-[360px] shrink-0 flex-col border-l border-white/10 bg-[#202124] text-white shadow-2xl animate-in slide-in-from-right-4 duration-200">
+          <aside className="relative z-40 flex h-full w-[360px] shrink-0 flex-col border-l border-white/15 bg-black text-white shadow-2xl animate-in slide-in-from-right-4 duration-200">
             {/* Drawer Header with Interactive Tabs */}
             <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
               <div className="flex items-center gap-1">
@@ -1082,14 +1271,14 @@ export default function MeetingRoom({
                   className={cn(
                     "flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium transition-colors border-b-2",
                     panel === "chat"
-                      ? "border-[#8ab4f8] text-[#8ab4f8]"
+                      ? "border-white text-white font-semibold"
                       : "border-transparent text-white/60 hover:text-white"
                   )}
                 >
                   <MessageSquare className="h-4 w-4" />
                   <span>Chat</span>
                   {unreadChat > 0 && panel !== "chat" && (
-                    <span className="h-2 w-2 rounded-full bg-[#ea4335]" />
+                    <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
                   )}
                 </button>
                 <button
@@ -1098,7 +1287,7 @@ export default function MeetingRoom({
                   className={cn(
                     "flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium transition-colors border-b-2",
                     panel === "people"
-                      ? "border-[#8ab4f8] text-[#8ab4f8]"
+                      ? "border-white text-white font-semibold"
                       : "border-transparent text-white/60 hover:text-white"
                   )}
                 >
@@ -1111,7 +1300,7 @@ export default function MeetingRoom({
                   className={cn(
                     "flex items-center gap-1.5 px-2.5 py-2.5 text-[13px] font-medium transition-colors border-b-2",
                     panel === "info"
-                      ? "border-[#8ab4f8] text-[#8ab4f8]"
+                      ? "border-white text-white font-semibold"
                       : "border-transparent text-white/60 hover:text-white"
                   )}
                   title="Meeting info"
@@ -1176,7 +1365,7 @@ export default function MeetingRoom({
                             <span className="text-[9px] text-white/40 font-mono mb-0.5 pr-1">
                               {new Date(msg.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                             </span>
-                            <div className="rounded-2xl rounded-tr-xs bg-[#1a73e8] px-3.5 py-2 text-[13px] leading-relaxed text-white shadow-sm">
+                            <div className="rounded-2xl rounded-tr-xs bg-white px-3.5 py-2 text-[13px] leading-relaxed text-black font-medium shadow-sm">
                               <span className="whitespace-pre-wrap break-words">{msg.text}</span>
                             </div>
                             <span className="text-[9px] text-white/40 font-mono mt-0.5 pr-1">
@@ -1197,7 +1386,7 @@ export default function MeetingRoom({
                                   {new Date(msg.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                                 </span>
                               </div>
-                              <div className="rounded-2xl rounded-tl-xs bg-[#2d2f31] border border-white/5 px-3.5 py-2 text-[13px] leading-relaxed text-white shadow-sm">
+                              <div className="rounded-2xl rounded-tl-xs bg-white/10 border border-white/10 px-3.5 py-2 text-[13px] leading-relaxed text-white shadow-sm">
                                 <span className="whitespace-pre-wrap break-words">{msg.text}</span>
                               </div>
 
@@ -1208,7 +1397,7 @@ export default function MeetingRoom({
                                     <button
                                       key={emoji}
                                       onClick={() => addReaction(msg.id, emoji)}
-                                      className="flex items-center gap-1 rounded-full border border-white/10 bg-[#2d2f31] px-2 py-0.5 text-[11px] text-white/80 hover:bg-white/10"
+                                      className="flex items-center gap-1 rounded-full border border-white/10 bg-white/10 px-2 py-0.5 text-[11px] text-white/80 hover:bg-white/20"
                                     >
                                       <span>{emoji}</span>
                                       <span className="text-[9px] text-white/60">{count}</span>
@@ -1225,8 +1414,8 @@ export default function MeetingRoom({
                 </ScrollArea>
 
                 {/* Compose input */}
-                <div className="shrink-0 p-3 border-t border-white/10 bg-[#202124]">
-                  <div className="relative flex items-center gap-1.5 rounded-full border border-white/10 bg-[#2d2f31] px-3 py-1">
+                <div className="shrink-0 p-3 border-t border-white/15 bg-black">
+                  <div className="relative flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1">
                     <Input
                       className="h-8 flex-1 bg-transparent border-none text-[12px] text-white placeholder:text-white/40 focus-visible:ring-0 focus-visible:ring-offset-0 px-2"
                       placeholder="Type a message..."
@@ -1248,7 +1437,7 @@ export default function MeetingRoom({
                       </button>
                       <div
                         id="chat-emoji-picker"
-                        className="hidden absolute bottom-full right-0 mb-2 p-2 bg-[#28292c] border border-white/10 rounded-xl flex gap-1 shadow-2xl z-[999]"
+                        className="hidden absolute bottom-full right-0 mb-2 p-2 bg-black border border-white/20 rounded-xl flex gap-1 shadow-2xl z-[999]"
                       >
                         {["👍", "❤️", "👏", "😂", "🎉", "🔥", "🙌", "✨", "😊", "🤔", "😎", "💪"].map((em) => (
                           <button
@@ -1259,7 +1448,7 @@ export default function MeetingRoom({
                               const picker = document.getElementById("chat-emoji-picker");
                               if (picker) picker.style.display = "none";
                             }}
-                            className="p-1.5 hover:bg-white/10 rounded-lg text-base"
+                            className="p-1.5 hover:bg-white/15 rounded-lg text-base"
                           >
                             {em}
                           </button>
@@ -1284,7 +1473,7 @@ export default function MeetingRoom({
                     <button
                       onClick={() => sendChat()}
                       disabled={!draft.trim()}
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1a73e8] text-white hover:bg-[#1558b0] disabled:opacity-30 transition-opacity ml-0.5 shadow"
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-black hover:bg-white/90 disabled:opacity-30 transition-opacity ml-0.5 shadow font-bold"
                       title="Send message"
                     >
                       <Send className="h-3.5 w-3.5" />
@@ -1298,7 +1487,7 @@ export default function MeetingRoom({
             {panel === "people" && (
               <div className="flex flex-col h-full min-h-0 p-4 space-y-4">
                 <Button
-                  className="w-full gap-2 rounded-full bg-[#1a73e8] hover:bg-[#1558b0] text-[12px] h-9"
+                  className="w-full gap-2 rounded-full bg-white hover:bg-white/90 text-black text-[12px] font-semibold h-9 shadow"
                   onClick={() => setInviteOpen(true)}
                 >
                   <Users className="h-4 w-4" /> Add people
@@ -1308,19 +1497,19 @@ export default function MeetingRoom({
                   <div className="space-y-3">
                     {/* Waiting Guests Knock List */}
                     {isHost && knocks.length > 0 && (
-                      <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 p-3 space-y-2.5">
+                      <div className="rounded-2xl border border-white/20 bg-white/5 p-3 space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <span className="text-[12px] font-semibold text-sky-300">
+                          <span className="text-[12px] font-semibold text-white">
                             Waiting in lobby ({knocks.length})
                           </span>
-                          <span className="text-[10px] text-sky-300/70">External Guests</span>
+                          <span className="text-[10px] text-white/60">External Guests</span>
                         </div>
                         <div className="space-y-1.5">
                           {knocks.map((k) => (
-                            <div key={k.id} className="flex items-center justify-between gap-2 rounded-xl bg-black/30 p-2">
+                            <div key={k.id} className="flex items-center justify-between gap-2 rounded-xl bg-black/40 border border-white/10 p-2">
                               <div className="flex items-center gap-2 min-w-0">
                                 <Avatar className="h-7 w-7 shrink-0">
-                                  <AvatarFallback className="bg-[#1a73e8] text-white text-[10px] font-bold">
+                                  <AvatarFallback className="bg-white text-black text-[10px] font-bold">
                                     {nameInitials(k.name)}
                                   </AvatarFallback>
                                 </Avatar>
@@ -1337,7 +1526,7 @@ export default function MeetingRoom({
                                 </Button>
                                 <Button
                                   size="sm"
-                                  className="h-6 px-2 text-[10px] bg-[#1a73e8] hover:bg-[#1558b0]"
+                                  className="h-6 px-2 text-[10px] bg-white hover:bg-white/90 text-black font-semibold"
                                   onClick={() => decideKnock(k.id, "admitted")}
                                 >
                                   Admit
@@ -1409,9 +1598,9 @@ export default function MeetingRoom({
         )}
       </div>
 
-      {/* GOOGLE MEET ICONIC BOTTOM BAR */}
+      {/* BOTTOM BAR - CLEAN BLACK & WHITE */}
       <TooltipProvider delayDuration={200}>
-        <div className="h-14 shrink-0 w-full bg-[#202124] border-t border-white/10 px-4 sm:px-6 flex items-center justify-between z-30 select-none">
+        <div className="h-14 shrink-0 w-full bg-black border-t border-white/15 px-4 sm:px-6 flex items-center justify-between z-30 select-none">
           {/* LEFT: TIME ONLY */}
           <div className="hidden sm:flex items-center min-w-[100px]">
             <span className="text-[13px] font-medium text-white/80 tabular-nums">
@@ -1422,7 +1611,7 @@ export default function MeetingRoom({
           {/* CENTER: ICONIC CIRCULAR CONTROLS */}
           <div className="flex items-center gap-2 sm:gap-2.5 mx-auto">
             {/* Mic Button with Split Dropdown */}
-            <div className="flex items-center rounded-full bg-[#3c4043] p-0.5">
+            <div className="flex items-center rounded-full bg-white/10 border border-white/10 p-0.5">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
@@ -1455,10 +1644,10 @@ export default function MeetingRoom({
                 <button
                   type="button"
                   onClick={toggleCamera}
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
-                      isCameraEnabled ? "bg-[#3c4043] text-white hover:bg-[#474b4f]" : "bg-[#ea4335] text-white hover:bg-[#d9382b]",
-                    )}
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
+                    isCameraEnabled ? "bg-white/10 text-white hover:bg-white/20 border border-white/10" : "bg-[#ea4335] text-white hover:bg-[#d9382b]",
+                  )}
                 >
                   {isCameraEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
                 </button>
@@ -1472,12 +1661,12 @@ export default function MeetingRoom({
                 <button
                   type="button"
                   onClick={toggleScreenShare}
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-all",
-                      isScreenShareEnabled
-                        ? "bg-[#8ab4f8] text-[#202124] hover:bg-[#aecbfa] shadow-lg ring-2 ring-[#8ab4f8]/50"
-                        : "bg-[#3c4043] text-white hover:bg-[#474b4f]",
-                    )}
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-full transition-all",
+                    isScreenShareEnabled
+                      ? "bg-white text-black hover:bg-white/90 shadow-lg ring-2 ring-white/50 font-semibold"
+                      : "bg-white/10 text-white hover:bg-white/20 border border-white/10",
+                  )}
                 >
                   <ScreenShare className="h-4 w-4" />
                 </button>
@@ -1491,10 +1680,10 @@ export default function MeetingRoom({
                 <button
                   type="button"
                   onClick={toggleHand}
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
-                      handRaised ? "bg-[#fbbc04] text-[#202124] shadow-md" : "bg-[#3c4043] text-white hover:bg-[#474b4f]",
-                    )}
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
+                    handRaised ? "bg-white text-black shadow-md font-semibold" : "bg-white/10 text-white hover:bg-white/20 border border-white/10",
+                  )}
                 >
                   <Hand className="h-4 w-4" />
                 </button>
@@ -1513,7 +1702,7 @@ export default function MeetingRoom({
                       "flex h-9 items-center justify-center rounded-full transition-all",
                       isRecording
                         ? "bg-[#ea4335] text-white shadow-lg animate-pulse hover:bg-[#d9382b] px-3 min-w-[76px]"
-                        : "w-9 bg-[#3c4043] text-white hover:bg-[#474b4f]",
+                        : "w-9 bg-white/10 text-white hover:bg-white/20 border border-white/10",
                     )}
                   >
                     {isRecording ? (
@@ -1522,7 +1711,7 @@ export default function MeetingRoom({
                         {recDuration}
                       </span>
                     ) : (
-                      <Circle className="h-4 w-4 text-[#ea4335] fill-current" />
+                      <Circle className="h-4 w-4 text-white fill-current" />
                     )}
                   </button>
                 </TooltipTrigger>
@@ -1537,7 +1726,7 @@ export default function MeetingRoom({
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[#3c4043] text-white hover:bg-[#474b4f] transition-colors"
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 border border-white/10 transition-colors"
                     >
                       <MoreVertical className="h-4 w-4" />
                     </button>
@@ -1545,24 +1734,152 @@ export default function MeetingRoom({
                 </TooltipTrigger>
                 <TooltipContent side="top">More options</TooltipContent>
               </Tooltip>
-              <DropdownMenuContent side="top" align="center" className="w-56 bg-[#28292c] text-white border-white/10 shadow-2xl p-1.5 space-y-1 z-[60]">
-                <DropdownMenuItem onClick={() => { setTitleDraft(meetingTitle); setIsEditingTitle(true); }}>
-                  <Pencil className="mr-2 h-4 w-4 text-primary" /> Rename meeting
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
-                  <Settings2 className="mr-2 h-4 w-4 text-primary" /> Settings
+              <DropdownMenuContent side="top" align="center" className="w-64 bg-[hsl(240_5%_9%)] text-white border border-white/20 shadow-2xl p-1.5 space-y-1 z-[110]">
+
+                {/* 1. Choose Layout Submenu */}
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-white">
+                    <LayoutGrid className="mr-2 h-4 w-4 text-white" />
+                    <span>Choose layout</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-56 bg-[hsl(240_5%_9%)] border border-white/20 text-white p-1 space-y-1 z-[120]">
+                    <DropdownMenuItem
+                      onClick={() => updateLayout("grid")}
+                      className={cn(
+                        "cursor-pointer justify-between hover:bg-white/10 focus:bg-white/10",
+                        layoutMode === "grid" && "bg-white/15 font-semibold text-white",
+                      )}
+                    >
+                      <span className="flex items-center gap-2"><LayoutGrid className="h-4 w-4" /> Tiled (Grid)</span>
+                      {layoutMode === "grid" && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => updateLayout("spotlight")}
+                      className={cn(
+                        "cursor-pointer justify-between hover:bg-white/10 focus:bg-white/10",
+                        layoutMode === "spotlight" && "bg-white/15 font-semibold text-white",
+                      )}
+                    >
+                      <span className="flex items-center gap-2"><Focus className="h-4 w-4" /> Spotlight</span>
+                      {layoutMode === "spotlight" && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => updateLayout("sidebar")}
+                      className={cn(
+                        "cursor-pointer justify-between hover:bg-white/10 focus:bg-white/10",
+                        layoutMode === "sidebar" && "bg-white/15 font-semibold text-white",
+                      )}
+                    >
+                      <span className="flex items-center gap-2"><Columns className="h-4 w-4" /> Sidebar Filmstrip</span>
+                      {layoutMode === "sidebar" && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator className="bg-white/10" />
+                    <DropdownMenuItem
+                      onClick={() => setLayoutModalOpen(true)}
+                      className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-white/70 text-[12px]"
+                    >
+                      <Sliders className="mr-2 h-3.5 w-3.5" /> All layout settings…
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+
+                {/* 2. Choose Background Submenu */}
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-white">
+                    <Sparkles className="mr-2 h-4 w-4 text-white" />
+                    <span>Choose background</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-60 bg-[hsl(240_5%_9%)] border border-white/20 text-white p-1 space-y-1 z-[120]">
+                    <DropdownMenuItem
+                      onClick={() => {
+                        const cfg = { type: "none" as const };
+                        setVirtualBg(cfg);
+                        saveVirtualBackground(cfg);
+                        toast.success("Background effects turned off");
+                      }}
+                      className={cn(
+                        "cursor-pointer justify-between hover:bg-white/10 focus:bg-white/10",
+                        virtualBg.type === "none" && "bg-white/15 font-semibold text-white",
+                      )}
+                    >
+                      <span className="flex items-center gap-2"><Ban className="h-4 w-4" /> None (Off)</span>
+                      {virtualBg.type === "none" && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        const cfg = { type: "blur-slight" as const };
+                        setVirtualBg(cfg);
+                        saveVirtualBackground(cfg);
+                        toast.success("Slight blur background applied");
+                      }}
+                      className={cn(
+                        "cursor-pointer justify-between hover:bg-white/10 focus:bg-white/10",
+                        virtualBg.type === "blur-slight" && "bg-white/15 font-semibold text-white",
+                      )}
+                    >
+                      <span className="flex items-center gap-2"><Eye className="h-4 w-4" /> Slight Blur</span>
+                      {virtualBg.type === "blur-slight" && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        const cfg = { type: "blur-heavy" as const };
+                        setVirtualBg(cfg);
+                        saveVirtualBackground(cfg);
+                        toast.success("Heavy blur background applied");
+                      }}
+                      className={cn(
+                        "cursor-pointer justify-between hover:bg-white/10 focus:bg-white/10",
+                        virtualBg.type === "blur-heavy" && "bg-white/15 font-semibold text-white",
+                      )}
+                    >
+                      <span className="flex items-center gap-2"><Sparkles className="h-4 w-4" /> Heavy Blur</span>
+                      {virtualBg.type === "blur-heavy" && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator className="bg-white/10" />
+                    {PRESET_BACKGROUNDS.slice(0, 3).map((p) => (
+                      <DropdownMenuItem
+                        key={p.id}
+                        onClick={() => {
+                          const cfg = { type: "preset" as const, url: p.url, id: p.id, name: p.name };
+                          setVirtualBg(cfg);
+                          saveVirtualBackground(cfg);
+                          toast.success(`${p.name} background applied`);
+                        }}
+                        className={cn(
+                          "cursor-pointer justify-between hover:bg-white/10 focus:bg-white/10",
+                          virtualBg.id === p.id && "bg-white/15 font-semibold text-white",
+                        )}
+                      >
+                        <span className="flex items-center gap-2 truncate"><ImageIcon className="h-4 w-4 shrink-0" /> {p.name}</span>
+                        {virtualBg.id === p.id && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator className="bg-white/10" />
+                    <DropdownMenuItem
+                      onClick={() => setBgModalOpen(true)}
+                      className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-white/70 text-[12px]"
+                    >
+                      <Sliders className="mr-2 h-3.5 w-3.5" /> All visual effects…
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+
+                <DropdownMenuSeparator className="bg-white/10" />
+
+                <DropdownMenuItem onClick={() => { setTitleDraft(meetingTitle); setIsEditingTitle(true); }} className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-white">
+                  <Pencil className="mr-2 h-4 w-4 text-white" /> Rename meeting
                 </DropdownMenuItem>
                 {isHost && (
-                  <DropdownMenuItem onClick={toggleRecording}>
-                    {isRecording ? <Square className="mr-2 h-4 w-4 text-destructive fill-current" /> : <Circle className="mr-2 h-4 w-4 text-destructive fill-current" />}
+                  <DropdownMenuItem onClick={toggleRecording} className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-white">
+                    {isRecording ? <Square className="mr-2 h-4 w-4 text-rose-500 fill-current" /> : <Circle className="mr-2 h-4 w-4 text-rose-500 fill-current" />}
                     {isRecording ? `Stop recording (${recDuration})` : "Record meeting"}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem onClick={copyInviteLink}>
+                <DropdownMenuItem onClick={copyInviteLink} className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-white">
                   <Copy className="mr-2 h-4 w-4" /> Copy joining info
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={clearMeetingChat}>
-                  <Trash2 className="mr-2 h-4 w-4 text-destructive" /> Clear chat
+                <DropdownMenuItem onClick={clearMeetingChat} className="cursor-pointer hover:bg-white/10 focus:bg-white/10 text-rose-400">
+                  <Trash2 className="mr-2 h-4 w-4" /> Clear chat
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1591,7 +1908,7 @@ export default function MeetingRoom({
               onClick={() => setPanel(panel === "info" ? "none" : "info")}
               className={cn(
                 "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
-                panel === "info" ? "bg-[#8ab4f8] text-[#202124]" : "text-white/80 hover:bg-white/10 hover:text-white",
+                panel === "info" ? "bg-white text-black font-semibold shadow-md" : "text-white/80 hover:bg-white/10 hover:text-white",
               )}
               title="Meeting details"
             >
@@ -1604,12 +1921,12 @@ export default function MeetingRoom({
               onClick={() => setPanel(panel === "people" ? "none" : "people")}
               className={cn(
                 "relative flex h-9 w-9 items-center justify-center rounded-full transition-colors",
-                panel === "people" ? "bg-[#8ab4f8] text-[#202124]" : "text-white/80 hover:bg-white/10 hover:text-white",
+                panel === "people" ? "bg-white text-black font-semibold shadow-md" : "text-white/80 hover:bg-white/10 hover:text-white",
               )}
               title="People"
             >
               <Users className="h-4 w-4" />
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#3c4043] border border-white/20 px-1 text-[9px] font-bold text-white">
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-white text-black border border-black px-1 text-[9px] font-bold">
                 {participants.length}
               </span>
             </button>
@@ -1620,13 +1937,13 @@ export default function MeetingRoom({
               onClick={() => setPanel(panel === "chat" ? "none" : "chat")}
               className={cn(
                 "relative flex h-9 w-9 items-center justify-center rounded-full transition-colors",
-                panel === "chat" ? "bg-[#8ab4f8] text-[#202124]" : "text-white/80 hover:bg-white/10 hover:text-white",
+                panel === "chat" ? "bg-white text-black font-semibold shadow-md" : "text-white/80 hover:bg-white/10 hover:text-white",
               )}
               title="Chat"
             >
               <MessageSquare className="h-4 w-4" />
               {panel !== "chat" && unreadChat > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#ea4335] px-1 text-[9px] font-bold text-white">
+                <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-white text-black border border-black px-1 text-[9px] font-bold">
                   {unreadChat}
                 </span>
               )}
@@ -1661,23 +1978,179 @@ export default function MeetingRoom({
 
       {/* Internal Employee Call Invite Dialog */}
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
-        <DialogContent className="max-w-md bg-[#28292c] text-white border-white/10 shadow-2xl">
-          <DialogHeader>
+        <DialogContent className="max-w-md bg-[hsl(240_5%_9%)] text-white border border-white/20 shadow-2xl flex flex-col max-h-[90vh] p-0 gap-0 overflow-hidden">
+          <DialogHeader className="shrink-0 px-5 pt-5 pb-3 border-b border-white/10">
             <DialogTitle className="text-[14px] font-semibold text-white flex items-center gap-2">
-              <UserPlus className="h-4 w-4 text-sky-400" /> Add someone to this meeting
+              <UserPlus className="h-4 w-4 text-primary" /> Add someone to this meeting
             </DialogTitle>
+            <p className="text-[11px] text-white/50 mt-1">
+              Colleagues will receive an incoming call ringtone to join <span className="text-white/80 font-medium">"{meetingTitle}"</span>.
+            </p>
           </DialogHeader>
-          <p className="text-[11px] text-white/60">
-            Selected colleagues will receive an incoming call ringtone overlay in MarKom Workplace to join <span className="text-white font-medium">"{meetingTitle}"</span>.
-          </p>
-          <InviteList
-            currentParticipants={participants}
-            ringingUserIds={ringingUserIds}
-            onPick={(uid, name) => invitePerson(uid, name)}
-          />
+          <div className="flex-1 overflow-hidden px-5 py-4 min-h-0">
+            <InviteList
+              currentParticipants={participants}
+              ringingUserIds={ringingUserIds}
+              onPick={(uid, name) => invitePerson(uid, name)}
+            />
+          </div>
         </DialogContent>
       </Dialog>
+
+      {/* Google Meet Style Layout Switcher Dialog */}
+      <LayoutSwitcherModal
+        open={layoutModalOpen}
+        onOpenChange={setLayoutModalOpen}
+        currentMode={layoutMode}
+        onSelectMode={updateLayout}
+      />
+
+      {/* Google Meet / Teams Style Virtual Background & Effects Modal */}
+      <VirtualBackgroundModal
+        open={bgModalOpen}
+        onOpenChange={setBgModalOpen}
+        currentConfig={virtualBg}
+        onApply={(cfg) => setVirtualBg(cfg)}
+      />
     </div>
+  );
+}
+
+/* ---------- Layout Switcher Modal Component ---------- */
+
+function LayoutSwitcherModal({
+  open,
+  onOpenChange,
+  currentMode,
+  onSelectMode,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  currentMode: "grid" | "spotlight" | "sidebar";
+  onSelectMode: (mode: "grid" | "spotlight" | "sidebar") => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md bg-black text-white border border-white/20 shadow-2xl p-0 overflow-hidden font-sans">
+        <DialogHeader className="px-5 pt-4 pb-2 border-b border-white/15 bg-white/5">
+          <DialogTitle className="flex items-center gap-2 text-[15px] font-semibold text-white">
+            <LayoutGrid className="h-4 w-4 text-white" />
+            Change Layout
+          </DialogTitle>
+          <p className="text-[11px] text-white/60">
+            Choose how participants are displayed. Synchronizes with live composite recording.
+          </p>
+        </DialogHeader>
+
+        <div className="p-5 space-y-3">
+          {/* 1. Tiled / Grid */}
+          <button
+            type="button"
+            onClick={() => {
+              onSelectMode("grid");
+              onOpenChange(false);
+            }}
+            className={`w-full flex items-start gap-3.5 p-3 rounded-xl border text-left transition-all ${
+              currentMode === "grid"
+                ? "border-white bg-white/15 text-white shadow-lg ring-1 ring-white"
+                : "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+            }`}
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/20 text-white">
+              <LayoutGrid className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-white">Tiled (Auto Grid)</span>
+                {currentMode === "grid" && (
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-black shadow font-bold">
+                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-white/60 mt-0.5 leading-relaxed">
+                Shows all participants evenly in a balanced grid. Recommended for team syncs.
+              </p>
+            </div>
+          </button>
+
+          {/* 2. Spotlight */}
+          <button
+            type="button"
+            onClick={() => {
+              onSelectMode("spotlight");
+              onOpenChange(false);
+            }}
+            className={`w-full flex items-start gap-3.5 p-3 rounded-xl border text-left transition-all ${
+              currentMode === "spotlight"
+                ? "border-white bg-white/15 text-white shadow-lg ring-1 ring-white"
+                : "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+            }`}
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/20 text-white">
+              <Focus className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-white">Spotlight (Active Speaker)</span>
+                {currentMode === "spotlight" && (
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-black shadow font-bold">
+                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-white/60 mt-0.5 leading-relaxed">
+                The active speaker or pinned participant takes the main canvas. Focuses on the presenter.
+              </p>
+            </div>
+          </button>
+
+          {/* 3. Sidebar */}
+          <button
+            type="button"
+            onClick={() => {
+              onSelectMode("sidebar");
+              onOpenChange(false);
+            }}
+            className={`w-full flex items-start gap-3.5 p-3 rounded-xl border text-left transition-all ${
+              currentMode === "sidebar"
+                ? "border-white bg-white/15 text-white shadow-lg ring-1 ring-white"
+                : "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+            }`}
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/20 text-white">
+              <Columns className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-white">Sidebar (Stage & Filmstrip)</span>
+                {currentMode === "sidebar" && (
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-black shadow font-bold">
+                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-white/60 mt-0.5 leading-relaxed">
+                Active speaker is presented in main center canvas, with attendees in a vertical filmstrip.
+              </p>
+            </div>
+          </button>
+        </div>
+
+        <div className="px-5 py-2.5 border-t border-white/15 bg-white/5 flex items-center justify-between text-[11px] text-white/60">
+          <span>Synced with Markom Composite Egress</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            className="h-7 text-[11px] text-white/70 hover:text-white hover:bg-white/10"
+          >
+            Cancel
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1688,56 +2161,91 @@ function SoloOrTileCard({
   speaking,
   raised,
   isSolo,
+  virtualBg,
   className,
 }: {
   tile: { identity: string; name: string; camRef: TrackReference | null; isYou: boolean };
   speaking: boolean;
   raised: boolean;
   isSolo: boolean;
+  virtualBg?: VirtualBackgroundConfig;
   className?: string;
 }) {
+  const hasCustomBg =
+    tile.isYou &&
+    virtualBg &&
+    (virtualBg.type === "preset" || virtualBg.type === "custom") &&
+    virtualBg.url;
+  const isSlightBlur = tile.isYou && virtualBg?.type === "blur-slight";
+  const isHeavyBlur = tile.isYou && virtualBg?.type === "blur-heavy";
+
   return (
     <div
       className={cn(
-        "relative min-h-0 overflow-hidden rounded-2xl transition-all duration-200 border border-white/5 bg-[#3c4043] shadow-md flex items-center justify-center group",
-        speaking ? "border-2 border-[#8ab4f8] shadow-[#8ab4f8]/20" : "",
+        "relative min-h-0 overflow-hidden rounded-2xl transition-all duration-200 border border-white/10 bg-zinc-950 shadow-md flex items-center justify-center group",
+        speaking ? "border-2 border-white shadow-[0_0_20px_rgba(255,255,255,0.35)] ring-1 ring-white/50" : "",
         className,
       )}
     >
+      {/* Background layer if preset/custom background is applied */}
+      {hasCustomBg && (
+        <img
+          src={virtualBg?.url}
+          alt="Virtual Background"
+          className="absolute inset-0 h-full w-full object-cover z-0"
+        />
+      )}
+
       {tile.camRef ? (
-        <VideoTrack trackRef={tile.camRef} className="h-full w-full object-cover rounded-2xl" />
+        <VideoTrack
+          trackRef={tile.camRef}
+          className={cn(
+            "relative z-10 h-full w-full object-cover rounded-2xl transition-all duration-200",
+            isSlightBlur && "blur-sm",
+            isHeavyBlur && "blur-xl",
+            hasCustomBg && "mix-blend-luminosity opacity-90",
+          )}
+        />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center bg-[#3c4043]">
-          <Avatar className={cn(isSolo ? "h-28 w-28" : "h-20 w-20", "border-2 border-white/10 shadow-xl")}>
-            <AvatarFallback className={cn(isSolo ? "text-4xl" : "text-2xl", "font-semibold", getAvatarColor(tile.name))}>
-              {nameInitials(tile.name)}
-            </AvatarFallback>
-          </Avatar>
-          <p className="mt-3 text-[14px] font-medium text-white/90 truncate max-w-[80%]">{tile.name}</p>
+        <div
+          className={cn(
+            "relative z-10 flex h-full w-full flex-col items-center justify-center p-4 transition-all duration-200",
+            isSolo ? "bg-zinc-900" : "bg-zinc-950",
+          )}
+        >
+          <div className="relative">
+            <Avatar className={cn(isSolo ? "h-28 w-28 sm:h-36 sm:w-36" : "h-16 w-16 sm:h-20 sm:w-20", "shadow-xl ring-2 ring-white/20")}>
+              <AvatarFallback
+                className={cn(
+                  "font-bold text-black bg-white",
+                  isSolo ? "text-3xl sm:text-4xl" : "text-lg sm:text-xl",
+                )}
+              >
+                {nameInitials(tile.name)}
+              </AvatarFallback>
+            </Avatar>
+            {speaking && (
+              <span className="absolute -inset-1.5 rounded-full border-2 border-white animate-ping opacity-50 pointer-events-none" />
+            )}
+          </div>
         </div>
       )}
 
       {/* Hand Raised Badge */}
       {raised && (
-        <span className="absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#fbbc04] shadow-md text-sm text-[#202124] backdrop-blur">
+        <span className="absolute top-2.5 right-2.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-[#fbbc04] shadow-md text-sm text-[#202124] backdrop-blur">
           ✋
         </span>
       )}
 
-      {/* Google Meet Bottom-Left Name Badge */}
-      <div className="absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-20px)] items-center gap-1.5 rounded-full border border-white/10 bg-black/60 px-2.5 py-1 backdrop-blur-md shadow-sm text-[11px] text-white">
-        {speaking ? (
-          <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-        ) : (
-          <Mic className="h-3 w-3 shrink-0 text-white/80" />
-        )}
-        <span className="truncate font-medium">{tile.name}</span>
+      {/* Floating Name Badge */}
+      <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 rounded-lg bg-black/75 px-2.5 py-1 backdrop-blur-md border border-white/10 text-[11px] font-medium text-white shadow max-w-[80%]">
+        <span className="truncate">{tile.name}</span>
         {tile.isYou && (
           <span className="shrink-0 text-[10px] text-white/60 font-semibold">
             (you)
           </span>
         )}
-        <span className="text-white/40 text-[10px]">···</span>
       </div>
     </div>
   );
@@ -1745,11 +2253,30 @@ function SoloOrTileCard({
 
 /* ---------- Internal Invite List Component ---------- */
 
-function InviteList({ onPick }: { onPick: (uid: string) => void }) {
+function InviteList({
+  onPick,
+  currentParticipants = [],
+  ringingUserIds = {},
+}: {
+  onPick: (uid: string, name?: string) => void;
+  currentParticipants?: any[];
+  ringingUserIds?: Record<string, boolean>;
+}) {
   const { people, loading } = useDirectory();
   const { user } = useAuth();
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
+
+  // Determine which participant identities are in this room
+  const inMeetingSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of currentParticipants) {
+      if (p?.identity) s.add(String(p.identity).toLowerCase());
+      if (p?.name) s.add(String(p.name).toLowerCase());
+    }
+    return s;
+  }, [currentParticipants]);
+
   const list = (people || []).filter(
     (p: any) =>
       p.user_id &&
@@ -1761,47 +2288,78 @@ function InviteList({ onPick }: { onPick: (uid: string) => void }) {
   );
 
   return (
-    <div className="space-y-2 pt-1">
-      <div className="relative">
+    <div className="flex flex-col gap-3 h-full">
+      <div className="relative shrink-0">
         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/40" />
         <Input
-          className="h-9 pl-8 text-[12px] border-white/15 bg-black/40 text-white placeholder:text-white/40"
-          placeholder="Type a name to search employees..."
+          className="h-9 pl-8 text-[12px] border-white/20 bg-white/5 text-white placeholder:text-white/40 focus-visible:ring-primary"
+          placeholder="Type a name or email to search..."
           value={q}
           onChange={(e) => setQ(e.target.value)}
           autoFocus
         />
       </div>
-      <ScrollArea className="max-h-64">
-        <div className="space-y-1">
+      <ScrollArea className="flex-1 min-h-0 max-h-[340px]">
+        <div className="space-y-1.5 pr-1">
           {loading && list.length === 0 && (
-            <p className="py-4 text-center text-[11px] text-white/40">Loading employees...</p>
+            <p className="py-6 text-center text-[12px] text-white/40">Loading employees...</p>
           )}
           {!loading && needle && list.length === 0 && (
-            <p className="py-4 text-center text-[11px] text-white/40">No employees match "{q}"</p>
+            <p className="py-6 text-center text-[12px] text-white/40">No employees match "{q}"</p>
           )}
           {!loading && !needle && list.length === 0 && (
-            <p className="py-4 text-center text-[11px] text-white/40">No employees found</p>
+            <p className="py-6 text-center text-[12px] text-white/40">No employees found in directory</p>
           )}
-          {list.map((p: any) => (
-            <button
-              key={p.user_id}
-              type="button"
-              onClick={() => onPick(p.user_id)}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] hover:bg-white/10 text-white transition-colors"
-            >
-              <Avatar className="h-7 w-7 shrink-0">
-                <AvatarFallback className="text-[10px] font-semibold bg-[#1a73e8] text-white">
-                  {nameInitials(p.full_name || "")}
-                </AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <div className="font-medium truncate">{p.full_name || "Unknown"}</div>
-                {p.designation && <div className="text-[10px] text-white/50 truncate">{p.designation}</div>}
+          {list.map((p: any) => {
+            const uid = String(p.user_id).toLowerCase();
+            const fullName = (p.full_name || "").toLowerCase();
+            const email = (p.email || "").toLowerCase();
+            const isAlreadyIn = inMeetingSet.has(uid) || (fullName && inMeetingSet.has(fullName)) || (email && inMeetingSet.has(email));
+            const isRinging = !!ringingUserIds[p.user_id];
+
+            return (
+              <div
+                key={p.user_id}
+                className="flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 bg-white/[0.04] hover:bg-white/[0.08] text-white border border-white/10 transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <Avatar className="h-8 w-8 shrink-0">
+                    <AvatarFallback className="text-[11px] font-bold bg-white text-black">
+                      {nameInitials(p.full_name || "")}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-[12px] truncate">{p.full_name || "Unknown"}</div>
+                    {p.designation ? (
+                      <div className="text-[10px] text-white/50 truncate">{p.designation}</div>
+                    ) : (
+                      p.email && <div className="text-[10px] text-white/40 truncate">{p.email}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="shrink-0">
+                  {isAlreadyIn ? (
+                    <span className="inline-flex items-center text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                      In meeting
+                    </span>
+                  ) : isRinging ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full animate-pulse">
+                      <PhoneCall className="h-2.5 w-2.5" /> Ringing…
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      className="h-7 px-3 text-[11px] font-semibold bg-white hover:bg-white/90 text-black rounded-full gap-1 shadow-sm transition-transform active:scale-95"
+                      onClick={() => onPick(p.user_id, p.full_name)}
+                    >
+                      <PhoneCall className="h-3 w-3" /> Ring
+                    </Button>
+                  )}
+                </div>
               </div>
-              {p.email && <span className="shrink-0 text-[10px] text-white/40 truncate max-w-[120px]">{p.email}</span>}
-            </button>
-          ))}
+            );
+          })}
         </div>
       </ScrollArea>
     </div>

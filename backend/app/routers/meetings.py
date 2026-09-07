@@ -760,8 +760,28 @@ async def delete_meeting(
     mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
     if not mt:
         raise HTTPException(status_code=404, detail="Meeting not found")
-    if mt.created_by != user["user_id"]:
-        raise HTTPException(status_code=403, detail="Only the host can delete this meeting")
+
+    uid = user["user_id"]
+    is_admin_mgr = any(r in ("admin", "manager") for r in user.get("roles", [])) or user.get("role") in ("admin", "manager")
+
+    if mt.created_by != uid and not is_admin_mgr:
+        # If attendee, remove attendee entry so it leaves their history/calendar view
+        att = (
+            await db.execute(
+                select(MeetingAttendee).where(
+                    MeetingAttendee.meeting_id == meeting_id,
+                    MeetingAttendee.user_id == uid,
+                )
+            )
+        ).scalars().first()
+        if att:
+            await db.delete(att)
+            await db.commit()
+            await event_bus.broadcast("meetings", "update", str(meeting_id) or "")
+            await invalidate_table("meetings", uid, str(meeting_id))
+            return {"ok": True, "removed": True}
+        raise HTTPException(status_code=403, detail="Only the host or admin can delete this meeting")
+
     from app.models.workplace import MeetingKnock
 
     for att in (
@@ -779,7 +799,7 @@ async def delete_meeting(
     await db.delete(mt)
     await db.commit()
     await event_bus.broadcast("meetings", "delete", str(meeting_id) or "")
-    await invalidate_table("meetings", user["user_id"], str(meeting_id))
+    await invalidate_table("meetings", uid, str(meeting_id))
     return {"ok": True}
 
 

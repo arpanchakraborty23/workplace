@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import { type Room } from "livekit-client";
+import { Track, type Room, type LocalAudioTrack } from "livekit-client";
+import { isKrispNoiseFilterSupported, KrispNoiseFilter } from "@livekit/krisp-noise-filter";
 import {
   Mic,
   Volume2,
@@ -55,6 +56,7 @@ export interface AudioSettingsState {
   noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
+  enhancedNoiseCancellation: boolean;
 }
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettingsState = {
@@ -62,7 +64,50 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettingsState = {
   noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: true,
+  enhancedNoiseCancellation: true,
 };
+
+let activeKrispProcessor: any = null;
+
+export async function applyAudioSettingsToRoom(
+  room?: Room | null,
+  settings?: AudioSettingsState
+) {
+  if (!room || !settings) return;
+  try {
+    const pub = room.localParticipant?.getTrackPublication(Track.Source.Microphone);
+    const audioTrack = pub?.track as LocalAudioTrack | undefined;
+    if (!audioTrack) return;
+
+    // Apply native WebRTC media constraints
+    try {
+      const mst = audioTrack.mediaStreamTrack;
+      if (mst && mst.applyConstraints) {
+        await mst.applyConstraints({
+          noiseSuppression: settings.noiseSuppression,
+          echoCancellation: settings.echoCancellation,
+          autoGainControl: settings.autoGainControl,
+        });
+      }
+    } catch {}
+
+    // Apply Krisp AI noise filter processor
+    if (typeof window !== "undefined" && isKrispNoiseFilterSupported()) {
+      if (settings.enhancedNoiseCancellation) {
+        if (!activeKrispProcessor) {
+          activeKrispProcessor = KrispNoiseFilter();
+          await audioTrack.setProcessor(activeKrispProcessor);
+        } else if (typeof activeKrispProcessor.setEnabled === "function") {
+          await activeKrispProcessor.setEnabled(true);
+        }
+      } else if (activeKrispProcessor && typeof activeKrispProcessor.setEnabled === "function") {
+        await activeKrispProcessor.setEnabled(false);
+      }
+    }
+  } catch (err) {
+    console.warn("Could not apply audio settings to room track:", err);
+  }
+}
 
 export function loadSavedAudioSettings(): AudioSettingsState {
   try {
@@ -70,11 +115,13 @@ export function loadSavedAudioSettings(): AudioSettingsState {
     const ns = localStorage.getItem("mk_noise_suppression") !== "false";
     const ec = localStorage.getItem("mk_echo_cancellation") !== "false";
     const agc = localStorage.getItem("mk_auto_gain") !== "false";
+    const enc = localStorage.getItem("mk_enhanced_noise") !== "false";
     return {
       preset: savedPreset,
       noiseSuppression: ns,
       echoCancellation: ec,
       autoGainControl: agc,
+      enhancedNoiseCancellation: enc,
     };
   } catch {
     return DEFAULT_AUDIO_SETTINGS;
@@ -87,6 +134,7 @@ export function saveAudioSettings(settings: AudioSettingsState) {
     localStorage.setItem("mk_noise_suppression", String(settings.noiseSuppression));
     localStorage.setItem("mk_echo_cancellation", String(settings.echoCancellation));
     localStorage.setItem("mk_auto_gain", String(settings.autoGainControl));
+    localStorage.setItem("mk_enhanced_noise", String(settings.enhancedNoiseCancellation));
   } catch {}
 }
 
@@ -420,11 +468,11 @@ export function AudioDeviceSettingsModal({
   const applyPreset = (preset: "voice" | "studio" | "aggressive") => {
     let next: AudioSettingsState;
     if (preset === "voice") {
-      next = { preset: "voice", noiseSuppression: true, echoCancellation: true, autoGainControl: true };
+      next = { preset: "voice", noiseSuppression: true, echoCancellation: true, autoGainControl: true, enhancedNoiseCancellation: false };
     } else if (preset === "studio") {
-      next = { preset: "studio", noiseSuppression: false, echoCancellation: false, autoGainControl: false };
+      next = { preset: "studio", noiseSuppression: false, echoCancellation: false, autoGainControl: false, enhancedNoiseCancellation: false };
     } else {
-      next = { preset: "aggressive", noiseSuppression: true, echoCancellation: true, autoGainControl: true };
+      next = { preset: "aggressive", noiseSuppression: true, echoCancellation: true, autoGainControl: true, enhancedNoiseCancellation: true };
     }
     setSettings(next);
     saveAudioSettings(next);
@@ -611,15 +659,40 @@ export function AudioDeviceSettingsModal({
               </div>
 
               {/* Individual Noise Suppression switches */}
-              <div className="space-y-2 rounded-lg border border-border/50 bg-muted/20 p-2.5">
+              <div className="space-y-2.5 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3">
+                <div className="flex items-center justify-between pb-1 border-b border-white/5">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-cyan-400" />
+                    <div>
+                      <div className="text-[12px] font-semibold text-white flex items-center gap-1.5">
+                        AI Noise Cancellation
+                        <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-mono text-cyan-300 border border-cyan-500/30">
+                          Krisp DSP
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-white/60">LiveKit neural noise cancellation removes background voices and fans</div>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={settings.enhancedNoiseCancellation}
+                    onCheckedChange={(checked) => {
+                      updateSetting("enhancedNoiseCancellation", checked);
+                      void applyAudioSettingsToRoom(room, { ...settings, enhancedNoiseCancellation: checked });
+                    }}
+                  />
+                </div>
+
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className="text-[12px] font-medium">Noise Suppression</div>
-                    <div className="text-[10px] text-muted-foreground">Filters out ambient room noises and typing</div>
+                    <div className="text-[12px] font-medium">WebRTC Noise Suppression</div>
+                    <div className="text-[10px] text-muted-foreground">Filters out ambient room noise and keyboard typing</div>
                   </div>
                   <Switch
                     checked={settings.noiseSuppression}
-                    onCheckedChange={(checked) => updateSetting("noiseSuppression", checked)}
+                    onCheckedChange={(checked) => {
+                      updateSetting("noiseSuppression", checked);
+                      void applyAudioSettingsToRoom(room, { ...settings, noiseSuppression: checked });
+                    }}
                   />
                 </div>
                 <div className="flex items-center justify-between">
@@ -909,7 +982,7 @@ export function AudioDeviceSettingsModal({
   );
 }
 
-/** Quick popover right next to Mic button */
+/** Quick popover right next to Mic button - Distinct standout theme */
 export function QuickMicPopover({
   room,
   children,
@@ -923,6 +996,10 @@ export function QuickMicPopover({
   const [activeMic, setActiveMic] = useState<string>("");
   const [settings, setSettings] = useState<AudioSettingsState>(loadSavedAudioSettings);
   const [open, setOpen] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const animFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -942,6 +1019,73 @@ export function QuickMicPopover({
     setSettings(loadSavedAudioSettings());
   }, [open]);
 
+  // Live mic meter for QuickMicPopover
+  useEffect(() => {
+    if (!open) {
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+        void audioContextRef.current.close();
+        audioContextRef.current = null;
+      }
+      return;
+    }
+
+    let active = true;
+    let stream: MediaStream | null = null;
+
+    const setupMeter = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: activeMic ? { exact: activeMic } : undefined,
+            noiseSuppression: settings.noiseSuppression,
+            echoCancellation: settings.echoCancellation,
+            autoGainControl: settings.autoGainControl,
+          },
+        });
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AudioCtx();
+        audioContextRef.current = ctx;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        const source = ctx.createMediaStreamSource(stream);
+        source.connect(analyser);
+
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const loop = () => {
+          if (!active) return;
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const avg = sum / data.length;
+          setMicLevel(Math.min(100, Math.round((avg / 128) * 100)));
+          animFrameRef.current = requestAnimationFrame(loop);
+        };
+        loop();
+      } catch {
+        setMicLevel(0);
+      }
+    };
+
+    void setupMeter();
+
+    return () => {
+      active = false;
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+        void audioContextRef.current.close();
+        audioContextRef.current = null;
+      }
+    };
+  }, [open, activeMic, settings]);
+
   const selectMic = async (deviceId: string) => {
     setActiveMic(deviceId);
     localStorage.setItem("mk_mic_device", deviceId);
@@ -956,6 +1100,18 @@ export function QuickMicPopover({
     setOpen(false);
   };
 
+  const toggleNoiseCancellation = (checked: boolean) => {
+    const next: AudioSettingsState = {
+      ...settings,
+      enhancedNoiseCancellation: checked,
+      noiseSuppression: checked || settings.noiseSuppression,
+    };
+    setSettings(next);
+    saveAudioSettings(next);
+    void applyAudioSettingsToRoom(room, next);
+    toast.success(checked ? "Krisp AI Noise Cancellation enabled" : "Noise Cancellation disabled");
+  };
+
   const setPreset = (preset: "voice" | "studio" | "aggressive") => {
     const next: AudioSettingsState = {
       ...settings,
@@ -963,9 +1119,11 @@ export function QuickMicPopover({
       noiseSuppression: preset !== "studio",
       echoCancellation: preset !== "studio",
       autoGainControl: preset !== "studio",
+      enhancedNoiseCancellation: preset === "aggressive" || (preset === "voice" && settings.enhancedNoiseCancellation),
     };
     setSettings(next);
     saveAudioSettings(next);
+    void applyAudioSettingsToRoom(room, next);
     toast.success(`Preset: ${preset.toUpperCase()}`);
   };
 
@@ -975,67 +1133,124 @@ export function QuickMicPopover({
       <PopoverContent
         side="top"
         align="center"
-        className="w-64 p-2 bg-card text-card-foreground border-border/80 shadow-2xl space-y-2 z-[90]"
+        className="w-80 p-3.5 bg-[hsl(240_5%_9%)] text-white border border-white/15 rounded-xl shadow-2xl space-y-3 z-[90] font-sans"
       >
-        <div className="flex items-center justify-between border-b border-border/50 pb-1.5 px-1">
-          <span className="text-[11px] font-semibold flex items-center gap-1.5 text-foreground">
-            <Mic className="h-3.5 w-3.5 text-primary" /> Select Microphone
-          </span>
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/10 pb-2 px-0.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/20 border border-primary/30 text-primary">
+              <Mic className="h-3.5 w-3.5" />
+            </div>
+            <span className="text-[12px] font-semibold text-white tracking-wide">
+              Microphone &amp; Sound
+            </span>
+          </div>
           <Button
             variant="ghost"
             size="sm"
-            className="h-5 px-1 text-[10px] text-muted-foreground hover:text-foreground"
+            className="h-6 px-2 text-[10px] text-white/60 hover:text-white hover:bg-white/10 rounded-md transition-colors"
             onClick={() => {
               setOpen(false);
               onOpenSettings();
             }}
           >
-            All settings
+            Full settings
           </Button>
         </div>
 
-        <div className="max-h-36 overflow-y-auto space-y-0.5">
-          {mics.map((m) => {
-            const isSelected = m.deviceId === activeMic;
-            return (
-              <button
-                key={m.deviceId}
-                type="button"
-                onClick={() => selectMic(m.deviceId)}
-                className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[11px] transition-colors ${
-                  isSelected
-                    ? "bg-primary/15 text-primary font-medium"
-                    : "hover:bg-muted text-foreground/85"
-                }`}
-              >
-                <span className="truncate mr-2">
-                  {m.label || `Microphone ${m.deviceId.slice(0, 5)}`}
-                </span>
-                {isSelected && <Check className="h-3 w-3 shrink-0 text-primary" />}
-              </button>
-            );
-          })}
-          {mics.length === 0 && (
-            <p className="p-2 text-center text-[10px] text-muted-foreground">
-              No microphones detected
-            </p>
-          )}
+        {/* Microphone device selection list */}
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold text-white/50 uppercase tracking-wider px-0.5">
+            Active Mic ({mics.length})
+          </div>
+          <div className="max-h-36 overflow-y-auto space-y-1 pr-1 scrollbar-thin">
+            {mics.map((m) => {
+              const isSelected = m.deviceId === activeMic;
+              return (
+                <button
+                  key={m.deviceId}
+                  type="button"
+                  onClick={() => selectMic(m.deviceId)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-all ${
+                    isSelected
+                      ? "bg-primary/20 border border-primary/40 text-white font-medium shadow-sm"
+                      : "border border-transparent hover:bg-white/8 text-white/70 hover:text-white"
+                  }`}
+                >
+                  <span className="truncate mr-2">
+                    {m.label || `Microphone ${m.deviceId.slice(0, 5)}`}
+                  </span>
+                  {isSelected && (
+                    <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary text-white shadow">
+                      <Check className="h-2.5 w-2.5 stroke-[3]" />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+            {mics.length === 0 && (
+              <p className="p-2 text-center text-[10px] text-white/50">
+                No microphones detected
+              </p>
+            )}
+          </div>
         </div>
 
-        <div className="border-t border-border/50 pt-1.5">
-          <div className="text-[10px] font-medium text-muted-foreground mb-1 px-1">
-            Audio Preset
+        {/* Live Input Level VU Meter */}
+        <div className="space-y-1 px-0.5">
+          <div className="flex items-center justify-between text-[10px] text-white/50">
+            <span>Input volume</span>
+            <span className="font-mono text-white/80">{micLevel}%</span>
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10 border border-white/5">
+            <div
+              className="h-full rounded-full transition-all duration-75"
+              style={{
+                width: `${micLevel}%`,
+                backgroundColor:
+                  micLevel > 75 ? "#f43f5e" : micLevel > 40 ? "hsl(234 55% 60%)" : "#10b981",
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Noise Cancellation Krisp Toggle */}
+        <div className="flex items-center justify-between rounded-lg bg-white/5 border border-white/10 p-2.5 shadow-sm">
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/15 border border-primary/25 text-primary">
+              <Sparkles className="h-3.5 w-3.5" />
+            </div>
+            <div>
+              <div className="text-[11px] font-semibold text-white flex items-center gap-1.5">
+                Noise Cancellation
+                <span className="rounded bg-primary/20 px-1 py-0.2 text-[9px] font-mono text-primary border border-primary/30">
+                  Krisp AI
+                </span>
+              </div>
+              <div className="text-[9px] text-white/50">Removes barking, typing &amp; voices</div>
+            </div>
+          </div>
+          <Switch
+            checked={settings.enhancedNoiseCancellation}
+            onCheckedChange={toggleNoiseCancellation}
+          />
+        </div>
+
+        {/* Audio Presets */}
+        <div className="pt-0.5">
+          <div className="text-[10px] font-medium text-white/50 mb-1.5 px-0.5">
+            Audio Tuning Mode
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
             {(["voice", "studio", "aggressive"] as const).map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => setPreset(p)}
-                className={`rounded px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                className={`rounded-lg py-1 px-1 text-[10px] font-medium transition-all ${
                   settings.preset === p
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    ? "bg-primary/80 text-white shadow-md border border-primary/50"
+                    : "bg-white/5 border border-white/10 text-white/60 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 {p === "voice" ? "Standard" : p === "studio" ? "Studio" : "Anti-Noise"}

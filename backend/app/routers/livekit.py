@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -100,6 +100,11 @@ class RecordingStartRequest(BaseModel):
 class RecordingStopRequest(BaseModel):
     egress_id: str
     room_name: str | None = None
+
+
+class RecordingLayoutUpdateRequest(BaseModel):
+    egress_id: str
+    layout: str = "grid"
 
 
 def _lk_creds() -> tuple[str, str, str]:
@@ -256,6 +261,30 @@ async def stop_recording(
     except Exception:
         pass
     return {"status": getattr(info, "status", ""), "url": url, "stored_path": stored_path}
+
+
+@router.post("/recording/layout")
+async def update_recording_layout(
+    payload: RecordingLayoutUpdateRequest,
+    user=Depends(get_current_user),
+):
+    lk_api, lkapi = await _lkapi()
+    try:
+        req = lk_api.UpdateLayoutRequest(
+            egress_id=payload.egress_id,
+            layout=payload.layout or "grid",
+        )
+        info = await lkapi.egress.update_layout(req)
+        return {
+            "status": "ok",
+            "egress_id": payload.egress_id,
+            "layout": payload.layout,
+            "egress_status": getattr(info, "status", ""),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to update layout: {e}")
+    finally:
+        await lkapi.aclose()
 
 
 # ---- Guest ask-to-join lobby — public endpoints (no auth) ----
@@ -425,7 +454,7 @@ async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
     # Lazy expiry of stale pending knocks
     if (
         k.status == "pending"
-        and (datetime.utcnow() - k.created_at.replace(tzinfo=None)).total_seconds() > KNOCK_TTL_SEC
+        and (datetime.now(timezone.utc) - k.created_at.replace(tzinfo=timezone.utc)).total_seconds() > KNOCK_TTL_SEC
     ):
         k.status = "expired"
         await db.commit()
