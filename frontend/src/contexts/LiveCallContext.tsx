@@ -106,6 +106,7 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
             connect
             audio
             video
+            options={{ adaptiveStream: true, dynacast: true }}
             onDisconnected={leave}
             className="h-full w-full"
             style={{ height: "100%", width: "100%" }}

@@ -10,7 +10,7 @@ import {
 } from "@livekit/components-react";
 import type { TrackReference } from "@livekit/components-react";
 import { playMeetingAdminTone } from "@/hooks/use-notification-sound";
-import { Track, RoomEvent } from "livekit-client";
+import { Track, RoomEvent, VideoQuality } from "livekit-client";
 import {
   Mic,
   MicOff,
@@ -79,7 +79,10 @@ import {
   QuickMicPopover,
   loadSavedAudioSettings,
   loadSavedMeetingOptions,
+  saveMeetingOptions,
   applyAudioSettingsToRoom,
+  loadSavedDataSaver,
+  fetchDataSaver,
   type AudioSettingsState,
   type MeetingOptionsState,
 } from "./AudioDeviceSettings";
@@ -355,6 +358,9 @@ export default function MeetingRoom({
   // ---- Virtual Background State ----
   const [virtualBg, setVirtualBg] = useState<VirtualBackgroundConfig>(loadSavedVirtualBackground);
   const [bgModalOpen, setBgModalOpen] = useState(false);
+  const [meetingOpts, setMeetingOpts] = useState<MeetingOptionsState>(loadSavedMeetingOptions);
+  const [dataSaver, setDataSaver] = useState<boolean>(() => loadSavedDataSaver());
+  const [presentationFit, setPresentationFit] = useState<"contain" | "cover">("contain");
 
   // Apply saved audio DSP settings (Noise Cancellation, echo, AGC) when connected to room
   useEffect(() => {
@@ -363,13 +369,58 @@ export default function MeetingRoom({
     }
   }, [room]);
 
+  // Sync Data Saver from backend (service-isolated) with localStorage fallback
+  useEffect(() => {
+    void fetchDataSaver().then((remote) => {
+      if (remote !== null) {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        setDataSaver((prev) => {
+          if (prev !== remote) {
+            try { localStorage.setItem("mk_data_saver", String(remote)); } catch {}
+            return remote;
+          }
+          return prev;
+        });
+      }
+    });
+  }, []);
+
+  // Apply Data Saver to LiveKit: cap remote video quality to LOW / restore HIGH
+  useEffect(() => {
+    if (!room) return;
+    const quality = dataSaver ? VideoQuality.LOW : VideoQuality.HIGH;
+    try {
+      room.remoteParticipants.forEach((p) => {
+        p.videoTrackPublications.forEach((pub) => {
+          const anyPub = pub as unknown as { setVideoQuality?: (q: VideoQuality) => void };
+          if (typeof anyPub.setVideoQuality === "function") {
+            anyPub.setVideoQuality(quality);
+          }
+        });
+      });
+    } catch {}
+  }, [room, dataSaver]);
+
+  // Keep future TrackSubscribed publications at Data Saver quality
+  useEffect(() => {
+    if (!room) return;
+    const onSub = (_track: unknown, pub: unknown) => {
+      try {
+        const anyPub = pub as unknown as { setVideoQuality?: (q: VideoQuality) => void };
+        if (typeof anyPub.setVideoQuality === "function") {
+          anyPub.setVideoQuality(dataSaver ? VideoQuality.LOW : VideoQuality.HIGH);
+        }
+      } catch {}
+    };
+    room.on(RoomEvent.TrackSubscribed, onSub as unknown as () => void);
+    return () => { room.off(RoomEvent.TrackSubscribed, onSub as unknown as () => void); };
+  }, [room, dataSaver]);
+
   // ---- Server-Side Egress Recording ----
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [egressId, setEgressId] = useState<string | null>(null);
   const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [meetingOpts, setMeetingOpts] = useState<MeetingOptionsState>(loadSavedMeetingOptions);
-  const [presentationFit, setPresentationFit] = useState<"contain" | "cover">("contain");
 
   // Cleanup timer on unmount
   useEffect(() => {
@@ -565,6 +616,18 @@ export default function MeetingRoom({
         } else if (data?.type === "meeting_title_update" && data.title) {
           setMeetingTitle(data.title);
           try { localStorage.setItem(`mk_meeting_title_${roomName}`, data.title); } catch {}
+        } else if (data?.type === "meeting_options_update" && data.options) {
+          // Host broadcasted options (whoCanShare etc.) — apply locally, host is source of truth
+          setMeetingOpts((prev) => {
+            const merged = { ...prev, ...data.options };
+            try { saveMeetingOptions(merged); } catch {}
+            return merged;
+          });
+          if (data.options.whoCanShare) {
+            toast.info(
+              data.options.whoCanShare === "host" ? "Host restricted screen sharing to host only" : "Anyone can share screen now",
+            );
+          }
         }
       } catch {}
     };
@@ -714,6 +777,12 @@ export default function MeetingRoom({
   };
 
   const toggleScreenShare = async () => {
+    // Default: anyone can share (meetingOpts.whoCanShare === "everyone").
+    // If host restricted to host-only, block guests / non-hosts.
+    if (meetingOpts.whoCanShare === "host" && !isHost) {
+      toast.error("Screen sharing is restricted to the host");
+      return;
+    }
     try {
       await screenToggle.toggle();
     } catch (e: any) {
@@ -813,7 +882,7 @@ export default function MeetingRoom({
   }, [chatMsgs, chatSearch]);
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden bg-[#202124] text-white font-sans select-none flex-col">
+    <div className="relative flex h-full w-full overflow-hidden bg-background text-foreground font-sans select-none flex-col">
       {/* CSS Animation for Google Meet floating reactions */}
 
       {/* Remote audio playback */}
@@ -825,9 +894,9 @@ export default function MeetingRoom({
 
 
 
-      {/* Floating Guest Knock Admission Banner (Top Center - Highly Visible) */}
+      {/* Floating Guest Knock Admission Banner (docked below header, not over grid) */}
       {isHost && knocks.length > 0 && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 min-w-[340px] max-w-md rounded-2xl bg-black border border-white/20 p-4 shadow-2xl animate-in slide-in-from-top-4 duration-300">
+        <div className="absolute top-[60px] left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 min-w-[340px] max-w-md rounded-2xl bg-black border border-white/20 p-4 shadow-2xl animate-in slide-in-from-top-4 duration-300">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
@@ -873,7 +942,7 @@ export default function MeetingRoom({
         </div>
       )}
 
-      {/* RAISED HAND NOTIFICATION (Top Left - below header) */}
+      {/* RAISED HAND NOTIFICATION (below docked header) */}
       {(() => {
         const othersRaised = Object.entries(raisedHands)
           .filter(([id, raised]) => raised && id !== (localParticipant?.identity || "me"))
@@ -883,7 +952,7 @@ export default function MeetingRoom({
           });
         if (othersRaised.length === 0) return null;
         return (
-          <div className="absolute top-14 left-4 z-30 flex items-center gap-2 rounded-full bg-[#fbbc04]/20 border border-[#fbbc04]/40 px-3 py-1.5 shadow-lg animate-in slide-in-from-top-2 duration-200">
+          <div className="absolute top-[60px] left-4 z-30 flex items-center gap-2 rounded-full bg-[#fbbc04]/20 border border-[#fbbc04]/40 px-3 py-1.5 shadow-lg animate-in slide-in-from-top-2 duration-200">
             <span className="text-sm">✋</span>
             <span className="text-[11px] font-semibold text-[#fbbc04]">
               {othersRaised.length === 1
@@ -894,117 +963,120 @@ export default function MeetingRoom({
         );
       })()}
 
-      {/* TOP HEADER: Back arrow, Title with chevron/edit, Room Code + Copy, Duration Timer */}
-      <div className="absolute top-3 left-4 z-30 flex items-center gap-2.5 pointer-events-auto">
-        <button
-          type="button"
-          onClick={onLeave}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#3c4043] hover:bg-[#474b4f] text-white border border-white/10 shadow transition-colors"
-          title="Leave meeting"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </button>
-
-        {/* Title with dropdown / inline edit */}
-        <Popover
-          open={isEditingTitle}
-          onOpenChange={(open) => {
-            setIsEditingTitle(open);
-            if (open) setTitleDraft(meetingTitle);
-          }}
-        >
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#28292c]/90 hover:bg-[#3c4043] border border-white/10 backdrop-blur-md text-white transition-colors group cursor-pointer"
-              title="Click to rename meeting"
-            >
-              <span className="text-[13px] font-semibold tracking-tight max-w-[180px] sm:max-w-xs truncate">
-                {meetingTitle}
-              </span>
-              <Pencil className="h-3 w-3 text-white/40 group-hover:text-white/80 transition-colors shrink-0" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-72 p-3 bg-[#28292c] border-white/10 text-white shadow-2xl">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-semibold text-white/90">Meeting Title</label>
-                <span className="text-[10px] text-white/40">Enter to save</span>
-              </div>
-              <Input
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && saveTitle()}
-                className="h-8 text-[12px] bg-[#202124] border-white/15 text-white placeholder:text-white/40"
-                placeholder="e.g. Sprint Planning, Standup…"
-                autoFocus
-              />
-              <div className="flex justify-end gap-2 pt-1">
-                <Button size="sm" variant="ghost" className="h-7 text-[11px] text-white/70 hover:text-white hover:bg-white/10" onClick={() => setIsEditingTitle(false)}>
-                  Cancel
-                </Button>
-                <Button size="sm" className="h-7 text-[11px] bg-white hover:bg-white/90 text-black font-semibold" onClick={saveTitle}>
-                  Save
-                </Button>
-              </div>
-            </div>
-          </PopoverContent>
-        </Popover>
-
-        {/* Quick Add People button in top bar */}
-        <button
-          type="button"
-          onClick={() => setInviteOpen(true)}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-medium transition-colors cursor-pointer shadow-sm"
-          title="Add employee to meeting"
-        >
-          <UserPlus className="h-3 w-3" />
-          <span className="hidden sm:inline">Add people</span>
-        </button>
-
-        {/* Room code — click to copy join link */}
-        <button
-          type="button"
-          onClick={copyInviteLink}
-          className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#28292c]/70 hover:bg-[#3c4043] border border-white/10 backdrop-blur-md text-[10px] font-mono text-white/50 hover:text-white/80 transition-colors"
-          title="Click to copy joining link"
-        >
-          <LinkIcon className="h-2.5 w-2.5" />
-          <span className="max-w-[80px] truncate">{roomName}</span>
-        </button>
-
-        {/* Live Duration Timer Badge */}
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#28292c]/80 border border-white/10 backdrop-blur-md text-[11px] font-medium text-white/80 tabular-nums">
-          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>{callDuration}</span>
-        </div>
-      </div>
-
-      {/* TOP STATUS BAR: REC indicator & Fullscreen */}
-      <div className="absolute top-3 right-4 z-30 flex items-center gap-2 pointer-events-auto">
-        {isRecording && (
-          <span className="flex items-center gap-1.5 rounded-full border border-destructive/40 bg-destructive/20 px-3 py-1 text-[11px] font-semibold text-destructive backdrop-blur-md shadow-lg">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-destructive" /> REC {recDuration}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={toggleFullscreen}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#3c4043] hover:bg-[#474b4f] text-white border border-white/10 shadow transition-colors"
-          title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-        >
-          {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        </button>
-        {onMinimize && (
+      {/* TOP HEADER BAR — dashboard palette so it never overlaps the video grid and matches app theme */}
+      <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
+        {/* Left cluster: back, title, add people, room code, timer */}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             type="button"
-            onClick={onMinimize}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#3c4043] hover:bg-[#474b4f] text-white border border-white/10 shadow transition-colors"
-            title="Minimize to widget"
+            onClick={onLeave}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted hover:bg-muted/80 text-foreground border border-border shadow-sm transition-colors"
+            title="Leave meeting"
           >
-            <Pin className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-4 w-4" />
           </button>
-        )}
+
+          {/* Title with dropdown / inline edit */}
+          <Popover
+            open={isEditingTitle}
+            onOpenChange={(open) => {
+              setIsEditingTitle(open);
+              if (open) setTitleDraft(meetingTitle);
+            }}
+          >
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1.5 px-3 py-1 rounded-full bg-muted hover:bg-muted/80 border border-border text-foreground transition-colors group cursor-pointer"
+                title="Click to rename meeting"
+              >
+                <span className="text-[13px] font-semibold tracking-tight max-w-[150px] sm:max-w-[220px] lg:max-w-xs truncate">
+                  {meetingTitle}
+                </span>
+                <Pencil className="h-3 w-3 text-muted-foreground group-hover:text-foreground transition-colors shrink-0" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="w-72 p-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold">Meeting Title</label>
+                  <span className="text-[10px] text-muted-foreground">Enter to save</span>
+                </div>
+                <Input
+                  value={titleDraft}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && saveTitle()}
+                  className="h-8 text-[12px]"
+                  placeholder="e.g. Sprint Planning, Standup…"
+                  autoFocus
+                />
+                <div className="flex justify-end gap-2 pt-1">
+                  <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => setIsEditingTitle(false)}>
+                    Cancel
+                  </Button>
+                  <Button size="sm" className="h-7 text-[11px]" onClick={saveTitle}>
+                    Save
+                  </Button>
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          {/* Quick Add People button in top bar */}
+          <button
+            type="button"
+            onClick={() => setInviteOpen(true)}
+            className="flex shrink-0 items-center gap-1.5 px-3 py-1 rounded-full bg-secondary hover:bg-secondary/80 border border-border text-secondary-foreground text-[11px] font-medium transition-colors cursor-pointer shadow-sm"
+            title="Add employee to meeting"
+          >
+            <UserPlus className="h-3 w-3" />
+            <span className="hidden sm:inline">Add people</span>
+          </button>
+
+          {/* Room code — click to copy join link */}
+          <button
+            type="button"
+            onClick={copyInviteLink}
+            className="hidden sm:flex shrink-0 items-center gap-1 px-2 py-1 rounded-full bg-muted hover:bg-muted/80 border border-border text-[10px] font-mono text-muted-foreground hover:text-foreground transition-colors"
+            title="Click to copy joining link"
+          >
+            <LinkIcon className="h-2.5 w-2.5" />
+            <span className="max-w-[80px] truncate">{roomName}</span>
+          </button>
+
+          {/* Live Duration Timer Badge */}
+          <div className="flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-full bg-muted border border-border text-[11px] font-medium text-muted-foreground tabular-nums">
+            <span className="h-2 w-2 rounded-full bg-success animate-pulse" />
+            <span>{callDuration}</span>
+          </div>
+        </div>
+
+        {/* Right cluster: REC, fullscreen, minimize */}
+        <div className="flex shrink-0 items-center gap-2">
+          {isRecording && (
+            <span className="flex items-center gap-1.5 rounded-full border border-destructive/40 bg-destructive/10 px-3 py-1 text-[11px] font-semibold text-destructive shadow-sm">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-destructive" /> REC {recDuration}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-muted hover:bg-muted/80 text-foreground border border-border shadow-sm transition-colors"
+            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+          >
+            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+          {onMinimize && (
+            <button
+              type="button"
+              onClick={onMinimize}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-muted hover:bg-muted/80 text-foreground border border-border shadow-sm transition-colors"
+              title="Minimize to widget"
+            >
+              <Pin className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* MAIN VIEW: VIDEO STAGE + RIGHT SIDEBAR */}
@@ -1086,7 +1158,14 @@ export default function MeetingRoom({
             </div>
           ) : isSolo ? (
             /* Google Meet Solo Stage: Clean Rounded Card matching Screenshot 3 with Virtual Background */
-            <div className="relative w-full h-full max-w-6xl max-h-[86vh] rounded-3xl overflow-hidden border border-white/10 bg-gradient-to-b from-[#242724] to-[#1a1c1a] flex items-center justify-center shadow-2xl">
+            <div
+              className={cn(
+                "relative w-full h-full max-w-6xl max-h-[86vh] rounded-3xl overflow-hidden border bg-gradient-to-b from-[#242724] to-[#1a1c1a] flex items-center justify-center shadow-2xl",
+                raisedHands[tiles[0]?.identity]
+                  ? "border-[#fbbc04] ring-2 ring-[#fbbc04]/50 shadow-[0_0_28px_rgba(251,188,4,0.55)]"
+                  : "border-white/10",
+              )}
+            >
               {/* Virtual Background image layer if preset or custom */}
               {tiles[0]?.isYou &&
                 virtualBg &&
@@ -1139,6 +1218,22 @@ export default function MeetingRoom({
                   <MicOff className="h-4 w-4 text-rose-400" />
                 )}
               </div>
+
+              {/* Hand raised highlight for solo tile */}
+              {raisedHands[tiles[0]?.identity] && (
+                <>
+                  <div className="pointer-events-none absolute inset-0 z-10 rounded-3xl bg-[#fbbc04]/[0.07] ring-1 ring-[#fbbc04]/30" />
+                  <span className="absolute left-5 top-5 z-20 flex items-center gap-1.5 rounded-full bg-[#fbbc04] px-3 py-1.5 text-[12px] font-bold leading-none text-[#202124] shadow-lg">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#202124]/10">
+                      <Hand className="h-3.5 w-3.5" />
+                    </span>
+                    Hand raised
+                  </span>
+                  <span className="absolute right-16 top-5 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-[#fbbc04] text-[16px] leading-none text-[#202124] shadow-xl ring-2 ring-white/30 animate-bounce">
+                    ✋
+                  </span>
+                </>
+              )}
 
               {/* Floating Solo Helper Banner: Add People / Copy Link */}
               <div className="absolute top-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full border border-white/10 bg-black/60 px-3.5 py-1.5 backdrop-blur-md shadow-xl text-[12px] text-white/90">
@@ -1972,7 +2067,17 @@ export default function MeetingRoom({
         onRecordingSettingsChanged={() => {}}
         onMeetingOptionsChanged={(opts) => {
           setMeetingOpts(opts);
+          // Broadcast to peers if host — so default "everyone can share" can be toggled host-only and enforced for guests
+          if (isHost && room) {
+            try {
+              room.localParticipant.publishData(
+                new TextEncoder().encode(JSON.stringify({ type: "meeting_options_update", options: opts })),
+                { reliable: true },
+              );
+            } catch {}
+          }
         }}
+        onDataSaverChanged={(v) => setDataSaver(v)}
         isHost={isHost}
       />
 
@@ -2183,7 +2288,12 @@ function SoloOrTileCard({
     <div
       className={cn(
         "relative min-h-0 overflow-hidden rounded-2xl transition-all duration-200 border border-white/10 bg-zinc-950 shadow-md flex items-center justify-center group",
-        speaking ? "border-2 border-white shadow-[0_0_20px_rgba(255,255,255,0.35)] ring-1 ring-white/50" : "",
+        speaking && !raised
+          ? "border-2 border-white shadow-[0_0_20px_rgba(255,255,255,0.35)] ring-1 ring-white/50"
+          : "",
+        raised
+          ? "border-2 border-[#fbbc04] shadow-[0_0_24px_rgba(251,188,4,0.55)] ring-2 ring-[#fbbc04]/50"
+          : "",
         className,
       )}
     >
@@ -2231,11 +2341,24 @@ function SoloOrTileCard({
         </div>
       )}
 
-      {/* Hand Raised Badge */}
+      {/* Hand Raised — highly visible highlight on video grid */}
       {raised && (
-        <span className="absolute top-2.5 right-2.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-[#fbbc04] shadow-md text-sm text-[#202124] backdrop-blur">
-          ✋
-        </span>
+        <>
+          {/* subtle amber wash + pulse ring */}
+          <div className="pointer-events-none absolute inset-0 z-10 rounded-2xl bg-[#fbbc04]/[0.08] ring-1 ring-[#fbbc04]/30" />
+          <span className="pointer-events-none absolute inset-0 z-10 rounded-2xl animate-pulse ring-2 ring-[#fbbc04]/25" />
+          {/* top-left pill with animated hand */}
+          <span className="absolute left-2.5 top-2.5 z-20 flex items-center gap-1.5 rounded-full bg-[#fbbc04] px-2.5 py-1 text-[11px] font-bold leading-none text-[#202124] shadow-lg">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#202124]/10">
+              <Hand className="h-3.5 w-3.5" />
+            </span>
+            Hand
+          </span>
+          {/* top-right large hand icon */}
+          <span className="absolute right-2.5 top-2.5 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-[#fbbc04] text-[16px] leading-none text-[#202124] shadow-xl ring-2 ring-white/30 animate-bounce">
+            ✋
+          </span>
+        </>
       )}
 
       {/* Floating Name Badge */}

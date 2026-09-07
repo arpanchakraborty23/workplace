@@ -183,6 +183,54 @@ export function saveMeetingOptions(options: MeetingOptionsState) {
   } catch {}
 }
 
+// ---- Data Saver (backed by user_settings service, localStorage fallback for offline) ----
+const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+
+function authHeader(): Record<string, string> {
+  const t = localStorage.getItem("mk_token");
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
+
+export function loadSavedDataSaver(): boolean {
+  try {
+    return localStorage.getItem("mk_data_saver") === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveDataSaverLocal(v: boolean) {
+  try {
+    localStorage.setItem("mk_data_saver", String(v));
+  } catch {}
+}
+
+export async function fetchDataSaver(): Promise<boolean | null> {
+  try {
+    const h = authHeader();
+    if (!h.Authorization) return null;
+    const r = await fetch(`${API_URL}/api/settings/me`, { headers: h });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return !!j.data_saver;
+  } catch {
+    return null;
+  }
+}
+
+export async function persistDataSaver(v: boolean): Promise<void> {
+  try {
+    saveDataSaverLocal(v);
+    const h = authHeader();
+    if (!h.Authorization) return;
+    await fetch(`${API_URL}/api/settings/me`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...h },
+      body: JSON.stringify({ data_saver: v }),
+    }).catch(() => {});
+  } catch {}
+}
+
 export function playSpeakerTestTone() {
   try {
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -223,6 +271,7 @@ interface AudioDeviceSettingsProps {
   onSettingsChanged?: (settings: AudioSettingsState) => void;
   onRecordingSettingsChanged?: (settings: RecordingSettings) => void;
   onMeetingOptionsChanged?: (options: MeetingOptionsState) => void;
+  onDataSaverChanged?: (enabled: boolean) => void;
   isHost?: boolean;
 }
 
@@ -236,6 +285,7 @@ export function AudioDeviceSettingsModal({
   onSettingsChanged,
   onRecordingSettingsChanged,
   onMeetingOptionsChanged,
+  onDataSaverChanged,
   isHost = true,
 }: AudioDeviceSettingsProps) {
   const [activeTab, setActiveTab] = useState("devices");
@@ -255,7 +305,7 @@ export function AudioDeviceSettingsModal({
   const [recSettings, setRecSettings] = useState<RecordingSettings>(loadSavedRecordingSettings);
   const [meetingOpts, setMeetingOpts] = useState<MeetingOptionsState>(loadSavedMeetingOptions);
   const [mirrorVideo, setMirrorVideo] = useState(true);
-  const [dataSaver, setDataSaver] = useState(false);
+  const [dataSaver, setDataSaver] = useState(() => loadSavedDataSaver());
   const [micLevel, setMicLevel] = useState(0);
 
   const previewStreamRef = useRef<MediaStream | null>(null);
@@ -306,8 +356,17 @@ export function AudioDeviceSettingsModal({
       setSettings(loadSavedAudioSettings());
       setRecSettings(loadSavedRecordingSettings());
       setMeetingOpts(loadSavedMeetingOptions());
+      const local = loadSavedDataSaver();
+      setDataSaver(local);
+      void fetchDataSaver().then((remote) => {
+        if (remote !== null && remote !== local) {
+          setDataSaver(remote);
+          saveDataSaverLocal(remote);
+          onDataSaverChanged?.(remote);
+        }
+      });
     }
-  }, [open, refreshDevices]);
+  }, [open, refreshDevices, onDataSaverChanged]);
 
   // Live microphone input level meter
   useEffect(() => {
@@ -659,18 +718,18 @@ export function AudioDeviceSettingsModal({
               </div>
 
               {/* Individual Noise Suppression switches */}
-              <div className="space-y-2.5 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3">
-                <div className="flex items-center justify-between pb-1 border-b border-white/5">
+              <div className="space-y-2.5 rounded-xl border border-primary/15 bg-primary/5 p-3">
+                <div className="flex items-center justify-between pb-1 border-b border-border">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-cyan-400" />
+                    <Sparkles className="h-4 w-4 text-primary" />
                     <div>
-                      <div className="text-[12px] font-semibold text-white flex items-center gap-1.5">
+                      <div className="text-[12px] font-semibold flex items-center gap-1.5">
                         AI Noise Cancellation
-                        <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-mono text-cyan-300 border border-cyan-500/30">
+                        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-mono text-primary border border-primary/20">
                           Krisp DSP
                         </span>
                       </div>
-                      <div className="text-[10px] text-white/60">LiveKit neural noise cancellation removes background voices and fans</div>
+                      <div className="text-[10px] text-muted-foreground">Neural noise cancellation removes background voices and fans</div>
                     </div>
                   </div>
                   <Switch
@@ -965,13 +1024,21 @@ export function AudioDeviceSettingsModal({
                       Reduces incoming video resolution to prioritize voice stability
                     </div>
                   </div>
-                  <Switch checked={dataSaver} onCheckedChange={setDataSaver} />
+                  <Switch
+                    checked={dataSaver}
+                    onCheckedChange={(v) => {
+                      setDataSaver(v);
+                      void persistDataSaver(v);
+                      onDataSaverChanged?.(v);
+                      toast.success(v ? "Data Saver enabled — lowering remote video quality" : "Data Saver disabled — full quality restored");
+                    }}
+                  />
                 </div>
               </div>
 
               <div className="rounded-lg border border-border/50 bg-background/50 p-3 text-[11px] text-muted-foreground space-y-1">
                 <div className="font-semibold text-foreground">Markom Workplace Calling</div>
-                <p>Version 2.4.0 · WebRTC Engine via LiveKit</p>
+                <p>Version 2.4.0 · WebRTC Engine via SFU</p>
                 <p>All client-side audio processing uses 48kHz floating-point Web Audio DSP.</p>
               </div>
             </TabsContent>
@@ -1133,22 +1200,20 @@ export function QuickMicPopover({
       <PopoverContent
         side="top"
         align="center"
-        className="w-80 p-3.5 bg-[hsl(240_5%_9%)] text-white border border-white/15 rounded-xl shadow-2xl space-y-3 z-[90] font-sans"
+        className="w-80 p-3.5 bg-popover text-popover-foreground border border-border rounded-xl shadow-2xl space-y-3 z-[90] font-sans"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-2 px-0.5">
+        <div className="flex items-center justify-between border-b border-border pb-2 px-0.5">
           <div className="flex items-center gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/20 border border-primary/30 text-primary">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/10 border border-primary/20 text-primary">
               <Mic className="h-3.5 w-3.5" />
             </div>
-            <span className="text-[12px] font-semibold text-white tracking-wide">
-              Microphone &amp; Sound
-            </span>
+            <span className="text-[12px] font-semibold tracking-wide">Microphone &amp; Sound</span>
           </div>
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 px-2 text-[10px] text-white/60 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+            className="h-6 px-2 text-[10px] text-muted-foreground hover:text-foreground rounded-md transition-colors"
             onClick={() => {
               setOpen(false);
               onOpenSettings();
@@ -1160,7 +1225,7 @@ export function QuickMicPopover({
 
         {/* Microphone device selection list */}
         <div className="space-y-1">
-          <div className="text-[10px] font-semibold text-white/50 uppercase tracking-wider px-0.5">
+          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider px-0.5">
             Active Mic ({mics.length})
           </div>
           <div className="max-h-36 overflow-y-auto space-y-1 pr-1 scrollbar-thin">
@@ -1173,15 +1238,15 @@ export function QuickMicPopover({
                   onClick={() => selectMic(m.deviceId)}
                   className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-all ${
                     isSelected
-                      ? "bg-primary/20 border border-primary/40 text-white font-medium shadow-sm"
-                      : "border border-transparent hover:bg-white/8 text-white/70 hover:text-white"
+                      ? "bg-primary/10 border border-primary/20 text-foreground font-medium shadow-sm"
+                      : "border border-transparent hover:bg-muted text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   <span className="truncate mr-2">
                     {m.label || `Microphone ${m.deviceId.slice(0, 5)}`}
                   </span>
                   {isSelected && (
-                    <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary text-white shadow">
+                    <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow">
                       <Check className="h-2.5 w-2.5 stroke-[3]" />
                     </div>
                   )}
@@ -1189,45 +1254,43 @@ export function QuickMicPopover({
               );
             })}
             {mics.length === 0 && (
-              <p className="p-2 text-center text-[10px] text-white/50">
-                No microphones detected
-              </p>
+              <p className="p-2 text-center text-[10px] text-muted-foreground">No microphones detected</p>
             )}
           </div>
         </div>
 
         {/* Live Input Level VU Meter */}
         <div className="space-y-1 px-0.5">
-          <div className="flex items-center justify-between text-[10px] text-white/50">
+          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
             <span>Input volume</span>
-            <span className="font-mono text-white/80">{micLevel}%</span>
+            <span className="font-mono">{micLevel}%</span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10 border border-white/5">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted border border-border">
             <div
               className="h-full rounded-full transition-all duration-75"
               style={{
                 width: `${micLevel}%`,
                 backgroundColor:
-                  micLevel > 75 ? "#f43f5e" : micLevel > 40 ? "hsl(234 55% 60%)" : "#10b981",
+                  micLevel > 75 ? "hsl(var(--destructive))" : micLevel > 40 ? "hsl(var(--primary))" : "hsl(var(--success))",
               }}
             />
           </div>
         </div>
 
         {/* Noise Cancellation Krisp Toggle */}
-        <div className="flex items-center justify-between rounded-lg bg-white/5 border border-white/10 p-2.5 shadow-sm">
+        <div className="flex items-center justify-between rounded-lg bg-muted/40 border border-border p-2.5 shadow-sm">
           <div className="flex items-center gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/15 border border-primary/25 text-primary">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/10 border border-primary/20 text-primary">
               <Sparkles className="h-3.5 w-3.5" />
             </div>
             <div>
-              <div className="text-[11px] font-semibold text-white flex items-center gap-1.5">
+              <div className="text-[11px] font-semibold flex items-center gap-1.5">
                 Noise Cancellation
-                <span className="rounded bg-primary/20 px-1 py-0.2 text-[9px] font-mono text-primary border border-primary/30">
+                <span className="rounded bg-primary/10 px-1 py-0.5 text-[9px] font-mono text-primary border border-primary/20">
                   Krisp AI
                 </span>
               </div>
-              <div className="text-[9px] text-white/50">Removes barking, typing &amp; voices</div>
+              <div className="text-[9px] text-muted-foreground">Removes barking, typing &amp; voices</div>
             </div>
           </div>
           <Switch
@@ -1238,19 +1301,17 @@ export function QuickMicPopover({
 
         {/* Audio Presets */}
         <div className="pt-0.5">
-          <div className="text-[10px] font-medium text-white/50 mb-1.5 px-0.5">
-            Audio Tuning Mode
-          </div>
+          <div className="text-[10px] font-medium text-muted-foreground mb-1.5 px-0.5">Audio Tuning Mode</div>
           <div className="grid grid-cols-3 gap-1.5">
             {(["voice", "studio", "aggressive"] as const).map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => setPreset(p)}
-                className={`rounded-lg py-1 px-1 text-[10px] font-medium transition-all ${
+                className={`rounded-lg border py-1.5 px-1 text-[10px] font-medium transition-all ${
                   settings.preset === p
-                    ? "bg-primary/80 text-white shadow-md border border-primary/50"
-                    : "bg-white/5 border border-white/10 text-white/60 hover:bg-white/10 hover:text-white"
+                    ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                    : "bg-muted border-border text-muted-foreground hover:bg-muted/80 hover:text-foreground"
                 }`}
               >
                 {p === "voice" ? "Standard" : p === "studio" ? "Studio" : "Anti-Noise"}

@@ -18,6 +18,7 @@ import {
   Sliders,
 } from "lucide-react";
 import { toast } from "sonner";
+import { apiUpload } from "@/lib/api";
 
 export interface VirtualBackgroundConfig {
   type: "none" | "blur-slight" | "blur-heavy" | "preset" | "custom";
@@ -179,20 +180,61 @@ export function VirtualBackgroundModal({
     );
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
       toast.error("Please upload an image file (PNG, JPG, WebP)");
+      e.target.value = "";
       return;
     }
 
     if (file.size > 8 * 1024 * 1024) {
       toast.error("Image file is too large (max 8MB)");
+      e.target.value = "";
       return;
     }
 
+    // Try bucket upload first — gives a public URL that roams across devices.
+    // Falls back to localStorage dataUrl if backend is unavailable or user is offline.
+    const tryBucketUpload = async (): Promise<string | null> => {
+      try {
+        const token = localStorage.getItem("mk_token");
+        if (!token) return null;
+        // Resolve user id for per-user prefix
+        let userId = "anon";
+        try {
+          const raw = localStorage.getItem("mk_user");
+          const parsed = raw ? JSON.parse(raw) : null;
+          userId = parsed?.user?.id || parsed?.id || userId;
+        } catch {}
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = `virtual-backgrounds/${userId}/${Date.now()}-${safeName}`;
+        const res: any = await apiUpload("workplace-files", file, path);
+        // apiUpload returns { path, url, publicUrl, signedUrl } depending on backend
+        const publicUrl =
+          res?.publicUrl || res?.url || res?.signedUrl || (res?.path ? `${(import.meta.env.VITE_API_URL as string) || "http://localhost:8000"}/api/storage/workplace-files/content?path=${encodeURIComponent(res.path)}` : null);
+        return publicUrl || null;
+      } catch {
+        return null;
+      }
+    };
+
+    const bucketUrl = await tryBucketUpload();
+    if (bucketUrl) {
+      const id = `custom_${Date.now()}`;
+      const item = { id, name: file.name.replace(/\.[^/.]+$/, ""), url: bucketUrl };
+      const updated = [item, ...customList];
+      setCustomList(updated);
+      saveCustomBackgrounds(updated);
+      handleSelect({ type: "custom", url: bucketUrl, id, name: item.name });
+      toast.success("Custom background saved to your storage bucket");
+      e.target.value = "";
+      return;
+    }
+
+    // Fallback: localStorage dataUrl (not harmful — small, device-local, no backend load)
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = reader.result as string;
@@ -206,11 +248,9 @@ export function VirtualBackgroundModal({
       setCustomList(updated);
       saveCustomBackgrounds(updated);
       handleSelect({ type: "custom", url: dataUrl, id, name: item.name });
-      toast.success("Custom background added");
+      toast.success("Custom background added (local)");
     };
     reader.readAsDataURL(file);
-
-    // Reset input
     e.target.value = "";
   };
 

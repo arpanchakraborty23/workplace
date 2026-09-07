@@ -19,6 +19,7 @@ from app.models.task import (
     TaskUpdate,
 )
 from app.models.user import Profile, UserAccount, UserRole
+from app.models.user_settings import UserSettings
 from app.models.workplace import (
     Channel,
     ChannelMember,
@@ -61,5 +62,6 @@ __all__ = [
     "TaskUpdate",
     "UserAccount",
     "UserRole",
+    "UserSettings",
     "WorkplaceFile",
 ]

@@ -31,6 +31,7 @@ from app.routers import (
     projects,
     rpc,
     storage,
+    user_settings,
 )
 from app.services.redis import close_redis, init_redis
 
@@ -213,6 +214,7 @@ root_router.include_router(generic.router)
 root_router.include_router(audit.router)
 root_router.include_router(policies.router)
 root_router.include_router(events.router)
+root_router.include_router(user_settings.router)
 
 app.include_router(root_router)
 
