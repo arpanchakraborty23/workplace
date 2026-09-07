@@ -2,8 +2,8 @@
 Provides PostgREST-like query params for the frontend adapter.
 """
 
-import logging
 import json
+import logging
 import sys
 from typing import Any, cast
 
@@ -122,6 +122,7 @@ TABLE_MAP: dict[str, Any] = {
 
 def _serialize_row(obj: Any, model: Any) -> dict[str, Any]:
     return {column.name: getattr(obj, column.name) for column in model.__table__.columns}
+
 
 # Operator map — dict dispatch
 OP_MAP: dict[str, Any] = {}
@@ -286,7 +287,9 @@ async def generic_list(
         res = await db.execute(stmt)
         rows = res.scalars().all()
 
-        result = _serialize_row(rows[0], model) if single == "true" and rows else None
+        result: dict[str, Any] | list[dict[str, Any]] | None = (
+            _serialize_row(rows[0], model) if single == "true" and rows else None
+        )
         if single != "true":
             result = [_serialize_row(row, model) for row in rows]
         await cache.set(cache_key, result, ttl=120)
@@ -470,7 +473,11 @@ async def generic_update(
                 await event_bus.broadcast(table, "update", str(getattr(obj, "id", "")) or "")
             # Invalidate cache for this table
             await invalidate_table(table, user.get("user_id", ""), str(getattr(rows[0], "id", "")))
-        return _serialize_row(rows[0], model) if len(rows) == 1 else [_serialize_row(row, model) for row in rows]
+        return (
+            _serialize_row(rows[0], model)
+            if len(rows) == 1
+            else [_serialize_row(row, model) for row in rows]
+        )
     except HTTPException:
         raise
     except Exception as e:

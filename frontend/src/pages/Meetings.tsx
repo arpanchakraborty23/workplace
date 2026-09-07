@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -103,33 +103,35 @@ export default function Meetings() {
   }, [initialRoom]);
 
   // All connection logic lives in LiveCallContext (survives route changes → minimize works)
-  const startCall = (rawName: string) => {
+  const startCall = (rawName: string, title?: string) => {
     if (!rawName?.trim()) return;
     setSearchParams({ room: rawName.trim() }, { replace: true });
-    void live.startCall(rawName);
+    const resolvedTitle = title || meetings.find((m: any) => m.meeting_link === rawName || m.title === rawName)?.title;
+    void live.startCall(rawName, resolvedTitle);
   };
 
   const directCall = async () => {
     if (directCallee === "none" || !user) return toast.error("Select an employee");
     const callee = people.find((p) => p.user_id === directCallee);
+    const callTitle = `Call with ${callee?.full_name || directCallee}`;
     // Try backend direct call for ringing
     try {
       const h = await getAuthHeader();
       const r = await fetch(`${API_URL}/api/calls/direct`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...h },
-        body: JSON.stringify({ callee_ids: [directCallee], title: `Call with ${callee?.full_name || directCallee}` }),
+        body: JSON.stringify({ callee_ids: [directCallee], title: callTitle }),
       });
       if (r.ok) {
         const j = await r.json();
         toast.success(`Calling ${callee?.full_name} — ringing...`);
-        startCall(j.room);
+        startCall(j.room, callTitle);
         return;
       }
     } catch {}
     // Fallback: ephemeral room
     const room = `call:${[user.id, directCallee].sort().join(":")}:${Date.now().toString(36)}`;
-    startCall(room);
+    startCall(room, callTitle);
   };
 
   const createMeeting = async () => {
@@ -256,7 +258,7 @@ export default function Meetings() {
                       <div className="flex items-center gap-2 text-[13px] font-medium truncate">{m.title} {m.created_by === user?.id && <Chip tone="info">Host</Chip>}</div>
                       <div className="text-[11px] text-muted-foreground">{new Date(m.scheduled_at).toLocaleString()} · {m.duration_minutes}m {m.project_id && `· ${projects.find((p) => p.id === m.project_id)?.name || m.project_id}`}</div>
                     </div>
-                    <Button size="sm" className="h-7 text-[11px]" onClick={() => startCall(m.meeting_link || m.title)}>Join</Button>
+                    <Button size="sm" className="h-7 text-[11px]" onClick={() => startCall(m.meeting_link || m.title, m.title)}>Join</Button>
                     <Button
                       size="sm"
                       variant="outline"

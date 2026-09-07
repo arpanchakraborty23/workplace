@@ -63,13 +63,13 @@ export default function GuestJoin() {
       knockRef.current = j.knock_id;
       setPhase("knocking");
     } catch (e: any) {
-      alert(e?.message || "Could not reach the server");
+      setPhase("error");
     }
   };
 
   if (conn) {
     return (
-      <div className="h-screen w-screen bg-[#0b0f14]">
+      <div className="h-screen w-screen bg-background text-foreground">
         <LiveKitRoom
           token={conn.token}
           serverUrl={conn.url}
@@ -79,37 +79,37 @@ export default function GuestJoin() {
           onDisconnected={() => { setConn(null); setPhase("lobby"); }}
           style={{ height: "100%", width: "100%" }}
         >
-          <MeetingRoom onLeave={() => { setConn(null); setPhase("lobby"); }} roomName={decodeURIComponent(room)} role="guest" />
+          <MeetingRoom onLeave={() => { setConn(null); setPhase("lobby"); }} roomName={decodeURIComponent(room)} initialTitle={info?.title} role="guest" />
         </LiveKitRoom>
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-[#0b0f14] p-4 text-white">
-      <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#10151c] p-6 text-center shadow-2xl">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/20">
+    <div className="flex h-screen w-screen items-center justify-center bg-background p-4 text-foreground font-sans">
+      <div className="w-full max-w-sm rounded-2xl border border-border/70 bg-card p-6 text-center shadow-2xl">
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/15 border border-primary/20">
           <Video className="h-6 w-6 text-primary" />
         </div>
-        <h1 className="text-[16px] font-medium">
+        <h1 className="text-[16px] font-semibold text-foreground">
           {info?.title ? info.title : decodeURIComponent(room)}
         </h1>
-        {info?.host && <p className="mt-1 text-[12px] text-white/50">Hosted by {info.host}</p>}
+        {info?.host && <p className="mt-1 text-[12px] text-muted-foreground">Hosted by {info.host}</p>}
 
         {phase === "lobby" && (
           <>
             <Input
-              className="mt-5 h-10 border-white/15 bg-white/5 text-center text-[13px] placeholder:text-white/30"
+              className="mt-5 h-10 border-border/80 bg-background text-center text-[13px] placeholder:text-muted-foreground"
               placeholder="Your name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && name.trim() && askToJoin()}
               autoFocus
             />
-            <Button className="mt-3 h-10 w-full rounded-full bg-primary text-[13px] font-medium" disabled={!name.trim()} onClick={askToJoin}>
+            <Button className="mt-3 h-10 w-full rounded-full bg-primary text-[13px] font-medium shadow-sm" disabled={!name.trim()} onClick={askToJoin}>
               Ask to join
             </Button>
-            <p className="mt-3 text-[11px] leading-relaxed text-white/35">
+            <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
               No account needed. The host will be asked to let you in.
             </p>
           </>
@@ -117,11 +117,11 @@ export default function GuestJoin() {
 
         {phase === "knocking" && (
           <>
-            <div className="mt-6 flex items-center justify-center gap-2 text-[13px] text-white/70">
-              <Loader2 className="h-4 w-4 animate-spin" /> Asking “{name}” to join…
+            <div className="mt-6 flex items-center justify-center gap-2 text-[13px] text-foreground font-medium">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" /> Asking “{name}” to join…
             </div>
-            <p className="mt-2 text-[11px] text-white/40">You'll enter automatically once admitted.</p>
-            <Button variant="outline" className="mt-4 h-8 rounded-full border-white/15 bg-transparent text-[12px] text-white/70 hover:bg-white/10" onClick={() => setPhase("lobby")}>
+            <p className="mt-2 text-[11px] text-muted-foreground">You'll enter automatically once admitted.</p>
+            <Button variant="outline" className="mt-4 h-8 rounded-full border-border text-[12px]" onClick={() => setPhase("lobby")}>
               Cancel
             </Button>
           </>
@@ -129,15 +129,22 @@ export default function GuestJoin() {
 
         {phase === "denied" && (
           <>
-            <p className="mt-6 text-[13px] text-white/80">The host declined your request.</p>
-            <Button variant="outline" className="mt-4 h-8 rounded-full border-white/15 bg-transparent text-[12px] text-white/70 hover:bg-white/10" onClick={() => setPhase("lobby")}>Try again</Button>
+            <p className="mt-6 text-[13px] text-destructive font-medium">The host declined your request.</p>
+            <Button variant="outline" className="mt-4 h-8 rounded-full border-border text-[12px]" onClick={() => setPhase("lobby")}>Try again</Button>
           </>
         )}
 
         {phase === "expired" && (
           <>
-            <p className="mt-6 text-[13px] text-white/80">Your request timed out.</p>
-            <Button variant="outline" className="mt-4 h-8 rounded-full border-white/15 bg-transparent text-[12px] text-white/70 hover:bg-white/10" onClick={() => setPhase("lobby")}>Ask again</Button>
+            <p className="mt-6 text-[13px] text-muted-foreground">Your request timed out.</p>
+            <Button variant="outline" className="mt-4 h-8 rounded-full border-border text-[12px]" onClick={() => setPhase("lobby")}>Ask again</Button>
+          </>
+        )}
+
+        {phase === "error" && (
+          <>
+            <p className="mt-6 text-[13px] text-destructive">Could not reach the server.</p>
+            <Button variant="outline" className="mt-4 h-8 rounded-full border-border text-[12px]" onClick={() => setPhase("lobby")}>Retry</Button>
           </>
         )}
       </div>

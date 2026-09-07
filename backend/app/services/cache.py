@@ -119,14 +119,16 @@ class CacheService:
                 self._l1[key] = data
                 return data
         except Exception as e:
-            raise CustomException(e, sys) from e
+            logger.warning("cache.get failed for %s: %s — bypassing cache", key, e)
+            return None
         return None
 
     async def set(self, key: str, value, ttl: int = 300) -> None:
         try:
             serialized = json.dumps(value, default=str)
         except (TypeError, ValueError) as e:
-            raise CustomException(e, sys) from e
+            logger.warning("cache serialization failed for %s: %s", key, e)
+            return
 
         self._l1[key] = value
         client = get_redis()
@@ -135,7 +137,7 @@ class CacheService:
         try:
             await client.set(key, serialized, ex=ttl)
         except Exception as e:
-            raise CustomException(e, sys) from e
+            logger.warning("cache.set failed for %s: %s", key, e)
 
     async def delete(self, key: str) -> None:
         self._l1.pop(key, None)
@@ -145,7 +147,7 @@ class CacheService:
         try:
             await client.delete(key)
         except Exception as e:
-            raise CustomException(e, sys) from e
+            logger.warning("cache.delete failed for %s: %s", key, e)
 
     async def delete_pattern(self, pattern: str) -> None:
         self._l1.clear()
@@ -161,7 +163,7 @@ class CacheService:
                 if cursor == 0:
                     break
         except Exception as e:
-            raise CustomException(e, sys) from e
+            logger.warning("cache.delete_pattern failed for %s: %s", pattern, e)
 
     async def exists(self, key: str) -> bool:
         if key in self._l1:
@@ -172,7 +174,8 @@ class CacheService:
         try:
             return bool(await client.exists(key))
         except Exception as e:
-            raise CustomException(e, sys) from e
+            logger.warning("cache.exists failed for %s: %s", key, e)
+            return False
 
     def clear_l1(self) -> None:
         self._l1.clear()

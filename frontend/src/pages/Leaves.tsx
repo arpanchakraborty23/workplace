@@ -33,6 +33,8 @@ export default function Leaves() {
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({ leave_type_id: "", from_date: todayISO(), to_date: todayISO(), reason: "", is_wfh: false });
+  const [rejectTarget, setRejectTarget] = useState<Req | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   const { data: types = [] } = useQuery<Tables<"leave_types">[]>({
     queryKey: ["leave_types"],
@@ -124,13 +126,13 @@ export default function Leaves() {
     queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
   };
 
-  const decide = async (r: Req, status: "approved" | "rejected") => {
+  const decide = async (r: Req, status: "approved" | "rejected", reason = "") => {
     if (!user) return;
 
     // Optimistic: immediately update status in all caches
     const optimisticUpdate = (queryKey: string[]) => {
       queryClient.setQueryData<Req[]>(queryKey, (old) =>
-        old?.map((item) => (item.id === r.id ? { ...item, status } : item)) ?? []
+        old?.map((item) => (item.id === r.id ? { ...item, status, approver_comment: status === "rejected" ? reason : "" } : item)) ?? []
       );
     };
     optimisticUpdate(["leave_requests", "mine"]);
@@ -141,7 +143,7 @@ export default function Leaves() {
       const res = await fetch(`${API}/api/leaves/${r.id}/decide`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, reason }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Update failed");
     } catch (err: any) {
@@ -149,9 +151,17 @@ export default function Leaves() {
       queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
       return toast.error(err?.message || "Update failed");
     }
-    toast.success(`Request ${status}`);
+    toast.success(`Request ${status}${reason ? ` — ${reason}` : ""}`);
     queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
     queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
+  };
+
+  const confirmReject = () => {
+    if (!rejectTarget) return;
+    if (!rejectReason.trim()) return toast.error("Rejection reason is required");
+    decide(rejectTarget, "rejected", rejectReason.trim());
+    setRejectTarget(null);
+    setRejectReason("");
   };
 
   const cancelRequest = async (r: Req) => {
@@ -297,7 +307,7 @@ export default function Leaves() {
         </Tabs>
       )}
 
-      <SectionCard title={tab === "mine" ? "My requests" : tab === "approvals" ? "Pending approvals" : "Team requests"}>
+      <SectionCard title={tab === "mine" ? "My requests" : tab === "approvals" ? "Pending & approved" : "Team requests"}>
         {list.length === 0 ? (
           <EmptyState text="No requests yet." />
         ) : (
@@ -325,15 +335,24 @@ export default function Leaves() {
                     <td className="py-1.5 px-2 whitespace-nowrap">{r.from_date}</td>
                     <td className="py-1.5 px-2 whitespace-nowrap">{r.to_date}</td>
                     <td className="py-1.5 px-2 text-right">{daysBetween(r.from_date, r.to_date)}</td>
-                    <td className="py-1.5 px-2"><Chip tone={tone(r.status)}>{LEAVE_STATUS_LABELS[r.status]}</Chip></td>
+                    <td className="py-1.5 px-2">
+                      <div className="flex flex-col gap-0.5">
+                        <Chip tone={tone(r.status)}>{LEAVE_STATUS_LABELS[r.status]}</Chip>
+                        {r.status === "rejected" && r.approver_comment && (
+                          <span className="text-[10px] text-muted-foreground max-w-[160px] truncate" title={r.approver_comment}>
+                            Reason: {r.approver_comment}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     {tab === "team" && <td className="py-1.5 px-2">{approverName(r)}</td>}
                     <td className="py-1.5 px-2 text-right">
                       {tab === "mine" && (r.status === "pending" || r.status === "approved") && r.user_id === user?.id ? (
                         <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => cancelRequest(r)}><Ban className="h-3 w-3" /> Cancel</Button>
-                      ) : (tab === "approvals" || tab === "team") && r.status === "pending" && canApprove(r) ? (
+                      ) : (tab === "approvals" || tab === "team") && (r.status === "pending" || r.status === "approved") && canApprove(r) ? (
                         <div className="flex gap-1 justify-end">
                           <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "approved")}><Check className="h-3 w-3" /> Approve</Button>
-                          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => decide(r, "rejected")}><X className="h-3 w-3" /> Reject</Button>
+                          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => { setRejectTarget(r); setRejectReason(""); }}><X className="h-3 w-3" /> Reject</Button>
                         </div>
                       ) : null}
                     </td>
@@ -344,6 +363,35 @@ export default function Leaves() {
           </div>
         )}
       </SectionCard>
+
+      <Dialog open={!!rejectTarget} onOpenChange={(open) => { if (!open) { setRejectTarget(null); setRejectReason(""); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-[14px]">Reject {rejectTarget?.is_wfh ? "WFH" : "leave"} request</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            {rejectTarget && (
+              <div className="text-[11px] text-muted-foreground">
+                {nameOf(rejectTarget.user_id)} · {rejectTarget.from_date} → {rejectTarget.to_date} · {daysBetween(rejectTarget.from_date, rejectTarget.to_date)} day(s)
+              </div>
+            )}
+            <div>
+              <Label className="text-[11px]">Rejection reason *</Label>
+              <Textarea
+                rows={3}
+                className="text-[12px]"
+                placeholder="Provide a reason for rejecting this request..."
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button size="sm" variant="outline" className="h-8 text-[12px]" onClick={() => { setRejectTarget(null); setRejectReason(""); }}>Cancel</Button>
+            <Button size="sm" variant="destructive" className="h-8 text-[12px]" disabled={!rejectReason.trim()} onClick={confirmReject}>Reject</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageShell>
   );
 }
