@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Eye, Upload, Search, Trash2, FileText, Loader2, X, CloudUpload,
-  Image, FileCode, FileSpreadsheet, File, Share2,
+  Image, FileCode, FileSpreadsheet, File, Share2, Video,
 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
@@ -21,11 +21,13 @@ const CODE_EXTS = [".js",".ts",".tsx",".jsx",".py",".java",".go",".rs",".cpp",".
 const SHEET_EXTS = [".xlsx",".xls",".csv"];
 const IMG_EXTS = [".png",".jpg",".jpeg",".gif",".webp",".svg",".bmp",".ico"];
 const DOC_EXTS = [".pdf",".doc",".docx",".ppt",".pptx",".odt",".ods"];
+const VIDEO_EXTS = [".mp4",".webm",".mov",".avi",".mkv",".m4a"];
 
 const TYPE_TABS = [
   { key: "all", label: "All" },
   { key: "docs", label: "Documents" },
   { key: "images", label: "Images" },
+  { key: "videos", label: "Videos" },
   { key: "code", label: "Code" },
   { key: "sheets", label: "Sheets" },
   { key: "other", label: "Other" },
@@ -34,13 +36,16 @@ const TYPE_TABS = [
 function matchType(f: FileRow, tab: string): boolean {
   if (tab === "all") return true;
   const n = (f.file_name || "").toLowerCase();
+  const p = (f.file_path || "").toLowerCase();
   const m = (f.mime_type || "").toLowerCase();
+  const isVideo = m.startsWith("video/") || VIDEO_EXTS.some((e) => n.endsWith(e)) || p.startsWith("recordings/");
+  if (tab === "videos") return isVideo;
   if (tab === "docs") return m === "application/pdf" || DOC_EXTS.some((e) => n.endsWith(e));
   if (tab === "images") return m.startsWith("image/") || IMG_EXTS.some((e) => n.endsWith(e));
   if (tab === "code") return CODE_EXTS.some((e) => n.endsWith(e)) || m.startsWith("text/");
   if (tab === "sheets") return SHEET_EXTS.some((e) => n.endsWith(e));
   if (tab === "other") {
-    return !m.startsWith("image/") && m !== "application/pdf"
+    return !isVideo && !m.startsWith("image/") && m !== "application/pdf"
       && !CODE_EXTS.some((e) => n.endsWith(e)) && !SHEET_EXTS.some((e) => n.endsWith(e))
       && !IMG_EXTS.some((e) => n.endsWith(e)) && !DOC_EXTS.some((e) => n.endsWith(e));
   }
@@ -49,7 +54,10 @@ function matchType(f: FileRow, tab: string): boolean {
 
 function fileIcon(f: FileRow) {
   const n = (f.file_name || "").toLowerCase();
+  const p = (f.file_path || "").toLowerCase();
   const m = (f.mime_type || "").toLowerCase();
+  const isVideo = m.startsWith("video/") || VIDEO_EXTS.some((e) => n.endsWith(e)) || p.startsWith("recordings/");
+  if (isVideo) return <Video className="h-4 w-4 text-primary" />;
   if (m.startsWith("image/") || IMG_EXTS.some((e) => n.endsWith(e))) return <Image className="h-4 w-4 text-emerald-400" />;
   if (m === "application/pdf" || n.endsWith(".pdf")) return <FileText className="h-4 w-4 text-red-400" />;
   if (CODE_EXTS.some((e) => n.endsWith(e))) return <FileCode className="h-4 w-4 text-sky-400" />;
@@ -157,6 +165,7 @@ export default function Files() {
     all: files.length,
     docs: files.filter((f) => matchType(f, "docs")).length,
     images: files.filter((f) => matchType(f, "images")).length,
+    videos: files.filter((f) => matchType(f, "videos")).length,
     code: files.filter((f) => matchType(f, "code")).length,
     sheets: files.filter((f) => matchType(f, "sheets")).length,
     other: files.filter((f) => matchType(f, "other")).length,
@@ -190,6 +199,7 @@ export default function Files() {
               }`}
             >
               {t.key === "images" && <Image className="h-3 w-3" />}
+              {t.key === "videos" && <Video className="h-3 w-3" />}
               {t.key === "code" && <FileCode className="h-3 w-3" />}
               {t.key === "sheets" && <FileSpreadsheet className="h-3 w-3" />}
               {t.key === "docs" && <FileText className="h-3 w-3" />}

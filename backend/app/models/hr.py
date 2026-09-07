@@ -81,10 +81,10 @@ class Notification(Base):
     user_id: Mapped[str] = mapped_column(String, index=True)
     title: Mapped[str] = mapped_column(String)
     body: Mapped[str] = mapped_column(Text, default="")
-    kind: Mapped[str] = mapped_column(String, default="info")
+    kind: Mapped[str] = mapped_column(String, default="info", index=True)
     link: Mapped[str] = mapped_column(String, default="")
-    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, index=True)
 
 
 class NotificationPreference(Base):

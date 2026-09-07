@@ -33,6 +33,7 @@ const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:80
 const TABS: Record<string, { label: string; icon: any }> = {
   upcoming: { label: "Upcoming", icon: CalendarDays },
   history: { label: "History", icon: History },
+  recordings: { label: "Recordings", icon: Video },
 };
 
 export default function Meetings() {
@@ -90,7 +91,12 @@ export default function Meetings() {
       } catch {}
       return [];
     },
+    refetchInterval: 15000,
   });
+
+  // Recordings are meetings with a finalized recording_url (not egress: pending) — visible in dashboard History and as a dedicated tab
+  const recordings = ([...meetings, ...history] as any[]).filter((m) => m.recording_url && !String(m.recording_url).startsWith("egress:"));
+  const uniqueRecordings = Array.from(new Map(recordings.map((m: any) => [m.id, m])).values());
 
   const loadProjects = async () => {
     const p = await apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" }));
@@ -368,15 +374,15 @@ export default function Meetings() {
                         <div className="text-[10px] text-muted-foreground">{new Date(m.scheduled_at).toLocaleDateString()} · {m.duration_minutes}m · {m.client_id ? `Client: ${m.client_id.slice(0, 6)}` : m.project_id ? `Project` : "No project"}</div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0 justify-end">
                       <Users className="h-3.5 w-3.5 text-muted-foreground hidden sm:inline-block" />
                       <span className="text-[11px] text-muted-foreground hidden sm:inline-block mr-1">{m.created_by === user?.id ? "Host" : "Attendee"}</span>
                       {m.recording_url && !m.recording_url.startsWith("egress:") ? (
-                        <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Recording</Button>
+                        <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Recording</Button>
                       ) : (
-                        <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={() => toast(m.recording_url ? "Recording is still processing…" : "No recording for this meeting")}><Eye className="h-3 w-3" /> Recap</Button>
+                        <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => toast(m.recording_url ? "Recording is still processing…" : "No recording for this meeting")}><Eye className="h-3 w-3" /> Recap</Button>
                       )}
-                      <Button size="sm" className="h-7 text-[11px] gap-1" onClick={() => startCall(m.meeting_link || m.title, m.title)}>
+                      <Button size="sm" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => startCall(m.meeting_link || m.title, m.title)}>
                         <RotateCcw className="h-3 w-3" /> Rejoin
                       </Button>
                       <Button
@@ -388,6 +394,37 @@ export default function Meetings() {
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+        </TabsContent>
+
+        <TabsContent value="recordings" className="mt-4">
+          <SectionCard title={`Recordings · ${uniqueRecordings.length}`} action={uniqueRecordings.length > 0 ? <span className="text-[11px] text-muted-foreground">Click Recording to play via signed URL</span> : undefined}>
+            {uniqueRecordings.length === 0 ? (
+              <EmptyState text="No recordings yet — start a meeting, hit Record, then Stop. It appears here and in Dashboard after the egress finalizes (a few seconds)." />
+            ) : (
+              <div className="space-y-1">
+                {uniqueRecordings.map((m: any) => (
+                  <div key={m.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded px-2 py-2 hover:bg-muted/60">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Video className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-[12px] font-medium truncate">
+                          {m.title}
+                          <Chip tone="success">Recording</Chip>
+                          {m.created_by === user?.id && <Chip tone="info">Host</Chip>}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground truncate">{new Date(m.scheduled_at).toLocaleDateString()} · {m.duration_minutes}m · {String(m.recording_url).slice(0, 48)}</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <Button size="sm" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Open Recording</Button>
+                      <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => startCall(m.meeting_link || m.title, m.title)}><RotateCcw className="h-3 w-3" /> Rejoin</Button>
+                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10" title="Delete meeting" onClick={() => setMeetingToDelete(m)}><Trash2 className="h-3.5 w-3.5" /></Button>
                     </div>
                   </div>
                 ))}

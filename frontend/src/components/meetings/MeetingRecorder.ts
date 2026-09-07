@@ -1,7 +1,6 @@
 import { toast } from "sonner";
-import { apiUpload } from "@/lib/api";
+import { apiUpload, apiCreate, apiList, apiUpdate } from "@/lib/api";
 import { Track, type Room } from "livekit-client";
-
 export interface RecordingSettings {
   mode: "auto" | "audio" | "screen";
   includeAudio: boolean;
@@ -529,8 +528,38 @@ export class MeetingRecorder {
         if (settings.autoUpload && token && blob.size > 0) {
           try {
             const file = new File([blob], filename, { type: mime });
-            const uploadRes = await apiUpload("workplace-files", file, `recordings/${filename}`);
+            const path = `recordings/${filename}`;
+            const uploadRes = await apiUpload("workplace-files", file, path);
             if (uploadRes?.path || uploadRes?.url) {
+              
+              const rawUser = localStorage.getItem("mk_user");
+              const userObj = rawUser ? JSON.parse(rawUser) : null;
+              const userId = userObj?.user?.id || userObj?.id;
+
+              if (userId) {
+                try {
+                  await apiCreate("workplace_files", {
+                    uploaded_by: userId,
+                    project_id: null,
+                    client_id: null,
+                    file_name: filename,
+                    file_path: path,
+                    file_size: file.size,
+                    mime_type: file.type || "video/webm",
+                    version: 1,
+                    visibility: "private"
+                  });
+
+                  const meetings = (await apiList("meetings", "")) as any[];
+                  const meeting = meetings?.find((m: any) => m.meeting_link === this.options.roomName || m.title === this.options.roomName || m.id === this.options.roomName);
+                  if (meeting && meeting.id) {
+                    await apiUpdate("meetings", `eq__id=${meeting.id}`, { recording_url: path });
+                  }
+                } catch (dbErr) {
+                  console.info("Could not save to DB:", dbErr);
+                }
+              }
+
               toast.success("Recording saved to Workplace files");
             }
           } catch (uploadErr) {

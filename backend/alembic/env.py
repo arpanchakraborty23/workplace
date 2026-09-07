@@ -12,9 +12,12 @@ if config.config_file_name is not None:
 
 from app.core.config import settings
 from app.db.base import Base
+import app.models
 
 target_metadata = Base.metadata
-config.set_main_option("sqlalchemy.url", settings.database_url)
+from app.db.session import _normalize_url
+url = _normalize_url(settings.database_url)
+config.set_main_option("sqlalchemy.url", url)
 
 
 def run_migrations_offline() -> None:
@@ -36,8 +39,10 @@ def do_run_migrations(connection):
 
 
 async def run_async_migrations():
+    section = config.get_section(config.config_ini_section, {})
+    section["sqlalchemy.url"] = config.get_main_option("sqlalchemy.url")
     connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )

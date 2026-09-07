@@ -86,6 +86,7 @@ import {
   type AudioSettingsState,
   type MeetingOptionsState,
 } from "./AudioDeviceSettings";
+// Virtual background processor is dynamically imported from '@livekit/track-processors' to avoid bundling WASM when unused
 import {
   VirtualBackgroundModal,
   type VirtualBackgroundConfig,
@@ -355,9 +356,11 @@ export default function MeetingRoom({
   const [layoutModalOpen, setLayoutModalOpen] = useState(false);
   const [pinnedIdentity, setPinnedIdentity] = useState<string | null>(null);
 
-  // ---- Virtual Background State ----
+  // ---- Virtual Background State (real segmentation via LiveKit BackgroundProcessor) ----
   const [virtualBg, setVirtualBg] = useState<VirtualBackgroundConfig>(loadSavedVirtualBackground);
   const [bgModalOpen, setBgModalOpen] = useState(false);
+  const bgProcessorRef = useRef<any>(null);
+  const bgProcessorReadyRef = useRef(false);
   const [meetingOpts, setMeetingOpts] = useState<MeetingOptionsState>(loadSavedMeetingOptions);
   const [dataSaver, setDataSaver] = useState<boolean>(() => loadSavedDataSaver());
   const [presentationFit, setPresentationFit] = useState<"contain" | "cover">("contain");
@@ -415,6 +418,76 @@ export default function MeetingRoom({
     room.on(RoomEvent.TrackSubscribed, onSub as unknown as () => void);
     return () => { room.off(RoomEvent.TrackSubscribed, onSub as unknown as () => void); };
   }, [room, dataSaver]);
+
+  // ---- Virtual Background: replace background via LiveKit segmentation (not CSS mix) ----
+  useEffect(() => {
+    if (!room) return;
+    const pub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const track: any = (pub as any)?.track;
+    if (!track) return;
+    // When camera is off, the publication/track is muted/recreated on next toggle — effect re-runs via isCameraEnabled
+    if (!isCameraEnabled && virtualBg.type !== "none") {
+      // still apply so next camera-on inherits processor; don't return early
+    }
+    let cancelled = false;
+    const apply = async () => {
+      try {
+        const mod: any = await import("@livekit/track-processors");
+        const BackgroundProcessor = mod.BackgroundProcessor || mod.default?.BackgroundProcessor;
+        const supportsBackgroundProcessors = mod.supportsBackgroundProcessors || mod.default?.supportsBackgroundProcessors;
+        if (typeof supportsBackgroundProcessors === "function" && !supportsBackgroundProcessors()) {
+          if (virtualBg.type !== "none") toast.error("This browser does not support virtual background (needs WebGL2 / WASM)");
+          return;
+        }
+        if (!BackgroundProcessor) return;
+        if (!bgProcessorRef.current) {
+          try {
+            const proc = BackgroundProcessor({ mode: "disabled" } as any);
+            bgProcessorRef.current = proc;
+            await track.setProcessor(proc);
+            bgProcessorReadyRef.current = true;
+          } catch (e) {
+            console.warn("Failed to init BackgroundProcessor", e);
+            return;
+          }
+        }
+        const proc = bgProcessorRef.current;
+        if (!proc || cancelled) return;
+        if (virtualBg.type === "none") {
+          await proc.switchTo({ mode: "disabled" } as any);
+        } else if (virtualBg.type === "blur-slight") {
+          await proc.switchTo({ mode: "background-blur", blurRadius: 8 } as any);
+        } else if (virtualBg.type === "blur-heavy") {
+          await proc.switchTo({ mode: "background-blur", blurRadius: 20 } as any);
+        } else if ((virtualBg.type === "preset" || virtualBg.type === "custom") && virtualBg.url) {
+          await proc.switchTo({ mode: "virtual-background", imagePath: virtualBg.url } as any);
+        }
+      } catch (e) {
+        console.warn("BackgroundProcessor failed", e);
+        // Do not spam user on every switch — only for virtual-background attempts
+        if (virtualBg.type === "preset" || virtualBg.type === "custom") {
+          toast.error("Could not apply virtual background — image may block CORS");
+        }
+      }
+    };
+    void apply();
+    return () => { cancelled = true; };
+  }, [room, virtualBg, isCameraEnabled]);
+
+  useEffect(() => {
+    return () => {
+      // Cleanup processor on unmount / leave
+      try {
+        const pub: any = room?.localParticipant?.getTrackPublication(Track.Source.Camera)?.track;
+        if (pub && bgProcessorRef.current) {
+          void pub.stopProcessor?.();
+        }
+      } catch {}
+      bgProcessorRef.current = null;
+      bgProcessorReadyRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---- Server-Side Egress Recording ----
   const [isRecording, setIsRecording] = useState(false);
@@ -477,7 +550,16 @@ export default function MeetingRoom({
         });
         if (r.ok) {
           const data = await r.json();
-          toast.success(data.url ? "Recording saved to cloud storage" : "Recording stopped");
+          if (data.url || data.stored_path) {
+            toast.success("Recording saved — find it in Dashboard: Meetings → Recordings and Files → Videos", {
+              duration: 6000,
+              description: data.stored_path || data.url,
+            });
+            // Let dashboard History + Files pick it up: they poll / broadcast. Nudge via storage event.
+            try { localStorage.setItem("mk_recordings_updated", String(Date.now())); } catch {}
+          } else {
+            toast.success("Recording stopped — finalizing in cloud (check Recordings tab in a few seconds)");
+          }
         } else {
           toast.error("Failed to stop recording");
         }
@@ -1166,31 +1248,11 @@ export default function MeetingRoom({
                   : "border-white/10",
               )}
             >
-              {/* Virtual Background image layer if preset or custom */}
-              {tiles[0]?.isYou &&
-                virtualBg &&
-                (virtualBg.type === "preset" || virtualBg.type === "custom") &&
-                virtualBg.url && (
-                  <img
-                    src={virtualBg.url}
-                    alt="Virtual Background"
-                    className="absolute inset-0 h-full w-full object-cover z-0"
-                  />
-                )}
-
               {tiles[0]?.camRef ? (
                 <div className="relative h-full w-full z-10">
                   <VideoTrack
                     trackRef={tiles[0].camRef}
-                    className={cn(
-                      "h-full w-full object-cover rounded-3xl transition-all duration-200",
-                      tiles[0]?.isYou && virtualBg?.type === "blur-slight" && "blur-sm",
-                      tiles[0]?.isYou && virtualBg?.type === "blur-heavy" && "blur-xl",
-                      tiles[0]?.isYou &&
-                        (virtualBg?.type === "preset" || virtualBg?.type === "custom") &&
-                        virtualBg?.url &&
-                        "mix-blend-luminosity opacity-90",
-                    )}
+                    className="h-full w-full object-cover rounded-3xl"
                   />
                 </div>
               ) : (
@@ -2081,15 +2143,15 @@ export default function MeetingRoom({
         isHost={isHost}
       />
 
-      {/* Internal Employee Call Invite Dialog */}
+      {/* Internal Employee Call Invite Dialog — dashboard palette, call button fully visible */}
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
-        <DialogContent className="max-w-md bg-[hsl(240_5%_9%)] text-white border border-white/20 shadow-2xl flex flex-col max-h-[90vh] p-0 gap-0 overflow-hidden">
-          <DialogHeader className="shrink-0 px-5 pt-5 pb-3 border-b border-white/10">
-            <DialogTitle className="text-[14px] font-semibold text-white flex items-center gap-2">
+        <DialogContent className="max-w-md w-[calc(100vw-1.5rem)] bg-popover text-popover-foreground border border-border shadow-2xl flex flex-col max-h-[90vh] p-0 gap-0 overflow-hidden">
+          <DialogHeader className="shrink-0 px-5 pt-5 pb-3 border-b border-border bg-muted/20">
+            <DialogTitle className="text-[14px] font-semibold flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-primary" /> Add someone to this meeting
             </DialogTitle>
-            <p className="text-[11px] text-white/50 mt-1">
-              Colleagues will receive an incoming call ringtone to join <span className="text-white/80 font-medium">"{meetingTitle}"</span>.
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Colleagues will receive an incoming call ringtone to join <span className="text-foreground font-medium">"{meetingTitle}"</span>.
             </p>
           </DialogHeader>
           <div className="flex-1 overflow-hidden px-5 py-4 min-h-0">
@@ -2136,13 +2198,13 @@ function LayoutSwitcherModal({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md bg-black text-white border border-white/20 shadow-2xl p-0 overflow-hidden font-sans">
-        <DialogHeader className="px-5 pt-4 pb-2 border-b border-white/15 bg-white/5">
-          <DialogTitle className="flex items-center gap-2 text-[15px] font-semibold text-white">
-            <LayoutGrid className="h-4 w-4 text-white" />
+      <DialogContent className="max-w-md bg-popover text-popover-foreground border border-border shadow-2xl p-0 overflow-hidden font-sans">
+        <DialogHeader className="px-5 pt-4 pb-2 border-b border-border bg-muted/20">
+          <DialogTitle className="flex items-center gap-2 text-[15px] font-semibold">
+            <LayoutGrid className="h-4 w-4 text-primary" />
             Change Layout
           </DialogTitle>
-          <p className="text-[11px] text-white/60">
+          <p className="text-[11px] text-muted-foreground">
             Choose how participants are displayed. Synchronizes with live composite recording.
           </p>
         </DialogHeader>
@@ -2157,23 +2219,23 @@ function LayoutSwitcherModal({
             }}
             className={`w-full flex items-start gap-3.5 p-3 rounded-xl border text-left transition-all ${
               currentMode === "grid"
-                ? "border-white bg-white/15 text-white shadow-lg ring-1 ring-white"
-                : "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                ? "border-primary bg-primary/10 text-foreground shadow-sm ring-1 ring-primary/20"
+                : "border-border bg-muted/20 text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/20 text-white">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 border border-primary/20 text-primary">
               <LayoutGrid className="h-5 w-5" />
             </div>
             <div className="flex-1">
               <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-white">Tiled (Auto Grid)</span>
+                <span className="text-[13px] font-semibold">Tiled (Auto Grid)</span>
                 {currentMode === "grid" && (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-black shadow font-bold">
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow font-bold">
                     <Check className="h-2.5 w-2.5 stroke-[3]" />
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-white/60 mt-0.5 leading-relaxed">
+              <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
                 Shows all participants evenly in a balanced grid. Recommended for team syncs.
               </p>
             </div>
@@ -2188,23 +2250,23 @@ function LayoutSwitcherModal({
             }}
             className={`w-full flex items-start gap-3.5 p-3 rounded-xl border text-left transition-all ${
               currentMode === "spotlight"
-                ? "border-white bg-white/15 text-white shadow-lg ring-1 ring-white"
-                : "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                ? "border-primary bg-primary/10 text-foreground shadow-sm ring-1 ring-primary/20"
+                : "border-border bg-muted/20 text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/20 text-white">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 border border-primary/20 text-primary">
               <Focus className="h-5 w-5" />
             </div>
             <div className="flex-1">
               <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-white">Spotlight (Active Speaker)</span>
+                <span className="text-[13px] font-semibold">Spotlight (Active Speaker)</span>
                 {currentMode === "spotlight" && (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-black shadow font-bold">
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow font-bold">
                     <Check className="h-2.5 w-2.5 stroke-[3]" />
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-white/60 mt-0.5 leading-relaxed">
+              <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
                 The active speaker or pinned participant takes the main canvas. Focuses on the presenter.
               </p>
             </div>
@@ -2219,37 +2281,37 @@ function LayoutSwitcherModal({
             }}
             className={`w-full flex items-start gap-3.5 p-3 rounded-xl border text-left transition-all ${
               currentMode === "sidebar"
-                ? "border-white bg-white/15 text-white shadow-lg ring-1 ring-white"
-                : "border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                ? "border-primary bg-primary/10 text-foreground shadow-sm ring-1 ring-primary/20"
+                : "border-border bg-muted/20 text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/20 text-white">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 border border-primary/20 text-primary">
               <Columns className="h-5 w-5" />
             </div>
             <div className="flex-1">
               <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-white">Sidebar (Stage & Filmstrip)</span>
+                <span className="text-[13px] font-semibold">Sidebar (Stage & Filmstrip)</span>
                 {currentMode === "sidebar" && (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white text-black shadow font-bold">
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow font-bold">
                     <Check className="h-2.5 w-2.5 stroke-[3]" />
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-white/60 mt-0.5 leading-relaxed">
+              <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
                 Active speaker is presented in main center canvas, with attendees in a vertical filmstrip.
               </p>
             </div>
           </button>
         </div>
 
-        <div className="px-5 py-2.5 border-t border-white/15 bg-white/5 flex items-center justify-between text-[11px] text-white/60">
+        <div className="px-5 py-2.5 border-t border-border bg-muted/30 flex items-center justify-between text-[11px] text-muted-foreground">
           <span>Synced with Markom Composite Egress</span>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => onOpenChange(false)}
-            className="h-7 text-[11px] text-white/70 hover:text-white hover:bg-white/10"
+            className="h-7 text-[11px]"
           >
             Cancel
           </Button>
@@ -2266,7 +2328,7 @@ function SoloOrTileCard({
   speaking,
   raised,
   isSolo,
-  virtualBg,
+  virtualBg: _virtualBg,
   className,
 }: {
   tile: { identity: string; name: string; camRef: TrackReference | null; isYou: boolean };
@@ -2276,14 +2338,8 @@ function SoloOrTileCard({
   virtualBg?: VirtualBackgroundConfig;
   className?: string;
 }) {
-  const hasCustomBg =
-    tile.isYou &&
-    virtualBg &&
-    (virtualBg.type === "preset" || virtualBg.type === "custom") &&
-    virtualBg.url;
-  const isSlightBlur = tile.isYou && virtualBg?.type === "blur-slight";
-  const isHeavyBlur = tile.isYou && virtualBg?.type === "blur-heavy";
-
+  // Virtual background is now applied via LiveKit BackgroundProcessor (segmentation replace), not CSS mix-blend.
+  // Rendering is clean — processor already replaced background on the track itself.
   return (
     <div
       className={cn(
@@ -2297,24 +2353,10 @@ function SoloOrTileCard({
         className,
       )}
     >
-      {/* Background layer if preset/custom background is applied */}
-      {hasCustomBg && (
-        <img
-          src={virtualBg?.url}
-          alt="Virtual Background"
-          className="absolute inset-0 h-full w-full object-cover z-0"
-        />
-      )}
-
       {tile.camRef ? (
         <VideoTrack
           trackRef={tile.camRef}
-          className={cn(
-            "relative z-10 h-full w-full object-cover rounded-2xl transition-all duration-200",
-            isSlightBlur && "blur-sm",
-            isHeavyBlur && "blur-xl",
-            hasCustomBg && "mix-blend-luminosity opacity-90",
-          )}
+          className="relative z-10 h-full w-full object-cover rounded-2xl"
         />
       ) : (
         <div
@@ -2413,9 +2455,9 @@ function InviteList({
   return (
     <div className="flex flex-col gap-3 h-full">
       <div className="relative shrink-0">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/40" />
+        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
         <Input
-          className="h-9 pl-8 text-[12px] border-white/20 bg-white/5 text-white placeholder:text-white/40 focus-visible:ring-primary"
+          className="h-9 pl-8 text-[12px] bg-background border-border text-foreground placeholder:text-muted-foreground focus-visible:ring-primary"
           placeholder="Type a name or email to search..."
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -2423,15 +2465,15 @@ function InviteList({
         />
       </div>
       <ScrollArea className="flex-1 min-h-0 max-h-[340px]">
-        <div className="space-y-1.5 pr-1">
+        <div className="space-y-1.5 pr-2 pb-3">
           {loading && list.length === 0 && (
-            <p className="py-6 text-center text-[12px] text-white/40">Loading employees...</p>
+            <p className="py-6 text-center text-[12px] text-muted-foreground">Loading employees...</p>
           )}
           {!loading && needle && list.length === 0 && (
-            <p className="py-6 text-center text-[12px] text-white/40">No employees match "{q}"</p>
+            <p className="py-6 text-center text-[12px] text-muted-foreground">No employees match "{q}"</p>
           )}
           {!loading && !needle && list.length === 0 && (
-            <p className="py-6 text-center text-[12px] text-white/40">No employees found in directory</p>
+            <p className="py-6 text-center text-[12px] text-muted-foreground">No employees found in directory</p>
           )}
           {list.map((p: any) => {
             const uid = String(p.user_id).toLowerCase();
@@ -2443,37 +2485,37 @@ function InviteList({
             return (
               <div
                 key={p.user_id}
-                className="flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 bg-white/[0.04] hover:bg-white/[0.08] text-white border border-white/10 transition-colors"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 bg-muted/20 hover:bg-muted/40 text-foreground border border-border transition-colors overflow-visible"
               >
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <Avatar className="h-8 w-8 shrink-0">
-                    <AvatarFallback className="text-[11px] font-bold bg-white text-black">
+                    <AvatarFallback className="text-[11px] font-bold bg-primary/15 text-primary">
                       {nameInitials(p.full_name || "")}
                     </AvatarFallback>
                   </Avatar>
                   <div className="min-w-0 flex-1">
                     <div className="font-medium text-[12px] truncate">{p.full_name || "Unknown"}</div>
                     {p.designation ? (
-                      <div className="text-[10px] text-white/50 truncate">{p.designation}</div>
+                      <div className="text-[10px] text-muted-foreground truncate">{p.designation}</div>
                     ) : (
-                      p.email && <div className="text-[10px] text-white/40 truncate">{p.email}</div>
+                      p.email && <div className="text-[10px] text-muted-foreground truncate">{p.email}</div>
                     )}
                   </div>
                 </div>
 
-                <div className="shrink-0">
+                <div className="shrink-0 ml-2 flex items-center">
                   {isAlreadyIn ? (
-                    <span className="inline-flex items-center text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                    <span className="inline-flex items-center text-[10px] font-medium text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full whitespace-nowrap">
                       In meeting
                     </span>
                   ) : isRinging ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full animate-pulse">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-600 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-full animate-pulse whitespace-nowrap">
                       <PhoneCall className="h-2.5 w-2.5" /> Ringing…
                     </span>
                   ) : (
                     <Button
                       size="sm"
-                      className="h-7 px-3 text-[11px] font-semibold bg-white hover:bg-white/90 text-black rounded-full gap-1 shadow-sm transition-transform active:scale-95"
+                      className="h-7 px-3.5 text-[11px] font-semibold bg-primary hover:bg-primary/90 text-primary-foreground rounded-full gap-1 shadow-sm whitespace-nowrap shrink-0 min-w-[66px] justify-center transition-transform active:scale-95"
                       onClick={() => onPick(p.user_id, p.full_name)}
                     >
                       <PhoneCall className="h-3 w-3" /> Ring

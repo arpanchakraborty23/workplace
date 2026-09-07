@@ -182,16 +182,30 @@ async def start_recording(
         await lkapi.aclose()
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
-        from sqlalchemy import update as sa_update
-
+        from sqlalchemy import update as sa_update, select as sa_select
         from app.models.workplace import Meeting
 
-        await db.execute(
-            sa_update(Meeting)
-            .where(Meeting.meeting_link == room)
-            .values(recording_url=f"egress:{info.egress_id}")
-        )
-        await db.commit()
+        # Check if meeting exists
+        mt = (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+        if not mt:
+            mt = Meeting(
+                created_by=user["user_id"],
+                title=room,
+                scheduled_at=datetime.now(tz=IST).isoformat(),
+                duration_minutes=30,
+                meeting_link=room,
+                recording_url=f"egress:{info.egress_id}",
+                status="ended" # Ended so it shows in history/recordings
+            )
+            db.add(mt)
+            await db.commit()
+        else:
+            await db.execute(
+                sa_update(Meeting)
+                .where(Meeting.meeting_link == room)
+                .values(recording_url=f"egress:{info.egress_id}")
+            )
+            await db.commit()
     except Exception:
         await db.rollback()
     try:
@@ -250,6 +264,38 @@ async def stop_recording(
     except Exception:
         result = None
         await db.rollback()
+
+    # Also surface in Files → My Files by creating a WorkplaceFile row for the recording (dashboard visibility).
+    # This lets recordings be opened from Meetings → History → Recordings *and* from Files (videos).
+    if stored_path and stored_path.startswith("recordings/"):
+        try:
+            from sqlalchemy import select as sa_select
+
+            from app.models.workplace import WorkplaceFile
+
+            exists = (
+                (await db.execute(sa_select(WorkplaceFile).where(WorkplaceFile.file_path == stored_path)))
+                .scalars()
+                .first()
+            )
+            if not exists:
+                fname = stored_path.split("/")[-1] or "recording.mp4"
+                db.add(
+                    WorkplaceFile(
+                        file_name=fname,
+                        file_path=stored_path,
+                        file_size=0,
+                        mime_type="video/mp4",
+                        uploaded_by=user["user_id"],
+                    )
+                )
+                await db.commit()
+                try:
+                    await event_bus.broadcast("workplace_files", "insert", stored_path)
+                except Exception:
+                    pass
+        except Exception:
+            await db.rollback()
     try:
         if (
             result is not None
