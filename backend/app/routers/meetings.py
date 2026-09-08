@@ -171,7 +171,12 @@ async def direct_call(
         else:
             if meeting.status == "scheduled":
                 meeting.status = "ongoing"
-            if payload.title and (not meeting.title or meeting.title == "Unlisted Meeting" or meeting.title.startswith("call-") or meeting.title.startswith("call:")):
+            if payload.title and (
+                not meeting.title
+                or meeting.title == "Unlisted Meeting"
+                or meeting.title.startswith("call-")
+                or meeting.title.startswith("call:")
+            ):
                 meeting.title = payload.title
 
             for uid in payload.callee_ids:
@@ -762,25 +767,33 @@ async def delete_meeting(
         raise HTTPException(status_code=404, detail="Meeting not found")
 
     uid = user["user_id"]
-    is_admin_mgr = any(r in ("admin", "manager") for r in user.get("roles", [])) or user.get("role") in ("admin", "manager")
+    is_admin_mgr = any(r in ("admin", "manager") for r in user.get("roles", [])) or user.get(
+        "role"
+    ) in ("admin", "manager")
 
     if mt.created_by != uid and not is_admin_mgr:
         # If attendee, remove attendee entry so it leaves their history/calendar view
         att = (
-            await db.execute(
-                select(MeetingAttendee).where(
-                    MeetingAttendee.meeting_id == meeting_id,
-                    MeetingAttendee.user_id == uid,
+            (
+                await db.execute(
+                    select(MeetingAttendee).where(
+                        MeetingAttendee.meeting_id == meeting_id,
+                        MeetingAttendee.user_id == uid,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if att:
             await db.delete(att)
             await db.commit()
             await event_bus.broadcast("meetings", "update", str(meeting_id) or "")
             await invalidate_table("meetings", uid, str(meeting_id))
             return {"ok": True, "removed": True}
-        raise HTTPException(status_code=403, detail="Only the host or admin can delete this meeting")
+        raise HTTPException(
+            status_code=403, detail="Only the host or admin can delete this meeting"
+        )
 
     from app.models.workplace import MeetingKnock
 

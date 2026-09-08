@@ -142,6 +142,29 @@ async def lifespan(app: FastAPI):
     logger.info("========== APPLICATION READY ==========")
     asyncio.create_task(seed_default_data())
 
+    # Flush stale role/user caches from previous buggy deploys (signin bug cached employee roles)
+    async def _flush_stale_cache():
+        try:
+            await asyncio.sleep(2)  # wait for redis init
+            from app.services.cache import cache
+
+            await cache.delete_pattern("user:*")
+            cache.clear_l1()
+            logger.info("startup: flushed stale user/role cache (fix for nav downgrade bug)")
+        except Exception as e:
+            logger.warning(f"startup: cache flush skipped: {e}")
+
+    asyncio.create_task(_flush_stale_cache())
+
+    # Auto-checkout at 21:00 IST for anyone who forgot to check out
+    try:
+        from app.services.attendance import attendance_auto_checkout_loop
+
+        asyncio.create_task(attendance_auto_checkout_loop())
+        logger.info("startup: attendance auto-checkout scheduler started (21:00 IST)")
+    except Exception as e:
+        logger.warning(f"startup: auto-checkout scheduler not started: {e}")
+
     try:
         yield
     finally:
@@ -244,7 +267,9 @@ async def global_exception_handler(request: Request, exc: Exception):
         logger.warning(
             f"{request.method} {request.url.path} -> {exc.status_code} {exc.detail} | {CustomException(exc, sys)}"
         )
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=headers)
+        return JSONResponse(
+            status_code=exc.status_code, content={"detail": exc.detail}, headers=headers
+        )
     ce = CustomException(exc, sys)
     logger.error(f"Unhandled {request.method} {request.url.path} -> {ce}")
     return JSONResponse(status_code=500, content={"detail": str(ce)}, headers=headers)

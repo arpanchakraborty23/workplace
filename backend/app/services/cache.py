@@ -11,11 +11,9 @@ Usage:
 
 import json
 import logging
-import sys
 
 from cachetools import TTLCache
 
-from app.core.exceptions import CustomException
 from app.services.redis import get_redis
 
 logger = logging.getLogger(__name__)

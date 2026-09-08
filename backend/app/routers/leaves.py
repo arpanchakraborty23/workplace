@@ -264,7 +264,9 @@ async def decide_leave(
     if not req:
         raise HTTPException(status_code=404, detail="Request not found")
     if req.status not in ("pending", "approved"):
-        raise HTTPException(status_code=400, detail="Only pending or approved requests can be decided")
+        raise HTTPException(
+            status_code=400, detail="Only pending or approved requests can be decided"
+        )
 
     # Permission: only the direct manager or an admin can decide
     requester_prof = (
@@ -309,7 +311,12 @@ async def decide_leave(
             bal.used = int(bal.used or 0) + days
 
     # If rejecting a previously-approved leave, restore the balance
-    if payload.status == "rejected" and prev_status == "approved" and req.leave_type_id and not req.is_wfh:
+    if (
+        payload.status == "rejected"
+        and prev_status == "approved"
+        and req.leave_type_id
+        and not req.is_wfh
+    ):
         days = _days(req.from_date, req.to_date)
         bal = (
             (

@@ -182,6 +182,16 @@ async def generic_list(
         model = TABLE_MAP.get(table)
         if not model:
             raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+        # Lazy auto-checkout: if anyone forgot to check out, close at 21:00 IST.
+        # Runs on every attendance read so the sheet always shows 9 PM for missed outs,
+        # even if the background scheduler was down at 21:00.
+        if table == "attendance":
+            try:
+                from app.services.attendance import run_auto_checkout
+
+                await run_auto_checkout(db)
+            except Exception as ae:
+                logger.warning(f"lazy auto-checkout skipped: {ae}")
 
         # Parse the query before caching so pagination and filters are scoped.
         q = dict(request.query_params)

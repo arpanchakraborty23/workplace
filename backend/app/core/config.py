@@ -20,7 +20,7 @@ except FileNotFoundError:
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://user:pass@localhost:5432/markom"
     jwt_secret: str = "change-me-32-chars-min"
-    jwt_expiry: int = 864000  # 10 days, in seconds
+    jwt_expiry: int = 28800  # 8 hours — session length (Option 3: keep JWT but short session). When it expires frontend re-logins and backend re-reads Profile+UserRole from DB (cache miss).
     gcp_project_id: str = ""
     gcp_bucket_avatars: str = "markom-workplace"
     gcp_bucket_files: str = "markom-workplace"

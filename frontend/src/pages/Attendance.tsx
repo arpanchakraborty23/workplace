@@ -158,17 +158,24 @@ export default function Attendance() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {rows.map((r) => {
+                  const isAuto = (r.notes || "").includes("Auto checkout");
+                  return (
                   <tr key={r.id} className="border-b border-border/50 last:border-0">
                     <td className="py-1.5">{r.work_date}</td>
                     {who !== "me" && <td>{nameOf(r.user_id)}</td>}
                     <td>{fmtTime(r.check_in)}</td>
-                    <td>{fmtTime(r.check_out)}</td>
-                    <td>{hours(r) ? hours(r).toFixed(1) : "â€”"}</td>
+                    <td>
+                      <span className="inline-flex items-center gap-1.5">
+                        {fmtTime(r.check_out)}
+                        {isAuto && <span className="text-[9px] font-semibold tracking-wide uppercase bg-warning/15 text-warning border border-warning/20 rounded px-1 py-0.5 leading-none">Auto 9 PM</span>}
+                      </span>
+                    </td>
+                    <td>{hours(r) ? hours(r).toFixed(1) : "—"}</td>
                     <td className="capitalize text-muted-foreground">{r.work_mode}</td>
                     <td><Chip tone={statusTone(r.status)}>{r.status}</Chip></td>
                   </tr>
-                ))}
+                );})}
               </tbody>
             </table>
           </div>

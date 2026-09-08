@@ -60,7 +60,7 @@ export const DEFAULT_PERMISSIONS: Record<string, Record<PageKey, boolean>> = {
     projects: false, clients: false,
     chat: true, meetings: true, files: true,
     team: false, attendance: false, leaves: false,
-    settings: false,
+    settings: true,
   },
 };
 

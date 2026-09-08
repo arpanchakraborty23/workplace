@@ -156,8 +156,9 @@ async def create_notification(
     await db.flush()
 
     try:
-        from app.services.cache import invalidate_table
         from app.core.events import event_bus
+        from app.services.cache import invalidate_table
+
         await invalidate_table("notifications", user_id)
         await event_bus.broadcast("notifications", "insert", n.id)
     except Exception as e:

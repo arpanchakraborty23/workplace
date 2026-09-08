@@ -10,7 +10,6 @@ Designed to be extractable as a standalone microservice:
 Mirrored by frontend `AudioDeviceSettings.tsx` General tab.
 """
 
-import uuid
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, String, Text

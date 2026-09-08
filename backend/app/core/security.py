@@ -72,41 +72,39 @@ async def get_current_user(
     if cached and isinstance(cached, dict):
         cached_profile = cached.get("profile")
         if isinstance(cached_profile, dict):
-            profile = SimpleNamespace(**cached_profile)
+            cached_profile_obj = SimpleNamespace(**cached_profile)
             return {
                 "user_id": user_id,
-                "profile": profile,
+                "profile": cached_profile_obj,
                 "roles": [normalize_role(role) for role in cached.get("roles", [])],
                 "role": normalize_role(cached.get("role")),
                 "payload": payload,
             }
 
-    # Cache miss — single JOIN query
-    res = await db.execute(
-        select(Profile, UserRole.role)
-        .outerjoin(UserRole, Profile.user_id == UserRole.user_id)
-        .where(Profile.user_id == user_id)
-    )
-    row = res.first()
-    if not row:
+    # Cache miss — fetch profile + all roles separately (correctly handles multi-role)
+    prof_res = await db.execute(select(Profile).where(Profile.user_id == user_id))
+    profile = prof_res.scalars().first()
+    if not profile:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Profile not found")
 
-    profile = row[0]
-    roles = [normalize_role(row[1])] if row[1] else []
+    role_res = await db.execute(select(UserRole.role).where(UserRole.user_id == user_id))
+    role_vals = role_res.scalars().all()
+    roles = [normalize_role(r) for r in role_vals if r]
     primary = next(
-        (rl for rl in ("admin", "manager", "team_lead", "employee") if rl in roles), "user"
+        (rl for rl in ("admin", "manager", "team_lead", "employee") if rl in roles), "employee"
     )
 
     # Cache for 5 minutes
     await cache.set(
         cache_key,
         {
-            "roles": roles,
+            "roles": roles or ["employee"],
             "role": primary,
             "profile": {field: getattr(profile, field, None) for field in PROFILE_CACHE_FIELDS},
         },
         ttl=300,
     )
+    roles = roles or ["employee"]
 
     return {
         "user_id": user_id,

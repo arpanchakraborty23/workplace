@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -182,11 +182,17 @@ async def start_recording(
         await lkapi.aclose()
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
-        from sqlalchemy import update as sa_update, select as sa_select
+        from sqlalchemy import select as sa_select
+        from sqlalchemy import update as sa_update
+
         from app.models.workplace import Meeting
 
         # Check if meeting exists
-        mt = (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+        mt = (
+            (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room)))
+            .scalars()
+            .first()
+        )
         if not mt:
             mt = Meeting(
                 created_by=user["user_id"],
@@ -195,7 +201,7 @@ async def start_recording(
                 duration_minutes=30,
                 meeting_link=room,
                 recording_url=f"egress:{info.egress_id}",
-                status="ended" # Ended so it shows in history/recordings
+                status="ended",  # Ended so it shows in history/recordings
             )
             db.add(mt)
             await db.commit()
@@ -274,7 +280,11 @@ async def stop_recording(
             from app.models.workplace import WorkplaceFile
 
             exists = (
-                (await db.execute(sa_select(WorkplaceFile).where(WorkplaceFile.file_path == stored_path)))
+                (
+                    await db.execute(
+                        sa_select(WorkplaceFile).where(WorkplaceFile.file_path == stored_path)
+                    )
+                )
                 .scalars()
                 .first()
             )
@@ -443,7 +453,8 @@ async def guest_knock(
 async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
-    from sqlalchemy import or_, select as sa_select
+    from sqlalchemy import or_
+    from sqlalchemy import select as sa_select
 
     from app.models.workplace import Meeting
 
@@ -500,7 +511,7 @@ async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
     # Lazy expiry of stale pending knocks
     if (
         k.status == "pending"
-        and (datetime.now(timezone.utc) - k.created_at.replace(tzinfo=timezone.utc)).total_seconds() > KNOCK_TTL_SEC
+        and (datetime.now(UTC) - k.created_at.replace(tzinfo=UTC)).total_seconds() > KNOCK_TTL_SEC
     ):
         k.status = "expired"
         await db.commit()
