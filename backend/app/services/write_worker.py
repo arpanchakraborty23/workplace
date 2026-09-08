@@ -7,22 +7,23 @@ import json
 import logging
 import sys
 
+from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeout
 from sqlalchemy import select
-from redis.exceptions import TimeoutError as RedisTimeout, RedisError
 
 from app.core.events import event_bus
 from app.core.exceptions import CustomException
 from app.db.session import async_session
 from app.services.cache import invalidate_table
 from app.services.redis import get_redis
-from app.services.write_queue import DLQ_STREAM, GROUP, STREAM, ensure_group, enqueue_dlq
+from app.services.write_queue import GROUP, STREAM, enqueue_dlq, ensure_group
 
 logger = logging.getLogger("markom.write_worker")
 
 # reuse TABLE_MAP from generic
-from app.routers.generic import TABLE_MAP
-from app.models.audit import AuditLog
 import uuid
+
+from app.routers.generic import TABLE_MAP
 
 CONSUMER = f"worker-{uuid.uuid4().hex[:8]}"
 BATCH = 20
@@ -30,16 +31,14 @@ BLOCK_MS = 2000
 
 
 async def _process_entry(entry_id: str, fields: dict) -> None:
-    table = fields.get("table")
-    op = fields.get("op", "insert")
+    table = str(fields.get("table", ""))
+    op = str(fields.get("op", "insert"))
     raw_data = fields.get("data", "{}")
     raw_user = fields.get("user", "{}")
-    raw_query = fields.get("query", "{}")
-    ip = fields.get("ip", "")
+    ip = str(fields.get("ip", ""))
     try:
         clean = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
         user = json.loads(raw_user) if isinstance(raw_user, str) else raw_user
-        query = json.loads(raw_query) if isinstance(raw_query, str) else raw_query
     except Exception as e:
         logger.error("write_worker: bad payload %s: %s", entry_id, e)
         await enqueue_dlq(entry_id, fields, f"bad_payload: {e}")
@@ -65,7 +64,17 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                 uid = clean.get("user_id")
                 wdate = clean.get("work_date")
                 if uid and wdate:
-                    existing = (await db.execute(select(Attendance).where(Attendance.user_id == uid, Attendance.work_date == wdate))).scalars().first()
+                    existing = (
+                        (
+                            await db.execute(
+                                select(Attendance).where(
+                                    Attendance.user_id == uid, Attendance.work_date == wdate
+                                )
+                            )
+                        )
+                        .scalars()
+                        .first()
+                    )
                     if existing:
                         logger.info("write_worker: skip dup attendance %s %s", uid, wdate)
                         return
@@ -81,8 +90,21 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                 class _Req:
                     client = type("c", (), {"host": ip})()
 
-                user_for_audit = {"user_id": user.get("user_id", "unknown"), "profile": None, "roles": user.get("roles", [])}
-                db.add(_audit(_Req(), user_for_audit, "create", table, getattr(obj, "id", None), {"payload": clean, "queued": True}))
+                user_for_audit = {
+                    "user_id": user.get("user_id", "unknown"),
+                    "profile": None,
+                    "roles": user.get("roles", []),
+                }
+                db.add(
+                    _audit(
+                        _Req(),  # type: ignore[arg-type]
+                        user_for_audit,
+                        "create",
+                        table,
+                        str(getattr(obj, "id", "")),
+                        {"payload": clean, "queued": True},
+                    )
+                )
             except Exception as ae:
                 logger.debug("audit in worker failed: %s", ae)
             await db.commit()
@@ -97,9 +119,12 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                 channel_id = str(getattr(obj, "channel_id", "") or "")
                 sender_id = str(getattr(obj, "sender_id", "") or "")
                 content = str(getattr(obj, "content", "") or "").strip()
-                if not sender_id.startswith("agent:") and (channel_id.startswith("policy:") or content.lower().startswith("@ai")):
+                if not sender_id.startswith("agent:") and (
+                    channel_id.startswith("policy:") or content.lower().startswith("@ai")
+                ):
                     try:
                         import re
+
                         from app.models.workplace import Message as WorkplaceMessage
                         from app.services.ai_studio import execute_ai_request
                         from app.services.policy_ai import process_policy_channel_message
@@ -111,10 +136,14 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                                 qtxt = re.sub(r"^@ai\s*", "", content, flags=re.IGNORECASE).strip()
                                 ai_res = await execute_ai_request(s2, qtxt, model_mode="chat")
                                 ans = ai_res.get("text", "")
-                                reply = WorkplaceMessage(channel_id=channel_id, sender_id="agent:policy-ai", content=ans)
+                                reply = WorkplaceMessage(
+                                    channel_id=channel_id, sender_id="agent:policy-ai", content=ans
+                                )
                                 s2.add(reply)
                                 await s2.commit()
-                                await event_bus.broadcast("messages", "insert", str(reply.id), {"channel_id": channel_id})
+                                await event_bus.broadcast(
+                                    "messages", "insert", str(reply.id), {"channel_id": channel_id}
+                                )
                     except Exception as ai_e:
                         logger.warning("worker AI reply failed: %s", ai_e)
 
@@ -143,13 +172,15 @@ async def write_worker_loop() -> None:
     while True:
         try:
             # XREADGROUP with block — timeout is normal (no new messages)
-            res = await client.xreadgroup(GROUP, CONSUMER, {STREAM: ">"}, count=BATCH, block=BLOCK_MS)
+            res = await client.xreadgroup(
+                GROUP, CONSUMER, {STREAM: ">"}, count=BATCH, block=BLOCK_MS
+            )
             if not res:
                 continue
-            for _stream, entries in res:
-                for entry_id, fields in entries:
+            for _stream, entries in res:  # type: ignore[str-unpack]
+                for entry_id, fields in entries:  # type: ignore[str-unpack, union-attr]
                     try:
-                        await _process_entry(entry_id, fields)
+                        await _process_entry(str(entry_id), fields)  # type: ignore[arg-type]
                         await client.xack(STREAM, GROUP, entry_id)
                         # optional trim
                     except Exception as e:
@@ -162,7 +193,7 @@ async def write_worker_loop() -> None:
         except asyncio.CancelledError:
             logger.info("write_worker: cancelled")
             break
-        except (RedisTimeout, TimeoutError, asyncio.TimeoutError) as e:
+        except (RedisTimeout, TimeoutError) as e:
             # Redis read timeout — transient, just continue
             logger.debug("write_worker: redis timeout (transient): %s", e)
             await asyncio.sleep(0.5)

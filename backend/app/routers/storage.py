@@ -34,12 +34,15 @@ LOCAL_FALLBACK = Path(__file__).resolve().parents[2] / "uploads"
 
 _gcs_client_cache: dict = {}
 
+
 def _get_gcs_bucket(bucket_key: str):
     bucket_name = BUCKET_MAP.get(bucket_key)
     if not bucket_name:
         raise HTTPException(status_code=404, detail=f"Unknown bucket {bucket_key}")
     # Fast local fallback: if no credentials and no project, skip GCS client creation (slow)
-    credentials_path = settings.google_application_credentials or os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+    credentials_path = settings.google_application_credentials or os.getenv(
+        "GOOGLE_APPLICATION_CREDENTIALS", ""
+    )
     has_creds = bool(credentials_path and Path(credentials_path).is_file())
     has_project = bool(settings.gcp_project_id)
     if not has_creds and not has_project and not os.getenv("K_SERVICE"):
@@ -123,7 +126,16 @@ async def upload(
         p.write_bytes(data)
     # Temp store in Redis with TTL 2h — for fast preview/list before DB, auto-expire or removed when done
     try:
-        await cache.set(f"temp:file:{dest_path}", {"file_name": file.filename, "size": len(data), "uploaded_by": user["user_id"], "bucket": bucket}, ttl=7200)
+        await cache.set(
+            f"temp:file:{dest_path}",
+            {
+                "file_name": file.filename,
+                "size": len(data),
+                "uploaded_by": user["user_id"],
+                "bucket": bucket,
+            },
+            ttl=7200,
+        )
     except Exception:
         pass
     return {"path": dest_path, "fullPath": dest_path}

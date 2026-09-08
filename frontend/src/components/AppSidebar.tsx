@@ -15,8 +15,8 @@ import {
   FileText,
   Video,
   Sparkles,
-  PanelLeftClose,
-  PanelLeft,
+  ChevronRight,
+  ChevronLeft,
 } from "lucide-react";
 import { MarkomLogo } from "./MarkomLogo";
 import { Link, useLocation } from "react-router-dom";
@@ -96,7 +96,7 @@ export function filterNavGroups(groups: NavGroup[], permissions: Record<string, 
 }
 
 
-export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
+export function SidebarContent({ collapsed = false, onNavigate, onToggle }: { collapsed?: boolean; onNavigate?: () => void; onToggle?: () => void }) {
   const location = useLocation();
   const { profile, permissions, signOut } = useAuth();
 
@@ -109,13 +109,24 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
   return (
     <>
       {/* Workspace header */}
-      <div className={cn("flex items-center h-11 border-b border-sidebar-border", collapsed ? "justify-center px-2" : "gap-2 px-3")}>
+      <div className={cn("flex items-center h-11 border-b border-sidebar-border shrink-0 px-2", collapsed ? "justify-between" : "gap-0")}>
         <MarkomLogo size={20} />
         {!collapsed && (
-          <span className="font-bold uppercase tracking-[0.08em] text-[14px] text-sidebar-accent-foreground">
+          <span className="font-bold uppercase tracking-[0.08em] text-[14px] text-sidebar-accent-foreground flex-1 ml-1">
             Workplace
           </span>
         )}
+        <button
+          onClick={onToggle}
+          className={cn(
+            "p-0.5 rounded text-sidebar-foreground/40 hover:text-sidebar-foreground hover:bg-sidebar-accent transition-opacity",
+            collapsed ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+          )}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse to icons"}
+          title={collapsed ? "Expand sidebar" : "Collapse"}
+        >
+          {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
+        </button>
       </div>
 
       {/* Nav */}
@@ -213,25 +224,12 @@ export function AppSidebar({ collapsed = false, onToggle }: { collapsed?: boolea
   return (
     <aside
       className={cn(
-        "hidden md:flex flex-col self-start sticky top-0 h-[calc(100vh-1.5rem)] rounded-xl border border-sidebar-border bg-sidebar overflow-hidden transition-all duration-200",
+        "hidden md:flex flex-col self-start sticky top-0 h-[calc(100vh-1.5rem)] rounded-xl border border-sidebar-border bg-sidebar overflow-hidden transition-all duration-200 group",
         collapsed ? "w-16" : "w-52"
       )}
     >
       <div className="flex flex-col flex-1 min-h-0">
-        {/* collapse toggle */}
-        <div className={cn("flex items-center h-2 shrink-0", collapsed ? "justify-center py-1" : "justify-end px-1 py-1")}>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onToggle}
-            className="h-6 w-6 text-sidebar-foreground hover:bg-sidebar-accent"
-            title={collapsed ? "Expand sidebar" : "Collapse to icons"}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse to icons"}
-          >
-            {collapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-          </Button>
-        </div>
-        <SidebarContent collapsed={collapsed} />
+        <SidebarContent collapsed={collapsed} onToggle={onToggle} />
       </div>
     </aside>
   );

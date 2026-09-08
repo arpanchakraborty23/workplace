@@ -88,15 +88,22 @@ async def enqueue_write(
             "table": table,
             "op": op,
             "data": json.dumps(clean, default=str),
-            "user": json.dumps({"user_id": user.get("user_id"), "roles": user.get("roles", []), "role": user.get("role")}, default=str),
+            "user": json.dumps(
+                {
+                    "user_id": user.get("user_id"),
+                    "roles": user.get("roles", []),
+                    "role": user.get("role"),
+                },
+                default=str,
+            ),
             "query": json.dumps(query or {}, default=str),
             "ip": request_ip or "",
             "req_id": str(uuid.uuid4()),
         }
         # XADD with maxlen approx 10000 to bound memory
-        entry_id = await client.xadd(STREAM, payload, maxlen=10000, approximate=True)
+        entry_id = await client.xadd(STREAM, payload, maxlen=10000, approximate=True)  # type: ignore[arg-type]
         logger.info("write_queue: enqueued %s/%s -> %s", table, op, entry_id)
-        return True, entry_id
+        return True, str(entry_id)
     except Exception as e:
         logger.warning("write_queue enqueue failed for %s: %s", table, e)
         return False, None
@@ -107,6 +114,11 @@ async def enqueue_dlq(original_id: str, fields: dict, error: str) -> None:
     if client is None:
         return
     try:
-        await client.xadd(DLQ_STREAM, {**fields, "error": error, "original_id": original_id}, maxlen=5000, approximate=True)
+        await client.xadd(
+            DLQ_STREAM,
+            {**fields, "error": error, "original_id": original_id},
+            maxlen=5000,
+            approximate=True,
+        )
     except Exception:
         pass

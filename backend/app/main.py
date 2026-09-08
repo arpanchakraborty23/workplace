@@ -10,12 +10,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func as _func
+from sqlalchemy import select as _select
 
 from app import models as _models  # noqa: F401 — ensure all models register with Base.metadata
 from app.core.config import settings
 from app.core.exceptions import CustomException
 from app.db.base import Base
 from app.db.session import async_session, engine
+from app.models.hr import CompanySettings as _CompanySettings
+from app.models.hr import LeaveType
 from app.routers import (
     ai,
     audit,
@@ -35,8 +39,6 @@ from app.routers import (
     user_settings,
 )
 from app.services.redis import close_redis, init_redis
-from sqlalchemy import func as _func, select as _select
-from app.models.hr import CompanySettings as _CompanySettings, LeaveType
 
 logging.basicConfig(
     level=logging.INFO,
@@ -49,7 +51,6 @@ logger = logging.getLogger("markom")
 async def seed_default_data() -> None:
     """Seed small defaults without delaying the HTTP server becoming ready."""
     try:
-
         async with async_session() as s:
             n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
             if n == 0:
@@ -57,6 +58,41 @@ async def seed_default_data() -> None:
                 s.add(LeaveType(name="Sick Leave", default_annual_quota=12))
                 await s.commit()
                 logger.info("background: seeded default leave types")
+
+        # Auto-provision LeaveBalance rows for all users x all types for current year
+        from datetime import datetime
+
+        from app.models.hr import LeaveBalance as _LB
+        from app.models.user import Profile as _Profile
+
+        year = datetime.utcnow().year
+        async with async_session() as s:
+            types = (await s.execute(_select(LeaveType))).scalars().all()
+            users = (await s.execute(_select(_Profile))).scalars().all()
+            if types and users:
+                existing = (
+                    await s.execute(_select(_LB.user_id, _LB.leave_type_id).where(_LB.year == year))
+                ).all()
+                existing_set = {(r[0], r[1]) for r in existing}
+                added = 0
+                for u in users:
+                    for t in types:
+                        if (u.user_id, t.id) not in existing_set:
+                            s.add(
+                                _LB(
+                                    user_id=u.user_id,
+                                    leave_type_id=t.id,
+                                    total=t.default_annual_quota,
+                                    used=0,
+                                    year=year,
+                                )
+                            )
+                            added += 1
+                if added:
+                    await s.commit()
+                    logger.info(
+                        "background: auto-provisioned %d leave_balances for year %d", added, year
+                    )
     except Exception:
         logger.warning("background: leave type seed skipped", exc_info=True)
 
@@ -86,7 +122,9 @@ async def seed_default_data() -> None:
                 )
 
         async with async_session() as s:
-            n = (await s.execute(_select(_func.count()).select_from(_CompanySettings))).scalar() or 0
+            n = (
+                await s.execute(_select(_func.count()).select_from(_CompanySettings))
+            ).scalar() or 0
             if n == 0:
                 s.add(
                     _CompanySettings(
@@ -184,9 +222,7 @@ async def lifespan(app: FastAPI):
                     )
                 )
                 await conn.execute(
-                    text(
-                        "ALTER TABLE company_settings ALTER COLUMN user_id DROP NOT NULL"
-                    )
+                    text("ALTER TABLE company_settings ALTER COLUMN user_id DROP NOT NULL")
                 )
             logger.info("startup: database initialization completed")
         except Exception:
@@ -355,8 +391,6 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         f"Validation {request.method} {request.url.path} -> {exc} | {CustomException(exc, sys)}"
     )
     return JSONResponse(status_code=422, content={"detail": exc.errors()}, headers=headers)
-
-
 
 
 @app.get("/api/health")

@@ -2,10 +2,11 @@
 Provides PostgREST-like query params for the frontend adapter.
 """
 
-from datetime import datetime
+import asyncio
 import json
 import logging
 import sys
+from datetime import datetime
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -277,7 +278,11 @@ async def generic_list(
             # fetch member channel ids for this user (single query)
             try:
                 member_ids = set(
-                    (await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)))
+                    (
+                        await db.execute(
+                            select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+                        )
+                    )
                     .scalars()
                     .all()
                 )
@@ -298,7 +303,11 @@ async def generic_list(
             uid = user.get("user_id")
             try:
                 member_channel_ids = set(
-                    (await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)))
+                    (
+                        await db.execute(
+                            select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+                        )
+                    )
                     .scalars()
                     .all()
                 )
@@ -306,13 +315,21 @@ async def generic_list(
                 member_channel_ids = set()
             try:
                 open_cids = set(
-                    (await db.execute(select(Channel.id).where(Channel.type.in_(["company", "policy"]))))
+                    (
+                        await db.execute(
+                            select(Channel.id).where(Channel.type.in_(["company", "policy"]))
+                        )
+                    )
                     .scalars()
                     .all()
                 )
             except Exception:
                 open_cids = set()
-            allowed = list(member_channel_ids | open_cids) if (member_channel_ids | open_cids) else ["__no_access__"]
+            allowed = (
+                list(member_channel_ids | open_cids)
+                if (member_channel_ids | open_cids)
+                else ["__no_access__"]
+            )
             stmt = stmt.where(model.channel_id.in_(allowed))
 
         # Messages privacy: private/dm/project messages only if member of channel (even admin blocked if not member)
@@ -320,7 +337,11 @@ async def generic_list(
             uid = user.get("user_id")
             try:
                 member_cids = set(
-                    (await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)))
+                    (
+                        await db.execute(
+                            select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+                        )
+                    )
                     .scalars()
                     .all()
                 )
@@ -329,14 +350,18 @@ async def generic_list(
             try:
                 open_cids = set(
                     (
-                        await db.execute(select(Channel.id).where(Channel.type.in_(["company", "policy"])))
+                        await db.execute(
+                            select(Channel.id).where(Channel.type.in_(["company", "policy"]))
+                        )
                     )
                     .scalars()
                     .all()
                 )
             except Exception:
                 open_cids = set()
-            allowed_cids = list(member_cids | open_cids) if (member_cids | open_cids) else ["__no_access__"]
+            allowed_cids = (
+                list(member_cids | open_cids) if (member_cids | open_cids) else ["__no_access__"]
+            )
             stmt = stmt.where(model.channel_id.in_(allowed_cids))
 
         single = q.pop("single", None)
@@ -454,12 +479,16 @@ async def generic_insert(
             wdate = clean.get("work_date")
             if uid and wdate:
                 existing_att = (
-                    await db.execute(
-                        select(Attendance).where(
-                            Attendance.user_id == uid, Attendance.work_date == wdate
+                    (
+                        await db.execute(
+                            select(Attendance).where(
+                                Attendance.user_id == uid, Attendance.work_date == wdate
+                            )
                         )
                     )
-                ).scalars().first()
+                    .scalars()
+                    .first()
+                )
                 if existing_att:
                     raise HTTPException(
                         status_code=400,
@@ -479,8 +508,6 @@ async def generic_insert(
                     clean["id"] = str(_uuid.uuid4())
                 # quick local cache for instant GET before worker commits (handles multiple hits)
                 try:
-                    q = dict(request.query_params)
-                    user_scope = f"user={user.get('user_id')}&roles={','.join(sorted(user.get('roles', [])))}"
                     # pre-warm cache with queued row so next GET hits cache even before DB
                     # store as would-be row (best-effort, worker will overwrite)
                     queued_row = {**clean}
@@ -496,12 +523,26 @@ async def generic_insert(
                     _aio.create_task(cache.set(f"queued:{clean.get('id')}", queued_row, ttl=10))
                 except Exception:
                     pass
-                ok, entry_id = await enqueue_write(table, "insert", clean, user, dict(request.query_params), request.client.host if request.client else "")
+                ok, entry_id = await enqueue_write(
+                    table,
+                    "insert",
+                    clean,
+                    user,
+                    dict(request.query_params),
+                    request.client.host if request.client else "",
+                )
                 if ok:
-                    logger.info(f"[QUEUE] {user.get('user_id')} queued {table} id={clean.get('id')} entry={entry_id}")
+                    logger.info(
+                        f"[QUEUE] {user.get('user_id')} queued {table} id={clean.get('id')} entry={entry_id}"
+                    )
                     # return 202 immediately — worker will commit + broadcast + invalidate
                     # frontend optimistic already shows 0ms update; this reconciles with queued id
-                    return {"data": clean, "queued": True, "entry_id": entry_id, "id": clean.get("id")}
+                    return {
+                        "data": clean,
+                        "queued": True,
+                        "entry_id": entry_id,
+                        "id": clean.get("id"),
+                    }
         except Exception as qe:
             logger.warning(f"queue attempt failed, falling back to direct DB for {table}: {qe}")
 
@@ -542,10 +583,11 @@ async def generic_insert(
             if not sender_id.startswith("agent:") and (
                 channel_id.startswith("policy:") or msg_content.lower().startswith("@ai")
             ):
+
                 async def _reply_ai_task():
                     try:
-                        import asyncio
                         import re
+
                         from app.db.session import async_session
                         from app.models.workplace import Message as WorkplaceMessage
                         from app.services.ai_studio import execute_ai_request
@@ -555,7 +597,9 @@ async def generic_insert(
                             if channel_id.startswith("policy:"):
                                 await process_policy_channel_message(s, channel_id, msg_content)
                             elif msg_content.lower().startswith("@ai"):
-                                query_text = re.sub(r"^@ai\s*", "", msg_content, flags=re.IGNORECASE).strip()
+                                query_text = re.sub(
+                                    r"^@ai\s*", "", msg_content, flags=re.IGNORECASE
+                                ).strip()
                                 ai_res = await execute_ai_request(s, query_text, model_mode="chat")
                                 answer_text = ai_res.get("text", "")
                                 reply = WorkplaceMessage(
@@ -636,7 +680,8 @@ async def generic_update(
                     # Non-managers can only update their own record
                     if getattr(obj, "user_id", None) != user.get("user_id"):
                         raise HTTPException(
-                            status_code=403, detail="Forbidden: cannot modify another employee's attendance"
+                            status_code=403,
+                            detail="Forbidden: cannot modify another employee's attendance",
                         )
                     # Disallow modifying check_in, work_date, or user_id once recorded
                     clean.pop("check_in", None)
@@ -653,22 +698,33 @@ async def generic_update(
                 if "check_out" in clean and clean["check_out"]:
                     co_val = str(clean["check_out"])
                     try:
-                        cs_row = (await db.execute(select(CompanySettings).limit(1))).scalars().first()
-                        end_cutoff = getattr(cs_row, "work_end_time", "18:30") if cs_row else "18:30"
+                        cs_row = (
+                            (await db.execute(select(CompanySettings).limit(1))).scalars().first()
+                        )
+                        end_cutoff = (
+                            getattr(cs_row, "work_end_time", "18:30") if cs_row else "18:30"
+                        )
                         req_hrs = getattr(cs_row, "required_hours", 8.0) if cs_row else 8.0
 
                         time_part = co_val.split("T")[1][:5] if "T" in co_val else ""
                         ci_time = getattr(obj, "check_in", None)
                         total_hrs = 0.0
                         if ci_time:
-                            ci_dt = datetime.fromisoformat(str(ci_time).replace("+05:30", "").replace("Z", ""))
-                            co_dt = datetime.fromisoformat(co_val.replace("+05:30", "").replace("Z", ""))
+                            ci_dt = datetime.fromisoformat(
+                                str(ci_time).replace("+05:30", "").replace("Z", "")
+                            )
+                            co_dt = datetime.fromisoformat(
+                                co_val.replace("+05:30", "").replace("Z", "")
+                            )
                             total_hrs = (co_dt - ci_dt).total_seconds() / 3600.0
 
                         is_early = False
-                        if time_part and time_part < end_cutoff:
-                            is_early = True
-                        elif total_hrs > 0 and total_hrs < req_hrs:
+                        if (
+                            time_part
+                            and time_part < end_cutoff
+                            or total_hrs > 0
+                            and total_hrs < req_hrs
+                        ):
                             is_early = True
 
                         if is_early and getattr(obj, "status", "") != "half-day":
@@ -759,24 +815,32 @@ async def generic_delete(
                 if ctype in ("private", "group", "private_group", "dm", "project"):
                     # must be member — check DB
                     is_member = (
-                        await db.execute(
-                            select(ChannelMember).where(
-                                ChannelMember.channel_id == ch.id, ChannelMember.user_id == uid
+                        (
+                            await db.execute(
+                                select(ChannelMember).where(
+                                    ChannelMember.channel_id == ch.id, ChannelMember.user_id == uid
+                                )
                             )
                         )
-                    ).scalars().first()
+                        .scalars()
+                        .first()
+                    )
                     if not is_member:
                         continue
                 filtered.append(ch)
             if not filtered:
-                raise HTTPException(status_code=403, detail="Not a member of this channel — cannot delete")
+                raise HTTPException(
+                    status_code=403, detail="Not a member of this channel — cannot delete"
+                )
             rows = filtered  # only delete allowed ones
             # cascade delete members + messages for channels being removed
             for ch in rows:
                 cid = getattr(ch, "id", None)
                 if cid:
                     try:
-                        await db.execute(sa_delete(ChannelMember).where(ChannelMember.channel_id == cid))
+                        await db.execute(
+                            sa_delete(ChannelMember).where(ChannelMember.channel_id == cid)
+                        )
                     except Exception:
                         pass
                     try:
