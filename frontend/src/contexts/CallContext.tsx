@@ -34,20 +34,28 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           limit: 1,
         }));
         const callNotif = data && data[0];
-        if (callNotif && !incomingCall) {
-          const room = new URLSearchParams(new URL(callNotif.link, window.location.origin).search).get("room") || callNotif.link;
-          setIncomingCall({ ...callNotif, room });
-          startRing();
-          // Auto-expire the ringing overlay after 30s
-          setTimeout(() => {
-            setIncomingCall((cur: any) => {
-              if (cur && cur.id === callNotif.id) {
-                void apiUpdate("notifications", `eq__id=${callNotif.id}`, { is_read: true }).catch(() => {});
-                return null;
-              }
-              return cur;
-            });
-          }, 30000);
+        if (callNotif) {
+          const createdAt = callNotif.created_at ? new Date(callNotif.created_at).getTime() : 0;
+          const isStale = createdAt && Date.now() - createdAt > 45000;
+          if (isStale) {
+            void apiUpdate("notifications", `eq__id=${callNotif.id}`, { is_read: true }).catch(() => {});
+            return;
+          }
+          if (!incomingCall) {
+            const room = new URLSearchParams(new URL(callNotif.link, window.location.origin).search).get("room") || callNotif.link;
+            setIncomingCall({ ...callNotif, room });
+            startRing();
+            // Auto-expire the ringing overlay after 30s
+            setTimeout(() => {
+              setIncomingCall((cur: any) => {
+                if (cur && cur.id === callNotif.id) {
+                  void apiUpdate("notifications", `eq__id=${callNotif.id}`, { is_read: true }).catch(() => {});
+                  return null;
+                }
+                return cur;
+              });
+            }, 30000);
+          }
         }
       } catch (err) {
         console.error("Call polling error:", err);
@@ -67,7 +75,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiUpdate("notifications", `eq__id=${call.id}`, { is_read: true });
       setIncomingCall(null);
-      await startCall(call.room);
+      await startCall(call.room, call.body || call.title);
     } catch (e) {
       toast.error("Failed to answer call");
     }

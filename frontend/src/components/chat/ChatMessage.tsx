@@ -4,64 +4,89 @@ import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
-import { Copy, Check, FileCode, FileDown, FileIcon } from "lucide-react";
+import { Copy, Check, FileCode, FileDown, FileIcon, ExternalLink } from "lucide-react";
 import { openSignedFile } from "@/lib/api";
 
 interface ChatMessageProps {
   content: string;
-  isMine: boolean;
+  isMine?: boolean;
 }
 
-function CopyButton({ code }: { code: string }) {
+function CodeBlockCopyButton({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
   };
   return (
     <button
       onClick={handleCopy}
-      className="absolute top-1.5 right-1.5 p-1 rounded bg-white/10 hover:bg-white/20 transition-colors"
+      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-white/10 transition-colors"
       title="Copy code"
     >
-      {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3 text-white/50" />}
+      {copied ? (
+        <>
+          <Check className="h-3 w-3 text-emerald-400" />
+          <span className="text-emerald-400">Copied!</span>
+        </>
+      ) : (
+        <>
+          <Copy className="h-3 w-3" />
+          <span>Copy</span>
+        </>
+      )}
     </button>
   );
 }
 
 function ChatMessageInner({ content, isMine }: ChatMessageProps) {
+  if (!content) return null;
+
   return (
-    <div className="text-[12px] break-words whitespace-pre-wrap leading-relaxed">
+    <div className={`chat-markdown text-[13.5px] leading-relaxed break-words ${isMine ? "text-white" : "text-foreground"}`}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw]}
         components={{
-          // Inline code
+          // Paragraph
+          p({ children }) {
+            return <p className="my-2.5 leading-relaxed first:mt-0 last:mb-0">{children}</p>;
+          },
+
+          // Code blocks & Inline code
           code({ className, children, ...props }) {
             const match = /language-(\w+)/.exec(className || "");
-            const isBlock = String(children).includes("\n");
+            const codeStr = String(children).replace(/\n$/, "");
+            const isBlock = Boolean(match) || codeStr.includes("\n");
 
-            if (isBlock && match) {
-              const codeStr = String(children).replace(/\n$/, "");
+            if (isBlock) {
+              const lang = match ? match[1] : "code";
               return (
-                <div className="relative my-1.5 rounded-lg overflow-hidden border border-white/[0.08]">
-                  <div className="flex items-center gap-1.5 px-3 py-1 bg-white/[0.06] border-b border-white/[0.08] text-[9px] text-white/40 uppercase tracking-wider">
-                    <FileCode className="h-3 w-3" />
-                    {match[1]}
+                <div className="my-3 rounded-xl overflow-hidden border border-border/80 bg-[#1e1e24] shadow-sm">
+                  {/* Top Bar */}
+                  <div className="flex items-center justify-between px-3.5 py-1.5 bg-[#18181c] border-b border-white/[0.08] text-[11px] text-zinc-400">
+                    <div className="flex items-center gap-1.5 font-mono text-zinc-300 lowercase">
+                      <FileCode className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>{lang}</span>
+                    </div>
+                    <CodeBlockCopyButton code={codeStr} />
                   </div>
-                  <div className="relative">
-                    <CopyButton code={codeStr} />
+                  {/* Syntax Highlighter */}
+                  <div className="relative text-[12px] font-mono">
                     <SyntaxHighlighter
                       style={oneDark}
-                      language={match[1]}
+                      language={match ? match[1] : "text"}
                       PreTag="div"
                       customStyle={{
                         margin: 0,
+                        padding: "1rem",
                         borderRadius: 0,
-                        fontSize: "11px",
-                        lineHeight: "1.5",
-                        background: "rgba(0,0,0,0.3)",
+                        fontSize: "12px",
+                        lineHeight: "1.6",
+                        background: "transparent",
                       }}
                     >
                       {codeStr}
@@ -71,11 +96,13 @@ function ChatMessageInner({ content, isMine }: ChatMessageProps) {
               );
             }
 
-            // Inline code
+            // Inline Code Pill
             return (
               <code
-                className={`px-1 py-0.5 rounded text-[11px] font-mono ${
-                  isMine ? "bg-white/15 text-white/90" : "bg-white/[0.08] text-white/80"
+                className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-medium ${
+                  isMine
+                    ? "bg-white/20 text-white"
+                    : "bg-muted text-primary border border-border/50"
                 }`}
                 {...props}
               >
@@ -83,20 +110,20 @@ function ChatMessageInner({ content, isMine }: ChatMessageProps) {
               </code>
             );
           },
+
           // Links
           a({ href, children, ...props }) {
-            // File attachment links — render as download/preview button
             if (href?.startsWith("file:")) {
               const filePath = href.replace("file:", "");
               const fileName = String(children).replace(/^📄\s*/, "");
               return (
                 <button
                   onClick={() => openSignedFile({ file_path: filePath, file_name: fileName })}
-                  className="inline-flex items-center gap-2 px-3 py-2 my-1 rounded-lg bg-white/[0.06] border border-white/[0.1] hover:bg-white/[0.1] transition-colors text-left"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 my-1 rounded-lg bg-muted/50 border border-border hover:bg-muted transition-colors text-left"
                 >
-                  <FileIcon className="h-4 w-4 text-sky-400 shrink-0" />
-                  <span className="text-[12px] text-sky-300 hover:text-sky-200">{children}</span>
-                  <FileDown className="h-3 w-3 text-white/30 shrink-0" />
+                  <FileIcon className="h-4 w-4 text-primary shrink-0" />
+                  <span className="text-[12px] text-foreground font-medium">{children}</span>
+                  <FileDown className="h-3 w-3 text-muted-foreground shrink-0" />
                 </button>
               );
             }
@@ -105,82 +132,88 @@ function ChatMessageInner({ content, isMine }: ChatMessageProps) {
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-sky-300 hover:text-sky-200 underline underline-offset-2"
+                className="inline-flex items-center gap-0.5 text-primary hover:underline font-medium"
                 {...props}
               >
-                {children}
+                <span>{children}</span>
+                <ExternalLink className="h-3 w-3 ml-0.5 opacity-70" />
               </a>
             );
           },
-          // Bold
+
+          // Headings
+          h1({ children }) {
+            return <h1 className="text-[18px] font-bold text-foreground mt-4 mb-2 tracking-tight first:mt-0">{children}</h1>;
+          },
+          h2({ children }) {
+            return <h2 className="text-[16px] font-semibold text-foreground mt-3.5 mb-1.5 tracking-tight first:mt-0">{children}</h2>;
+          },
+          h3({ children }) {
+            return <h3 className="text-[14.5px] font-semibold text-foreground mt-3 mb-1 first:mt-0">{children}</h3>;
+          },
+          h4({ children }) {
+            return <h4 className="text-[13.5px] font-semibold text-foreground mt-2 mb-1">{children}</h4>;
+          },
+
+          // Bold & Italic
           strong({ children }) {
-            return <strong className="font-semibold text-white/90">{children}</strong>;
+            return <strong className="font-semibold text-foreground">{children}</strong>;
           },
-          // Italic
           em({ children }) {
-            return <em className="italic text-white/70">{children}</em>;
+            return <em className="italic opacity-90">{children}</em>;
           },
-          // Strikethrough
-          del({ children }) {
-            return <del className="line-through text-white/40">{children}</del>;
-          },
+
           // Blockquote
           blockquote({ children }) {
             return (
-              <blockquote className={`border-l-2 pl-2 my-1 text-[11px] ${
-                isMine ? "border-white/30 text-white/60" : "border-primary/50 text-white/50"
-              }`}>
+              <blockquote className="border-l-3 border-primary/60 pl-3.5 py-1 my-2.5 text-[13px] text-muted-foreground italic bg-muted/20 rounded-r-md">
                 {children}
               </blockquote>
             );
           },
-          // Unordered list
+
+          // Lists
           ul({ children }) {
-            return <ul className="list-disc list-inside my-1 space-y-0.5">{children}</ul>;
+            return <ul className="list-disc pl-5 my-2.5 space-y-1">{children}</ul>;
           },
-          // Ordered list
           ol({ children }) {
-            return <ol className="list-decimal list-inside my-1 space-y-0.5">{children}</ol>;
+            return <ol className="list-decimal pl-5 my-2.5 space-y-1">{children}</ol>;
           },
-          // Table
+          li({ children }) {
+            return <li className="leading-relaxed pl-0.5">{children}</li>;
+          },
+
+          // Tables
           table({ children }) {
             return (
-              <div className="my-2 overflow-x-auto rounded-lg border border-white/[0.08]">
-                <table className="w-full text-[11px] border-collapse">{children}</table>
+              <div className="my-3 overflow-x-auto rounded-xl border border-border bg-card/60">
+                <table className="w-full text-left text-[12.5px] border-collapse">{children}</table>
               </div>
             );
           },
           thead({ children }) {
-            return <thead className="bg-white/[0.06]">{children}</thead>;
+            return <thead className="bg-muted/50 border-b border-border text-foreground font-semibold">{children}</thead>;
           },
           th({ children }) {
-            return <th className="px-2 py-1 text-left font-medium text-white/60 border-b border-white/[0.08]">{children}</th>;
+            return <th className="px-3.5 py-2 font-semibold text-foreground">{children}</th>;
           },
           td({ children }) {
-            return <td className="px-2 py-1 border-b border-white/[0.04] text-white/70">{children}</td>;
+            return <td className="px-3.5 py-2 border-b border-border/40 text-foreground/90">{children}</td>;
           },
+
           // Horizontal rule
           hr() {
-            return <hr className="my-2 border-white/[0.08]" />;
+            return <hr className="my-3.5 border-border" />;
           },
-          // Headings
-          h1({ children }) {
-            return <h1 className="text-[15px] font-bold text-white/90 mt-2 mb-1">{children}</h1>;
-          },
-          h2({ children }) {
-            return <h2 className="text-[14px] font-bold text-white/90 mt-2 mb-1">{children}</h2>;
-          },
-          h3({ children }) {
-            return <h3 className="text-[13px] font-semibold text-white/90 mt-1.5 mb-0.5">{children}</h3>;
-          },
-          // Task lists (GFM)
+
+          // Task lists (GFM checkboxes)
           input({ checked, ...props }) {
             return (
               <input
                 type="checkbox"
                 checked={checked}
                 readOnly
-                className="mr-1 rounded border-white/20"
+                className="mr-2 h-3.5 w-3.5 rounded border-muted-foreground text-primary focus:ring-0"
                 {...props}
               />
             );

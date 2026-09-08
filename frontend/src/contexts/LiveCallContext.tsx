@@ -19,6 +19,7 @@ interface CallSession {
   token: string;
   url: string;
   roomName: string;
+  title?: string;
 }
 
 interface LiveCallCtx {
@@ -26,7 +27,7 @@ interface LiveCallCtx {
   joining: boolean;
   error: string | null;
   minimized: boolean;
-  startCall: (rawRoom: string) => Promise<void>;
+  startCall: (rawRoom: string, initialTitle?: string) => Promise<void>;
   leave: () => void;
   minimize: () => void;
   restore: () => void;
@@ -40,7 +41,7 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
 
-  const startCall = useCallback(async (rawRoom: string) => {
+  const startCall = useCallback(async (rawRoom: string, initialTitle?: string) => {
     const room = sanitizeRoom(rawRoom);
     if (!room || !room.trim()) return;
     setJoining(true);
@@ -52,24 +53,37 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
       try {
         const rawUser = localStorage.getItem("mk_user");
         const email = rawUser ? JSON.parse(rawUser)?.user?.email : undefined;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         const res = await fetch(`${API_URL}/api/livekit/token`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...h },
           body: JSON.stringify({ room_name: room, participant_identity: email, participant_name: email }),
+          signal: controller.signal,
         });
+        clearTimeout(timeoutId);
         if (res.ok) {
           const j = await res.json();
           data = { token: j.participant_token, url: j.server_url, room: j.room };
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `Server returned ${res.status}`);
         }
-      } catch {}
-      if (!data) throw new Error("Failed to get LiveKit token — is the backend running?");
-      setSession({ token: data.token, url: data.url || data.server_url, roomName: room });
+      } catch (fetchErr: any) {
+        throw new Error(fetchErr.message || "Could not connect to backend");
+      }
+      if (!data) throw new Error("Failed to get LiveKit token");
+      setSession({
+        token: data.token,
+        url: data.url || data.server_url,
+        roomName: room,
+        title: initialTitle,
+      });
       setMinimized(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not start call";
       setError(msg);
-      // Surface failures no matter which page the user is on
-      toast.error(`Call failed: ${msg} — is the backend running?`);
+      toast.error(`Call failed: ${msg}`);
     } finally {
       setJoining(false);
     }
@@ -84,7 +98,7 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={{ session, joining, error, minimized, startCall, leave, minimize: () => setMinimized(true), restore: () => setMinimized(false) }}>
       {children}
       {session && (
-        <div className={minimized ? "" : "fixed inset-0 z-[70] bg-[#0d1117]"}>
+        <div className={minimized ? "" : "fixed inset-0 z-40 bg-background text-foreground"}>
           <LiveKitRoom
             key={session.roomName}
             token={session.token}
@@ -92,14 +106,15 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
             connect
             audio
             video
+            options={{ adaptiveStream: true, dynacast: true }}
             onDisconnected={leave}
             className="h-full w-full"
             style={{ height: "100%", width: "100%" }}
           >
             {minimized ? (
-              <MiniWidget roomName={session.roomName} onRestore={() => setMinimized(false)} onLeave={leave} />
+              <MiniWidget roomName={session.roomName} title={session.title} onRestore={() => setMinimized(false)} onLeave={leave} />
             ) : (
-              <MeetingRoom onLeave={leave} onMinimize={() => setMinimized(true)} roomName={session.roomName} />
+              <MeetingRoom onLeave={leave} onMinimize={() => setMinimized(true)} roomName={session.roomName} initialTitle={session.title} />
             )}
           </LiveKitRoom>
         </div>
@@ -109,7 +124,7 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
 }
 
 /** Compact PiP widget: local cam preview + quick mic/cam + expand/leave */
-function MiniWidget({ roomName, onRestore, onLeave }: { roomName: string; onRestore: () => void; onLeave: () => void }) {
+function MiniWidget({ roomName, title, onRestore, onLeave }: { roomName: string; title?: string; onRestore: () => void; onLeave: () => void }) {
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
   const participants = useParticipants();
   const camRefs = useTracks([Track.Source.Camera], { onlySubscribed: false });
@@ -122,32 +137,41 @@ function MiniWidget({ roomName, onRestore, onLeave }: { roomName: string; onRest
   }, []);
   const mins = Math.floor((Date.now() - joinedAt.current) / 60000);
 
+  const displayTitle = title || (roomName.includes(":") ? "Unlisted Meeting" : roomName);
+
   return (
-    <div className="fixed bottom-4 right-4 z-[80] w-64 overflow-hidden rounded-xl border border-white/10 bg-[#10151c] shadow-2xl">
+    <div className="fixed bottom-4 right-4 z-[80] w-64 overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground shadow-2xl">
       <div className="relative aspect-video bg-black">
         {isCameraEnabled && localCam ? (
           <VideoTrack trackRef={localCam} className="h-full w-full object-cover" />
         ) : (
-          <div className="flex h-full items-center justify-center">
-            <Avatar className="h-12 w-12">
-              <AvatarFallback className="bg-primary/20 text-sm text-primary">{initials(localParticipant?.name || "Me")}</AvatarFallback>
+          <div className="flex h-full items-center justify-center bg-muted/30">
+            <Avatar className="h-12 w-12 border border-border/40">
+              <AvatarFallback className="bg-primary/20 text-sm font-semibold text-primary">{initials(localParticipant?.name || "Me")}</AvatarFallback>
             </Avatar>
           </div>
         )}
-        <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur">{roomName}</span>
-        <span className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white backdrop-blur">
-          <Users className="h-3 w-3" /> {participants.length} · {mins}m
+        <span className="absolute left-2 top-2 rounded-md border border-border/40 bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground backdrop-blur max-w-[130px] truncate" title={displayTitle}>
+          {displayTitle}
+        </span>
+        <span className="absolute right-2 top-2 flex items-center gap-1 rounded-md border border-border/40 bg-background/80 px-1.5 py-0.5 text-[10px] text-foreground backdrop-blur">
+          <Users className="h-3 w-3 text-primary" /> {participants.length} · {mins}m
         </span>
       </div>
-      <div className="flex items-center justify-between gap-1 px-2 py-1.5">
+      <div className="flex items-center justify-between gap-1 px-2.5 py-1.5 border-t border-border/40 bg-card">
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" className={`h-7 w-7 rounded-full ${isMicrophoneEnabled ? "text-white/80 hover:bg-white/10" : "text-destructive hover:bg-destructive/15"}`} onClick={() => localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={`h-7 w-7 rounded-full ${isMicrophoneEnabled ? "text-foreground hover:bg-muted" : "bg-destructive/10 text-destructive hover:bg-destructive/20"}`}
+            onClick={() => localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled)}
+          >
             {isMicrophoneEnabled ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
           </Button>
           <span className={`h-1.5 w-1.5 rounded-full ${isCameraEnabled ? "bg-success" : "bg-muted-foreground"}`} title={isCameraEnabled ? "Camera on" : "Camera off"} />
         </div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full text-white/80 hover:bg-white/10" onClick={onRestore} aria-label="Expand meeting"><Maximize2 className="h-3.5 w-3.5" /></Button>
+          <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted" onClick={onRestore} aria-label="Expand meeting"><Maximize2 className="h-3.5 w-3.5" /></Button>
           <Button variant="destructive" size="icon" className="h-7 w-7 rounded-full" onClick={onLeave} aria-label="Leave meeting"><PhoneOff className="h-3.5 w-3.5" /></Button>
         </div>
       </div>

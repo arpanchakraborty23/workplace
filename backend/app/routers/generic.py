@@ -2,9 +2,11 @@
 Provides PostgREST-like query params for the frontend adapter.
 """
 
+import asyncio
 import json
 import logging
 import sys
+from datetime import datetime
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -23,6 +25,7 @@ from app.core.roles import (
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.services.cache import CacheKeys, cache, invalidate_table
+from app.services.write_queue import enqueue_write, is_redis_available
 
 logger = logging.getLogger("markom")
 
@@ -182,6 +185,16 @@ async def generic_list(
         model = TABLE_MAP.get(table)
         if not model:
             raise HTTPException(status_code=404, detail=f"Unknown table {table}")
+        # Lazy auto-checkout: if anyone forgot to check out, close at 21:00 IST.
+        # Runs on every attendance read so the sheet always shows 9 PM for missed outs,
+        # even if the background scheduler was down at 21:00.
+        if table == "attendance":
+            try:
+                from app.services.attendance import run_auto_checkout
+
+                await run_auto_checkout(db)
+            except Exception as ae:
+                logger.warning(f"lazy auto-checkout skipped: {ae}")
 
         # Parse the query before caching so pagination and filters are scoped.
         q = dict(request.query_params)
@@ -250,13 +263,109 @@ async def generic_list(
                     )
                 except Exception:
                     task_proj_ids = []
-            allowed = set(proj_ids) | set(task_proj_ids)
-            if allowed:
-                stmt = stmt.where(model.id.in_(allowed))
+            allowed_set: set[str] = set(proj_ids) | {
+                pid for pid in task_proj_ids if pid is not None
+            }
+            if allowed_set:
+                stmt = stmt.where(model.id.in_(allowed_set))
             else:
                 stmt = stmt.where(model.id == None)
         elif table == "task_assignees" and not is_manager:
             stmt = stmt.where(model.user_id == user.get("user_id"))
+
+        # Channels privacy: strictly member-only for dm/project/private — even admin cannot see if not member
+        # company/policy are visible to all authenticated
+        if table == "channels":
+            uid = user.get("user_id")
+            # fetch member channel ids for this user (single query)
+            try:
+                member_ids = set(
+                    (
+                        await db.execute(
+                            select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                member_ids = set()
+            # allow company/policy to all; others only if member
+            # Use or_ to keep SQL filtering efficient; empty member_ids handled with impossible id
+            allowed_ids = list(member_ids) if member_ids else ["__no_access__"]
+            stmt = stmt.where(
+                or_(
+                    model.type.in_(["company", "policy"]),
+                    model.id.in_(allowed_ids),
+                )
+            )
+        elif table == "channel_members":
+            # Users can only see memberships of channels they belong to, plus company/policy (open) channels.
+            # For private groups: strictly hide from non-members (even admins).
+            uid = user.get("user_id")
+            try:
+                member_channel_ids = set(
+                    (
+                        await db.execute(
+                            select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                member_channel_ids = set()
+            try:
+                open_cids = set(
+                    (
+                        await db.execute(
+                            select(Channel.id).where(Channel.type.in_(["company", "policy"]))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                open_cids = set()
+            allowed_cm: list[str] = (
+                list(member_channel_ids | open_cids)
+                if (member_channel_ids | open_cids)
+                else ["__no_access__"]
+            )
+            stmt = stmt.where(model.channel_id.in_(allowed_cm))
+
+        # Messages privacy: private/dm/project messages only if member of channel (even admin blocked if not member)
+        if table == "messages":
+            uid = user.get("user_id")
+            try:
+                member_cids = set(
+                    (
+                        await db.execute(
+                            select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                member_cids = set()
+            try:
+                open_cids = set(
+                    (
+                        await db.execute(
+                            select(Channel.id).where(Channel.type.in_(["company", "policy"]))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                open_cids = set()
+            allowed_cids = (
+                list(member_cids | open_cids) if (member_cids | open_cids) else ["__no_access__"]
+            )
+            stmt = stmt.where(model.channel_id.in_(allowed_cids))
+
         single = q.pop("single", None)
         order = q.pop("order", None)
         requested_limit = q.pop("limit", None)
@@ -350,6 +459,7 @@ async def generic_insert(
             "tasks": {"created_by": user["user_id"]},
             "daily_logs": {"user_id": user["user_id"]},
             "attendance": {"user_id": user["user_id"]},
+            "company_settings": {"user_id": user["user_id"]},
         }
         for k, v in auto_fields.get(table, {}).items():
             if k not in clean or not clean[k]:
@@ -364,6 +474,80 @@ async def generic_insert(
                     status_code=403, detail="Employees can only assign tasks to themselves"
                 )
             clean["user_id"] = user.get("user_id")
+
+        # Attendance guard: reject multiple check-ins on the same day
+        if table == "attendance":
+            uid = clean.get("user_id") or user.get("user_id")
+            wdate = clean.get("work_date")
+            if uid and wdate:
+                existing_att = (
+                    (
+                        await db.execute(
+                            select(Attendance).where(
+                                Attendance.user_id == uid, Attendance.work_date == wdate
+                            )
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
+                if existing_att:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="You have already checked in for today. Multiple check-ins are not allowed.",
+                    )
+
+        # ── Redis Stream write-behind: check connection first, enqueue if available ──
+        # Gives <30ms 202 for bursty inserts; worker does DB + broadcast + invalidate.
+        # Falls back to direct DB if Redis unavailable or table not queued.
+        try:
+            if await is_redis_available():
+                # generate id now so frontend gets real id even while queued (worker reuses it)
+                cols = {c.name for c in model.__table__.columns}
+                if "id" in cols and not clean.get("id"):
+                    import uuid as _uuid
+
+                    clean["id"] = str(_uuid.uuid4())
+                # quick local cache for instant GET before worker commits (handles multiple hits)
+                try:
+                    # pre-warm cache with queued row so next GET hits cache even before DB
+                    # store as would-be row (best-effort, worker will overwrite)
+                    queued_row = {**clean}
+                    # ensure audit fields for preview
+                    if "created_at" not in queued_row:
+                        from app.core.ist import now_ist
+
+                        queued_row["created_at"] = now_ist().isoformat()
+                    # we don't block on cache set
+                    import asyncio as _aio
+
+                    # fire-and-forget cache warm
+                    _aio.create_task(cache.set(f"queued:{clean.get('id')}", queued_row, ttl=10))
+                except Exception:
+                    pass
+                ok, entry_id = await enqueue_write(
+                    table,
+                    "insert",
+                    clean,
+                    user,
+                    dict(request.query_params),
+                    request.client.host if request.client else "",
+                )
+                if ok:
+                    logger.info(
+                        f"[QUEUE] {user.get('user_id')} queued {table} id={clean.get('id')} entry={entry_id}"
+                    )
+                    # return 202 immediately — worker will commit + broadcast + invalidate
+                    # frontend optimistic already shows 0ms update; this reconciles with queued id
+                    return {
+                        "data": clean,
+                        "queued": True,
+                        "entry_id": entry_id,
+                        "id": clean.get("id"),
+                    }
+        except Exception as qe:
+            logger.warning(f"queue attempt failed, falling back to direct DB for {table}: {qe}")
+
         obj = model(**clean)
         db.add(obj)
         await db.flush()
@@ -391,6 +575,50 @@ async def generic_insert(
             await event_bus.broadcast(table, "insert", str(getattr(obj, "id", "")) or "")
             # Invalidate cache for this table
             await invalidate_table(table, user.get("user_id", ""), str(getattr(obj, "id", "")))
+
+        # Trigger Policy AI / @ai Assistant reply in Chat
+        if table == "messages":
+            channel_id = str(getattr(obj, "channel_id", "") or "")
+            sender_id = str(getattr(obj, "sender_id", "") or "")
+            msg_content = str(getattr(obj, "content", "") or "").strip()
+
+            if not sender_id.startswith("agent:") and (
+                channel_id.startswith("policy:") or msg_content.lower().startswith("@ai")
+            ):
+
+                async def _reply_ai_task():
+                    try:
+                        import re
+
+                        from app.db.session import async_session
+                        from app.models.workplace import Message as WorkplaceMessage
+                        from app.services.ai_studio import execute_ai_request
+                        from app.services.policy_ai import process_policy_channel_message
+
+                        async with async_session() as s:
+                            if channel_id.startswith("policy:"):
+                                await process_policy_channel_message(s, channel_id, msg_content)
+                            elif msg_content.lower().startswith("@ai"):
+                                query_text = re.sub(
+                                    r"^@ai\s*", "", msg_content, flags=re.IGNORECASE
+                                ).strip()
+                                ai_res = await execute_ai_request(s, query_text, model_mode="chat")
+                                answer_text = ai_res.get("text", "")
+                                reply = WorkplaceMessage(
+                                    channel_id=channel_id,
+                                    sender_id="agent:policy-ai",
+                                    content=answer_text,
+                                )
+                                s.add(reply)
+                                await s.commit()
+                                await event_bus.broadcast(
+                                    "messages", "insert", str(reply.id), {"channel_id": channel_id}
+                                )
+                    except Exception as ai_err:
+                        logger.warning(f"Background AI chat reply failed: {ai_err}")
+
+                asyncio.create_task(_reply_ai_task())
+
         return _serialize_row(obj, model)
     except HTTPException:
         raise
@@ -446,6 +674,72 @@ async def generic_update(
         # Don't let client override server-managed timestamps
         clean.pop("created_at", None)
         clean.pop("updated_at", None)
+
+        # Attendance guards: prevent unauthorized modifications and detect early leave
+        if table == "attendance":
+            for obj in rows:
+                if not is_manager:
+                    # Non-managers can only update their own record
+                    if getattr(obj, "user_id", None) != user.get("user_id"):
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Forbidden: cannot modify another employee's attendance",
+                        )
+                    # Disallow modifying check_in, work_date, or user_id once recorded
+                    clean.pop("check_in", None)
+                    clean.pop("work_date", None)
+                    clean.pop("user_id", None)
+                    # If check_out is already recorded, disallow second check-out / modification
+                    if obj.check_out and "check_out" in clean:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Check-out has already been recorded for today. Second check-out or modification is not allowed.",
+                        )
+
+                # Early leave evaluation when check_out is being recorded
+                if "check_out" in clean and clean["check_out"]:
+                    co_val = str(clean["check_out"])
+                    try:
+                        cs_row = (
+                            (await db.execute(select(CompanySettings).limit(1))).scalars().first()
+                        )
+                        end_cutoff = (
+                            getattr(cs_row, "work_end_time", "18:30") if cs_row else "18:30"
+                        )
+                        req_hrs = getattr(cs_row, "required_hours", 8.0) if cs_row else 8.0
+
+                        time_part = co_val.split("T")[1][:5] if "T" in co_val else ""
+                        ci_time = getattr(obj, "check_in", None)
+                        total_hrs = 0.0
+                        if ci_time:
+                            ci_dt = datetime.fromisoformat(
+                                str(ci_time).replace("+05:30", "").replace("Z", "")
+                            )
+                            co_dt = datetime.fromisoformat(
+                                co_val.replace("+05:30", "").replace("Z", "")
+                            )
+                            total_hrs = (co_dt - ci_dt).total_seconds() / 3600.0
+
+                        is_early = False
+                        if (
+                            time_part
+                            and time_part < end_cutoff
+                            or total_hrs > 0
+                            and total_hrs < req_hrs
+                        ):
+                            is_early = True
+
+                        if is_early and getattr(obj, "status", "") != "half-day":
+                            clean["status"] = "early_leave"
+                            note_text = f"Early leave (checked out at {time_part})"
+                            cur_notes = getattr(obj, "notes", "") or ""
+                            if not cur_notes.strip():
+                                clean["notes"] = note_text
+                            elif "Early leave" not in cur_notes:
+                                clean["notes"] = f"{cur_notes} • {note_text}"
+                    except Exception as ele:
+                        logger.warning(f"early leave check error: {ele}")
+
         for obj in rows:
             for k, v in clean.items():
                 setattr(obj, k, v)
@@ -511,6 +805,50 @@ async def generic_delete(
         stmt = _apply_filters(stmt, model, q)
         res = await db.execute(stmt)
         rows = res.scalars().all()
+
+        # Channels privacy: enforce member-only for delete — private groups only deletable by members (every member is admin)
+        if table == "channels" and rows:
+            uid = user.get("user_id")
+            # filter rows to only those where user is member or channel is not private
+            # For private channels, require membership; for others allow but still check membership for private/dm
+            filtered: list[Any] = []
+            for ch in rows:
+                ctype = getattr(ch, "type", "")
+                if ctype in ("private", "group", "private_group", "dm", "project"):
+                    # must be member — check DB
+                    is_member = (
+                        (
+                            await db.execute(
+                                select(ChannelMember).where(
+                                    ChannelMember.channel_id == ch.id, ChannelMember.user_id == uid
+                                )
+                            )
+                        )
+                        .scalars()
+                        .first()
+                    )
+                    if not is_member:
+                        continue
+                filtered.append(ch)
+            if not filtered:
+                raise HTTPException(
+                    status_code=403, detail="Not a member of this channel — cannot delete"
+                )
+            rows = filtered  # only delete allowed ones
+            # cascade delete members + messages for channels being removed
+            for ch in rows:
+                cid = getattr(ch, "id", None)
+                if cid:
+                    try:
+                        await db.execute(
+                            sa_delete(ChannelMember).where(ChannelMember.channel_id == cid)
+                        )
+                    except Exception:
+                        pass
+                    try:
+                        await db.execute(sa_delete(Message).where(Message.channel_id == cid))
+                    except Exception:
+                        pass
 
         # Cascade delete for projects
         if table == "projects":

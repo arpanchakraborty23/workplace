@@ -395,7 +395,14 @@ export type Database = {
           industry: string | null
           phone: string | null
           updated_at: string
-          user_id: string
+          user_id?: string | null
+          work_start_time?: string | null
+          work_end_time?: string | null
+          late_threshold?: string | null
+          required_hours?: number | null
+          auto_checkout_time?: string | null
+          standard_daily_hours?: number | null
+          fiscal_year_start?: string | null
         }
         Insert: {
           address?: string | null
@@ -408,7 +415,14 @@ export type Database = {
           industry?: string | null
           phone?: string | null
           updated_at?: string
-          user_id: string
+          user_id?: string | null
+          work_start_time?: string | null
+          work_end_time?: string | null
+          late_threshold?: string | null
+          required_hours?: number | null
+          auto_checkout_time?: string | null
+          standard_daily_hours?: number | null
+          fiscal_year_start?: string | null
         }
         Update: {
           address?: string | null
@@ -421,7 +435,14 @@ export type Database = {
           industry?: string | null
           phone?: string | null
           updated_at?: string
-          user_id?: string
+          user_id?: string | null
+          work_start_time?: string | null
+          work_end_time?: string | null
+          late_threshold?: string | null
+          required_hours?: number | null
+          auto_checkout_time?: string | null
+          standard_daily_hours?: number | null
+          fiscal_year_start?: string | null
         }
         Relationships: []
       }
@@ -1399,7 +1420,7 @@ export type Database = {
         | "testing"
         | "resolved"
         | "closed"
-      channel_type: "dm" | "project" | "company"
+      channel_type: "dm" | "project" | "company" | "policy" | "private" | "group" | "private_group"
       issue_severity: "low" | "medium" | "high" | "critical"
       issue_status: "open" | "in_progress" | "resolved"
     }
@@ -1539,7 +1560,7 @@ export const Constants = {
         "resolved",
         "closed",
       ],
-      channel_type: ["dm", "project", "company"],
+      channel_type: ["dm", "project", "company", "policy", "private", "group", "private_group"],
       issue_severity: ["low", "medium", "high", "critical"],
       issue_status: ["open", "in_progress", "resolved"],
       file_visibility: ["private", "project", "shared"],

@@ -139,6 +139,36 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
     db.add_all([account, profile, role])
     await db.commit()
     token = create_access_token(user_id, role.role)
+    # Prime cache for new session (same as signin) — ensures first /me hits cache with correct role
+    try:
+        await cache.set(
+            CacheKeys.user(user_id),
+            {
+                "roles": [role.role],
+                "role": role.role,
+                "profile": {
+                    field: getattr(profile, field, None)
+                    for field in (
+                        "user_id",
+                        "email",
+                        "full_name",
+                        "emp_no",
+                        "job_title",
+                        "department",
+                        "designation",
+                        "employment_type",
+                        "join_date",
+                        "phone",
+                        "avatar_url",
+                        "manager_id",
+                        "is_blocked",
+                    )
+                },
+            },
+            ttl=300,
+        )
+    except Exception:
+        pass
     return AuthResponse(
         user=AuthUser(id=user_id, email=payload.email, full_name=profile.full_name),
         access_token=token,
@@ -148,20 +178,16 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
 
 @router.post("/signin", response_model=AuthResponse)
 async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
-    # Single JOIN query: UserAccount + Profile + UserRole
-    res = await db.execute(
-        select(UserAccount, Profile, UserRole.role)
-        .outerjoin(Profile, UserAccount.user_id == Profile.user_id)
-        .outerjoin(UserRole, UserAccount.user_id == UserRole.user_id)
-        .where(UserAccount.email == payload.email)
-    )
-    rows = res.all()
-    if not rows:
+    # Fetch account + profile first, then roles separately (avoids r[0] slicing bug on string)
+    acc_res = await db.execute(select(UserAccount).where(UserAccount.email == payload.email))
+    account = acc_res.scalars().first()
+    if not account:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-
-    account, profile, *role_rows = rows[0]
     if not verify_password(payload.password, account.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    prof_res = await db.execute(select(Profile).where(Profile.user_id == account.user_id))
+    profile = prof_res.scalars().first()
 
     # Check if user is blocked
     if profile and profile.is_blocked:
@@ -169,7 +195,9 @@ async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
             status_code=403, detail="Account has been blocked. Contact your administrator."
         )
 
-    roles = [normalize_role(r[0]) for r in role_rows if r[0]] or ["employee"]
+    role_res = await db.execute(select(UserRole.role).where(UserRole.user_id == account.user_id))
+    role_vals = role_res.scalars().all()
+    roles = [normalize_role(r) for r in role_vals if r] or ["employee"]
     token = create_access_token(account.user_id, roles[0])
 
     # Cache user for future requests
@@ -234,7 +262,16 @@ async def me(user=Depends(get_current_user)):
 
 
 @router.post("/signout")
-async def signout():
+async def signout(cur=Depends(get_current_user)):
+    # Session end: delete server-side user cache so next login re-reads from DB (Option 3)
+    try:
+        await cache.delete(CacheKeys.user(cur["user_id"]))
+        # Also clear L1
+        from app.services.cache import cache as _c
+
+        _c.clear_l1()
+    except Exception:
+        pass
     return {"ok": True}
 
 
@@ -346,5 +383,13 @@ async def block_user(
         raise HTTPException(status_code=404, detail="User not found")
     prof.is_blocked = payload.blocked
     await db.commit()
+    # Session end for this user: clear cached profile/roles so next request re-reads is_blocked from DB
+    try:
+        await cache.delete(CacheKeys.user(payload.user_id))
+        from app.services.cache import cache as _c2
+
+        _c2.clear_l1()
+    except Exception:
+        pass
     action = "blocked" if payload.blocked else "unblocked"
     return {"ok": True, "user_id": payload.user_id, "action": action}

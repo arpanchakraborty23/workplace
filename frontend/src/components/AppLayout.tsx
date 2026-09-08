@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppSidebar, SidebarContent } from "./AppSidebar";
 import { AppTopBar } from "./AppTopBar";
 import { Button } from "@/components/ui/button";
@@ -8,10 +8,22 @@ import { MarkomLogo } from "./MarkomLogo";
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("mk_sidebar_collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("mk_sidebar_collapsed", String(collapsed));
+    } catch {}
+  }, [collapsed]);
 
   return (
     <div className="flex min-h-screen gap-3 p-3">
-      <AppSidebar />
+      <AppSidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
 
       <div className="flex-1 flex flex-col gap-3 min-w-0">
         {/* Mobile header */}

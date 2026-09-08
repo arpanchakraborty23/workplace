@@ -23,8 +23,8 @@ async def init_redis() -> aioredis.Redis | None:
             encoding="utf-8",
             decode_responses=True,
             max_connections=20,
-            socket_connect_timeout=3,
-            socket_timeout=3,
+            socket_connect_timeout=5,
+            socket_timeout=10,
         )
         await _client.ping()
         logger.info("redis: connected to %s", settings.redis_url)

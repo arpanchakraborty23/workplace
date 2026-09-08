@@ -10,13 +10,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func as _func
+from sqlalchemy import select as _select
 
 from app import models as _models  # noqa: F401 — ensure all models register with Base.metadata
 from app.core.config import settings
 from app.core.exceptions import CustomException
 from app.db.base import Base
 from app.db.session import async_session, engine
+from app.models.hr import CompanySettings as _CompanySettings
+from app.models.hr import LeaveType
 from app.routers import (
+    ai,
     audit,
     auth,
     chat,
@@ -31,6 +36,7 @@ from app.routers import (
     projects,
     rpc,
     storage,
+    user_settings,
 )
 from app.services.redis import close_redis, init_redis
 
@@ -45,11 +51,6 @@ logger = logging.getLogger("markom")
 async def seed_default_data() -> None:
     """Seed small defaults without delaying the HTTP server becoming ready."""
     try:
-        from sqlalchemy import func as _func
-        from sqlalchemy import select as _select
-
-        from app.models.hr import LeaveType
-
         async with async_session() as s:
             n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
             if n == 0:
@@ -57,13 +58,45 @@ async def seed_default_data() -> None:
                 s.add(LeaveType(name="Sick Leave", default_annual_quota=12))
                 await s.commit()
                 logger.info("background: seeded default leave types")
+
+        # Auto-provision LeaveBalance rows for all users x all types for current year
+        from datetime import datetime
+
+        from app.models.hr import LeaveBalance as _LB
+        from app.models.user import Profile as _Profile
+
+        year = datetime.utcnow().year
+        async with async_session() as s:
+            types = (await s.execute(_select(LeaveType))).scalars().all()
+            users = (await s.execute(_select(_Profile))).scalars().all()
+            if types and users:
+                existing = (
+                    await s.execute(_select(_LB.user_id, _LB.leave_type_id).where(_LB.year == year))
+                ).all()
+                existing_set = {(r[0], r[1]) for r in existing}
+                added = 0
+                for u in users:
+                    for t in types:
+                        if (u.user_id, t.id) not in existing_set:
+                            s.add(
+                                _LB(
+                                    user_id=u.user_id,
+                                    leave_type_id=t.id,
+                                    total=t.default_annual_quota,
+                                    used=0,
+                                    year=year,
+                                )
+                            )
+                            added += 1
+                if added:
+                    await s.commit()
+                    logger.info(
+                        "background: auto-provisioned %d leave_balances for year %d", added, year
+                    )
     except Exception:
         logger.warning("background: leave type seed skipped", exc_info=True)
 
     try:
-        from sqlalchemy import func as _func
-        from sqlalchemy import select as _select
-
         from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
         from app.core.roles import PAGE_KEYS as _PAGE_KEYS
         from app.core.roles import ROLES as _ROLES
@@ -87,8 +120,26 @@ async def seed_default_data() -> None:
                     len(_ROLES),
                     len(_PAGE_KEYS),
                 )
+
+        async with async_session() as s:
+            n = (
+                await s.execute(_select(_func.count()).select_from(_CompanySettings))
+            ).scalar() or 0
+            if n == 0:
+                s.add(
+                    _CompanySettings(
+                        company_name="MarKom Workplace",
+                        work_start_time="09:30",
+                        work_end_time="18:30",
+                        late_threshold="10:00",
+                        required_hours=8.0,
+                        auto_checkout_time="21:00",
+                    )
+                )
+                await s.commit()
+                logger.info("background: seeded default company_settings with working hours")
     except Exception:
-        logger.warning("background: role_permissions seed skipped", exc_info=True)
+        logger.warning("background: company_settings seed skipped", exc_info=True)
 
 
 @asynccontextmanager
@@ -130,6 +181,49 @@ async def lifespan(app: FastAPI):
                         "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"
                     )
                 )
+                # Physical constraint preventing multiple check-ins per employee per date
+                try:
+                    await conn.execute(
+                        text(
+                            "DELETE FROM attendance a USING attendance b WHERE a.user_id = b.user_id AND a.work_date = b.work_date AND a.id != b.id AND (a.check_in > b.check_in OR (a.check_in = b.check_in AND a.id > b.id))"
+                        )
+                    )
+                    await conn.execute(
+                        text(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_user_work_date ON attendance (user_id, work_date)"
+                        )
+                    )
+                except Exception as ex:
+                    logger.warning(f"startup: attendance unique index check skipped: {ex}")
+                # Working hours & attendance schedule columns
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS work_start_time VARCHAR NOT NULL DEFAULT '09:30'"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS work_end_time VARCHAR NOT NULL DEFAULT '18:30'"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS late_threshold VARCHAR NOT NULL DEFAULT '10:00'"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS required_hours FLOAT NOT NULL DEFAULT 8.0"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS auto_checkout_time VARCHAR NOT NULL DEFAULT '21:00'"
+                    )
+                )
+                await conn.execute(
+                    text("ALTER TABLE company_settings ALTER COLUMN user_id DROP NOT NULL")
+                )
             logger.info("startup: database initialization completed")
         except Exception:
             logger.exception("startup: DATABASE INITIALIZATION FAILED")
@@ -140,6 +234,38 @@ async def lifespan(app: FastAPI):
     # --- Phase 3: Ready ---
     logger.info("========== APPLICATION READY ==========")
     asyncio.create_task(seed_default_data())
+
+    # Flush stale role/user caches from previous buggy deploys (signin bug cached employee roles)
+    async def _flush_stale_cache():
+        try:
+            await asyncio.sleep(2)  # wait for redis init
+            from app.services.cache import cache
+
+            await cache.delete_pattern("user:*")
+            cache.clear_l1()
+            logger.info("startup: flushed stale user/role cache (fix for nav downgrade bug)")
+        except Exception as e:
+            logger.warning(f"startup: cache flush skipped: {e}")
+
+    asyncio.create_task(_flush_stale_cache())
+
+    # Auto-checkout at 21:00 IST for anyone who forgot to check out
+    try:
+        from app.services.attendance import attendance_auto_checkout_loop
+
+        asyncio.create_task(attendance_auto_checkout_loop())
+        logger.info("startup: attendance auto-checkout scheduler started (21:00 IST)")
+    except Exception as e:
+        logger.warning(f"startup: auto-checkout scheduler not started: {e}")
+
+    # Redis Stream write-behind worker (checks connection first, handles bursts)
+    try:
+        from app.services.write_worker import write_worker_loop
+
+        asyncio.create_task(write_worker_loop())
+        logger.info("startup: write_worker started (Redis Stream, checks connection first)")
+    except Exception as e:
+        logger.warning(f"startup: write_worker not started: {e}")
 
     try:
         yield
@@ -177,7 +303,14 @@ async def log_requests(request: Request, call_next):
     except Exception as e:
         ce = CustomException(e, sys)
         logger.error(f"[HTTP-ERROR] {request.method} {request.url.path} -> {ce}")
-        raise
+        origin = request.headers.get("origin") or "*"
+        headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "*",
+            "Access-Control-Allow-Headers": "*",
+        }
+        return JSONResponse(status_code=500, content={"detail": str(ce)}, headers=headers)
 
 
 # Dict-driven CORS — no if/else
@@ -206,6 +339,8 @@ root_router.include_router(generic.router)
 root_router.include_router(audit.router)
 root_router.include_router(policies.router)
 root_router.include_router(events.router)
+root_router.include_router(user_settings.router)
+root_router.include_router(ai.router)
 
 app.include_router(root_router)
 
@@ -222,30 +357,40 @@ except Exception as me:
 # Global single handler — CustomException handles all at once (no multiple exception classes)
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    # HTTPException should pass through with its own status
     from fastapi import HTTPException as FastHTTPException
 
+    origin = request.headers.get("origin") or "*"
+    headers = {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Access-Control-Allow-Methods": "*",
+        "Access-Control-Allow-Headers": "*",
+    }
     if isinstance(exc, FastHTTPException):
         logger.warning(
             f"{request.method} {request.url.path} -> {exc.status_code} {exc.detail} | {CustomException(exc, sys)}"
         )
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        return JSONResponse(
+            status_code=exc.status_code, content={"detail": exc.detail}, headers=headers
+        )
     ce = CustomException(exc, sys)
     logger.error(f"Unhandled {request.method} {request.url.path} -> {ce}")
-    return JSONResponse(status_code=500, content={"detail": str(ce)})
+    return JSONResponse(status_code=500, content={"detail": str(ce)}, headers=headers)
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    origin = request.headers.get("origin") or "*"
+    headers = {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Access-Control-Allow-Methods": "*",
+        "Access-Control-Allow-Headers": "*",
+    }
     logger.warning(
         f"Validation {request.method} {request.url.path} -> {exc} | {CustomException(exc, sys)}"
     )
-    return JSONResponse(status_code=422, content={"detail": exc.errors()})
-
-
-@app.get("/health")
-async def health():
-    return {"status": "ok"}
+    return JSONResponse(status_code=422, content={"detail": exc.errors()}, headers=headers)
 
 
 @app.get("/api/health")

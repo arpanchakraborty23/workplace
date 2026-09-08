@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.ist import now_ist
@@ -187,3 +187,22 @@ class CalendarEvent(Base):
     time: Mapped[str | None] = mapped_column(String, nullable=True)  # HH:MM optional
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+
+
+class AIUsageLog(Base):
+    """Tracks token consumption, latency, modality, and costs for enterprise AI requests."""
+
+    __tablename__ = "ai_usage_logs"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    mode: Mapped[str] = mapped_column(
+        String, default="chat", index=True
+    )  # chat, web, image, video, policy
+    model: Mapped[str] = mapped_column(String, default="gemini-2.5-flash")
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String, default="success")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, index=True)

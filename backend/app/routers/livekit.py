@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +15,12 @@ from app.schemas.livekit import TokenRequest, TokenResponse
 router = APIRouter(prefix="/api/livekit", tags=["livekit"])
 
 # Dict-driven grant builder — no if/else chain, uses dict mapping
-GRANT_DEFAULTS: dict = {"room_join": True, "can_publish": True, "can_subscribe": True}
+GRANT_DEFAULTS: dict = {
+    "room_join": True,
+    "can_publish": True,
+    "can_subscribe": True,
+    "can_publish_data": True,
+}
 
 
 @router.post("/token", response_model=TokenResponse)
@@ -97,6 +102,11 @@ class RecordingStopRequest(BaseModel):
     room_name: str | None = None
 
 
+class RecordingLayoutUpdateRequest(BaseModel):
+    egress_id: str
+    layout: str = "grid"
+
+
 def _lk_creds() -> tuple[str, str, str]:
     return (
         settings.livekit_url or os.getenv("LIVEKIT_URL", ""),
@@ -172,16 +182,36 @@ async def start_recording(
         await lkapi.aclose()
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
+        from sqlalchemy import select as sa_select
         from sqlalchemy import update as sa_update
 
         from app.models.workplace import Meeting
 
-        await db.execute(
-            sa_update(Meeting)
-            .where(Meeting.meeting_link == room)
-            .values(recording_url=f"egress:{info.egress_id}")
+        # Check if meeting exists
+        mt = (
+            (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room)))
+            .scalars()
+            .first()
         )
-        await db.commit()
+        if not mt:
+            mt = Meeting(
+                created_by=user["user_id"],
+                title=room,
+                scheduled_at=datetime.now(tz=IST).isoformat(),
+                duration_minutes=30,
+                meeting_link=room,
+                recording_url=f"egress:{info.egress_id}",
+                status="ended",  # Ended so it shows in history/recordings
+            )
+            db.add(mt)
+            await db.commit()
+        else:
+            await db.execute(
+                sa_update(Meeting)
+                .where(Meeting.meeting_link == room)
+                .values(recording_url=f"egress:{info.egress_id}")
+            )
+            await db.commit()
     except Exception:
         await db.rollback()
     try:
@@ -240,6 +270,42 @@ async def stop_recording(
     except Exception:
         result = None
         await db.rollback()
+
+    # Also surface in Files → My Files by creating a WorkplaceFile row for the recording (dashboard visibility).
+    # This lets recordings be opened from Meetings → History → Recordings *and* from Files (videos).
+    if stored_path and stored_path.startswith("recordings/"):
+        try:
+            from sqlalchemy import select as sa_select
+
+            from app.models.workplace import WorkplaceFile
+
+            exists = (
+                (
+                    await db.execute(
+                        sa_select(WorkplaceFile).where(WorkplaceFile.file_path == stored_path)
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if not exists:
+                fname = stored_path.split("/")[-1] or "recording.mp4"
+                db.add(
+                    WorkplaceFile(
+                        file_name=fname,
+                        file_path=stored_path,
+                        file_size=0,
+                        mime_type="video/mp4",
+                        uploaded_by=user["user_id"],
+                    )
+                )
+                await db.commit()
+                try:
+                    await event_bus.broadcast("workplace_files", "insert", stored_path)
+                except Exception:
+                    pass
+        except Exception:
+            await db.rollback()
     try:
         if (
             result is not None
@@ -251,6 +317,30 @@ async def stop_recording(
     except Exception:
         pass
     return {"status": getattr(info, "status", ""), "url": url, "stored_path": stored_path}
+
+
+@router.post("/recording/layout")
+async def update_recording_layout(
+    payload: RecordingLayoutUpdateRequest,
+    user=Depends(get_current_user),
+):
+    lk_api, lkapi = await _lkapi()
+    try:
+        req = lk_api.UpdateLayoutRequest(
+            egress_id=payload.egress_id,
+            layout=payload.layout or "grid",
+        )
+        info = await lkapi.egress.update_layout(req)
+        return {
+            "status": "ok",
+            "egress_id": payload.egress_id,
+            "layout": payload.layout,
+            "egress_status": getattr(info, "status", ""),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to update layout: {e}")
+    finally:
+        await lkapi.aclose()
 
 
 # ---- Guest ask-to-join lobby — public endpoints (no auth) ----
@@ -289,7 +379,13 @@ def _mint_token(room: str, identity: str, name: str) -> str:
         .with_identity(identity)
         .with_name(name)
         .with_grants(
-            lk_api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True)
+            lk_api.VideoGrants(
+                room_join=True,
+                room=room,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=True,
+            )
         )
         .to_jwt()
     )
@@ -315,6 +411,39 @@ async def guest_knock(
 
     k = MeetingKnock(meeting_link=room, guest_name=name)
     db.add(k)
+
+    # Try to notify meeting host if meeting exists in DB
+    try:
+        from sqlalchemy import select as sa_select
+
+        from app.models.notification import Notification
+        from app.models.workplace import Meeting
+
+        room_variants = {
+            room,
+            room.replace(":", "-"),
+            room.replace("-", ":"),
+            room.lower(),
+            room.lower().replace(":", "-"),
+            room.lower().replace("-", ":"),
+        }
+        mt = (
+            (await db.execute(sa_select(Meeting).where(Meeting.meeting_link.in_(room_variants))))
+            .scalars()
+            .first()
+        )
+        if mt and mt.created_by:
+            notif = Notification(
+                user_id=mt.created_by,
+                title="Guest waiting to join",
+                body=f"{name} is waiting in the lobby to join {mt.title}",
+                kind="meeting",
+                link=f"/meetings?room={room}",
+            )
+            db.add(notif)
+    except Exception:
+        pass
+
     await db.commit()
     await db.refresh(k)
     return {"knock_id": k.id, "room": room}
@@ -324,12 +453,29 @@ async def guest_knock(
 async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
+    from sqlalchemy import or_
     from sqlalchemy import select as sa_select
 
     from app.models.workplace import Meeting
 
+    clean_room = room.strip()
+    colon_room = clean_room.replace("-", ":")
+    hyphen_room = clean_room.replace(":", "-")
     mt = (
-        (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room))).scalars().first()
+        (
+            await db.execute(
+                sa_select(Meeting).where(
+                    or_(
+                        Meeting.meeting_link == clean_room,
+                        Meeting.meeting_link == colon_room,
+                        Meeting.meeting_link == hyphen_room,
+                        Meeting.id == clean_room,
+                    )
+                )
+            )
+        )
+        .scalars()
+        .first()
     )
     if not mt or mt.status == "ended":
         # Ad-hoc rooms are still joinable; expose minimal info either way
@@ -365,7 +511,7 @@ async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
     # Lazy expiry of stale pending knocks
     if (
         k.status == "pending"
-        and (datetime.utcnow() - k.created_at.replace(tzinfo=None)).total_seconds() > KNOCK_TTL_SEC
+        and (datetime.now(UTC) - k.created_at.replace(tzinfo=UTC)).total_seconds() > KNOCK_TTL_SEC
     ):
         k.status = "expired"
         await db.commit()

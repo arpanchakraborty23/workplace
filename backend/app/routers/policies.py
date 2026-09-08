@@ -23,7 +23,8 @@ from app.core.ist import now_ist
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.audit import AuditLog
-from app.models.workplace import Policy
+from app.models.workplace import Channel, Message, Policy
+from app.services.policy_ai import ensure_policy_channel, generate_policy_answer
 
 logger = logging.getLogger("markom")
 
@@ -60,11 +61,22 @@ def _audit(db: AsyncSession, user: dict, action: str, entity_id: str, details: d
     )
 
 
+class PolicyAskPayload(BaseModel):
+    question: str
+
+
 @router.get("")
 async def list_policies(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     """Published policies visible to all authenticated users (drives Chat)."""
     res = await db.execute(select(Policy).where(Policy.published == 1).order_by(Policy.title.asc()))
     rows = res.scalars().all()
+    # Ensure policy channels exist for all published policies
+    for p in rows:
+        try:
+            await ensure_policy_channel(db, p)
+        except Exception as e:
+            logger.warning("Failed to ensure channel for policy %s: %s", p.id, e)
+
     return [
         {
             "id": p.id,
@@ -79,6 +91,7 @@ async def list_policies(db: AsyncSession = Depends(get_db), user=Depends(get_cur
             "updated_by": p.updated_by,
             "created_at": p.created_at,
             "updated_at": p.updated_at,
+            "channel_id": f"policy:{p.id}",
         }
         for p in rows
     ]
@@ -105,6 +118,7 @@ async def list_admin_policies(
             "updated_by": p.updated_by,
             "created_at": p.created_at,
             "updated_at": p.updated_at,
+            "channel_id": f"policy:{p.id}",
         }
         for p in rows
     ]
@@ -134,6 +148,13 @@ async def create_policy(
     _audit(db, cur, "create", p.id, {"title": p.title, "published": bool(p.published)})
     await db.commit()
     await db.refresh(p)
+
+    # Automatically create dedicated AI channel for the policy
+    try:
+        await ensure_policy_channel(db, p)
+    except Exception as e:
+        logger.warning("Failed to create AI channel for policy %s: %s", p.id, e)
+
     await event_bus.broadcast("policies", "insert", str(p.id) or "")
     return {
         "id": p.id,
@@ -148,6 +169,7 @@ async def create_policy(
         "updated_by": p.updated_by,
         "created_at": p.created_at,
         "updated_at": p.updated_at,
+        "channel_id": f"policy:{p.id}",
     }
 
 
@@ -174,6 +196,13 @@ async def update_policy(
     _audit(db, cur, "update", p.id, {"title": p.title, "published": bool(p.published)})
     await db.commit()
     await db.refresh(p)
+
+    # Sync AI channel name / welcome status
+    try:
+        await ensure_policy_channel(db, p)
+    except Exception as e:
+        logger.warning("Failed to sync AI channel for policy %s: %s", p.id, e)
+
     await event_bus.broadcast("policies", "update", str(p.id) or "")
     return {
         "id": p.id,
@@ -188,6 +217,7 @@ async def update_policy(
         "updated_by": p.updated_by,
         "created_at": p.created_at,
         "updated_at": p.updated_at,
+        "channel_id": f"policy:{p.id}",
     }
 
 
@@ -199,7 +229,45 @@ async def delete_policy(
     if not p:
         raise HTTPException(status_code=404, detail="Policy not found")
     _audit(db, cur, "delete", p.id, {"title": p.title})
+
+    # Delete policy channel & messages
+    channel_id = f"policy:{policy_id}"
+    ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
+    if ch:
+        msgs = (
+            (await db.execute(select(Message).where(Message.channel_id == channel_id)))
+            .scalars()
+            .all()
+        )
+        for m in msgs:
+            await db.delete(m)
+        await db.delete(ch)
+
     await db.delete(p)
     await db.commit()
     await event_bus.broadcast("policies", "delete", str(policy_id) or "")
+    await event_bus.broadcast("channels", "delete", channel_id)
     return {"ok": True}
+
+
+@router.post("/{policy_id}/ask")
+async def ask_policy(
+    policy_id: str,
+    payload: PolicyAskPayload,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Query the Policy AI Agent directly for answers based on policy documentation."""
+    p = (await db.execute(select(Policy).where(Policy.id == policy_id))).scalars().first()
+    if not p:
+        p = (await db.execute(select(Policy).where(Policy.slug == policy_id))).scalars().first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    answer = await generate_policy_answer(p, payload.question)
+    return {
+        "policy_id": p.id,
+        "policy_title": p.title,
+        "question": payload.question,
+        "answer": answer,
+    }

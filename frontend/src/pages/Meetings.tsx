@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -12,8 +12,18 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { apiList, apiCreate, buildQuery, apiSignedUrl } from "@/lib/api";
-import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye } from "lucide-react";
+import { apiList, apiCreate, buildQuery, apiSignedUrl, apiDelete } from "@/lib/api";
+import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye, RotateCcw, Trash2 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import type { Tables } from "@/lib/db-types";
 
@@ -23,6 +33,7 @@ const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:80
 const TABS: Record<string, { label: string; icon: any }> = {
   upcoming: { label: "Upcoming", icon: CalendarDays },
   history: { label: "History", icon: History },
+  recordings: { label: "Recordings", icon: Video },
 };
 
 export default function Meetings() {
@@ -37,6 +48,7 @@ export default function Meetings() {
   const [tab, setTab] = useState("upcoming");
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [meetingToDelete, setMeetingToDelete] = useState<any>(null);
   const [directCallee, setDirectCallee] = useState<string>("none");
   const [form, setForm] = useState({ title: "", project_id: "none", scheduled_at: "", duration: "30", attendee_ids: [] as string[], guests: "" });
 
@@ -79,7 +91,12 @@ export default function Meetings() {
       } catch {}
       return [];
     },
+    refetchInterval: 15000,
   });
+
+  // Recordings are meetings with a finalized recording_url (not egress: pending) — visible in dashboard History and as a dedicated tab
+  const recordings = ([...meetings, ...history] as any[]).filter((m) => m.recording_url && !String(m.recording_url).startsWith("egress:"));
+  const uniqueRecordings = Array.from(new Map(recordings.map((m: any) => [m.id, m])).values());
 
   const loadProjects = async () => {
     const p = await apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" }));
@@ -103,33 +120,73 @@ export default function Meetings() {
   }, [initialRoom]);
 
   // All connection logic lives in LiveCallContext (survives route changes → minimize works)
-  const startCall = (rawName: string) => {
+  const startCall = (rawName: string, title?: string) => {
     if (!rawName?.trim()) return;
-    setSearchParams({ room: rawName.trim() }, { replace: true });
-    void live.startCall(rawName);
+    const clean = rawName.trim();
+    setSearchParams({ room: clean }, { replace: true });
+    const allKnown = [...meetings, ...history];
+    const found = allKnown.find((m: any) => m.meeting_link === clean || m.title === clean || m.id === clean);
+    const resolvedTitle =
+      title ||
+      found?.title ||
+      (!clean.startsWith("call:") && !clean.startsWith("mtg:") && !clean.includes(":") ? clean : undefined);
+    void live.startCall(clean, resolvedTitle);
+  };
+
+  const deleteMeeting = async (m: any) => {
+    if (!m?.id) return;
+    try {
+      const h = await getAuthHeader();
+      let ok = false;
+      try {
+        const r = await fetch(`${API_URL}/api/meetings/${m.id}`, {
+          method: "DELETE",
+          headers: h,
+        });
+        if (r.ok) {
+          ok = true;
+        } else {
+          const err = await r.json().catch(() => ({}));
+          throw new Error(err.detail || "Delete failed");
+        }
+      } catch (backendErr: any) {
+        if (backendErr?.message && backendErr.message !== "Delete failed") {
+          throw backendErr;
+        }
+        await apiDelete("meetings", `eq__id=${m.id}`);
+        ok = true;
+      }
+      if (ok) {
+        toast.success("Meeting deleted");
+        queryClient.invalidateQueries({ queryKey: ["meetings"] });
+      }
+    } catch (e: any) {
+      toast.error(e?.message || "Could not delete meeting");
+    }
   };
 
   const directCall = async () => {
     if (directCallee === "none" || !user) return toast.error("Select an employee");
     const callee = people.find((p) => p.user_id === directCallee);
+    const callTitle = `Call with ${callee?.full_name || directCallee}`;
     // Try backend direct call for ringing
     try {
       const h = await getAuthHeader();
       const r = await fetch(`${API_URL}/api/calls/direct`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...h },
-        body: JSON.stringify({ callee_ids: [directCallee], title: `Call with ${callee?.full_name || directCallee}` }),
+        body: JSON.stringify({ callee_ids: [directCallee], title: callTitle }),
       });
       if (r.ok) {
         const j = await r.json();
         toast.success(`Calling ${callee?.full_name} — ringing...`);
-        startCall(j.room);
+        startCall(j.room, callTitle);
         return;
       }
     } catch {}
     // Fallback: ephemeral room
     const room = `call:${[user.id, directCallee].sort().join(":")}:${Date.now().toString(36)}`;
-    startCall(room);
+    startCall(room, callTitle);
   };
 
   const createMeeting = async () => {
@@ -228,9 +285,23 @@ export default function Meetings() {
     }>
       {/* Incoming call ringing is rendered globally by CallContext */}
 
-      <div className="flex gap-2 mb-3">
-        <Input className="h-8 text-[12px] max-w-xs" placeholder="Meeting name to join..." value={roomName} onChange={(e) => setRoomName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && startCall(roomName)} />
-        <Button size="sm" className="h-8 gap-1.5 text-[12px]" onClick={() => startCall(roomName)} disabled={live.joining || !roomName.trim()}>{live.joining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Video className="h-3.5 w-3.5" />} New meeting</Button>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <Input
+          className="h-8 text-[12px] max-w-xs"
+          placeholder="Meeting name or title to start / join..."
+          value={roomName}
+          onChange={(e) => setRoomName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && startCall(roomName, roomName)}
+        />
+        <Button
+          size="sm"
+          className="h-8 gap-1.5 text-[12px]"
+          onClick={() => startCall(roomName, roomName)}
+          disabled={live.joining || !roomName.trim()}
+        >
+          {live.joining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Video className="h-3.5 w-3.5" />}
+          Start / Join meeting
+        </Button>
       </div>
       {live.error && <p className="text-[11px] text-destructive mb-2">{live.error}</p>}
       {live.session && live.minimized && (
@@ -252,23 +323,34 @@ export default function Meetings() {
               <div className="space-y-1">
                 {meetings.map((m: any) => (
                   <div key={m.id} className="flex items-center justify-between gap-2 rounded px-2 py-2 hover:bg-muted/60">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 text-[13px] font-medium truncate">{m.title} {m.created_by === user?.id && <Chip tone="info">Host</Chip>}</div>
                       <div className="text-[11px] text-muted-foreground">{new Date(m.scheduled_at).toLocaleString()} · {m.duration_minutes}m {m.project_id && `· ${projects.find((p) => p.id === m.project_id)?.name || m.project_id}`}</div>
                     </div>
-                    <Button size="sm" className="h-7 text-[11px]" onClick={() => startCall(m.meeting_link || m.title)}>Join</Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-[11px]"
-                      title="Copy guest link (no account needed)"
-                      onClick={async () => {
-                        const url = `${window.location.origin}/meet/${encodeURIComponent(m.meeting_link || m.title)}`;
-                        try { await navigator.clipboard.writeText(url); toast.success("Guest link copied"); } catch { toast.error(url); }
-                      }}
-                    >
-                      Link
-                    </Button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button size="sm" className="h-7 text-[11px]" onClick={() => startCall(m.meeting_link || m.title, m.title)}>Join</Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        title="Copy guest link (no account needed)"
+                        onClick={async () => {
+                          const url = `${window.location.origin}/meet/${encodeURIComponent(m.meeting_link || m.title)}`;
+                          try { await navigator.clipboard.writeText(url); toast.success("Guest link copied"); } catch { toast.error(url); }
+                        }}
+                      >
+                        Link
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        title="Delete meeting"
+                        onClick={() => setMeetingToDelete(m)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -281,19 +363,69 @@ export default function Meetings() {
             {(history.length ? history : meetings).length === 0 ? <EmptyState text="No history yet — duration & attendees appear here after meetings end." /> : (
               <div className="space-y-1">
                 {(history.length ? history : meetings).map((m: any) => (
-                  <div key={m.id} className="flex items-center gap-2 rounded px-2 py-2 hover:bg-muted/60">
-                    <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[12px] font-medium truncate">{m.title}</div>
-                      <div className="text-[10px] text-muted-foreground">{new Date(m.scheduled_at).toLocaleDateString()} · {m.duration_minutes}m · {m.client_id ? `Client: ${m.client_id.slice(0, 6)}` : m.project_id ? `Project` : "No project"}</div>
+                  <div key={m.id} className="flex items-center justify-between gap-2 rounded px-2 py-2 hover:bg-muted/60">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-[12px] font-medium truncate">
+                          {m.title}
+                          {m.created_by === user?.id && <Chip tone="info">Host</Chip>}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">{new Date(m.scheduled_at).toLocaleDateString()} · {m.duration_minutes}m · {m.client_id ? `Client: ${m.client_id.slice(0, 6)}` : m.project_id ? `Project` : "No project"}</div>
+                      </div>
                     </div>
-                    <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span className="text-[11px] text-muted-foreground">{m.created_by === user?.id ? "Host" : "Attendee"}</span>
-                    {m.recording_url && !m.recording_url.startsWith("egress:") ? (
-                      <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Recording</Button>
-                    ) : (
-                      <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => toast(m.recording_url ? "Recording is still processing…" : "No recording for this meeting")}><Eye className="h-3 w-3" /> Recap</Button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0 justify-end">
+                      <Users className="h-3.5 w-3.5 text-muted-foreground hidden sm:inline-block" />
+                      <span className="text-[11px] text-muted-foreground hidden sm:inline-block mr-1">{m.created_by === user?.id ? "Host" : "Attendee"}</span>
+                      {m.recording_url && !m.recording_url.startsWith("egress:") ? (
+                        <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Recording</Button>
+                      ) : (
+                        <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => toast(m.recording_url ? "Recording is still processing…" : "No recording for this meeting")}><Eye className="h-3 w-3" /> Recap</Button>
+                      )}
+                      <Button size="sm" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => startCall(m.meeting_link || m.title, m.title)}>
+                        <RotateCcw className="h-3 w-3" /> Rejoin
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        title="Delete meeting"
+                        onClick={() => setMeetingToDelete(m)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+        </TabsContent>
+
+        <TabsContent value="recordings" className="mt-4">
+          <SectionCard title={`Recordings · ${uniqueRecordings.length}`} action={uniqueRecordings.length > 0 ? <span className="text-[11px] text-muted-foreground">Click Recording to play via signed URL</span> : undefined}>
+            {uniqueRecordings.length === 0 ? (
+              <EmptyState text="No recordings yet — start a meeting, hit Record, then Stop. It appears here and in Dashboard after the egress finalizes (a few seconds)." />
+            ) : (
+              <div className="space-y-1">
+                {uniqueRecordings.map((m: any) => (
+                  <div key={m.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded px-2 py-2 hover:bg-muted/60">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Video className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-[12px] font-medium truncate">
+                          {m.title}
+                          <Chip tone="success">Recording</Chip>
+                          {m.created_by === user?.id && <Chip tone="info">Host</Chip>}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground truncate">{new Date(m.scheduled_at).toLocaleDateString()} · {m.duration_minutes}m · {String(m.recording_url).slice(0, 48)}</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <Button size="sm" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Open Recording</Button>
+                      <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => startCall(m.meeting_link || m.title, m.title)}><RotateCcw className="h-3 w-3" /> Rejoin</Button>
+                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10" title="Delete meeting" onClick={() => setMeetingToDelete(m)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -301,6 +433,32 @@ export default function Meetings() {
           </SectionCard>
         </TabsContent>
       </Tabs>
+
+      <AlertDialog open={!!meetingToDelete} onOpenChange={(open) => !open && setMeetingToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[14px]">Delete meeting?</AlertDialogTitle>
+            <AlertDialogDescription className="text-[12px]">
+              Are you sure you want to delete &quot;{meetingToDelete?.title || "this meeting"}&quot;? This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-8 text-[12px]">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="h-8 text-[12px] bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                if (meetingToDelete) {
+                  const toDel = meetingToDelete;
+                  setMeetingToDelete(null);
+                  deleteMeeting(toDel);
+                }
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageShell>
   );
 }

@@ -1,4 +1,4 @@
-﻿import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { Tables } from "@/lib/db-types";
 import { resolveFallbackPermissions } from "@/lib/permissions";
 
@@ -32,7 +32,7 @@ interface AuthContextType {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
-  refreshPermissions: () => Promise<void>;
+  refreshPermissions: (rolesOverride?: string[]) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -61,14 +61,14 @@ function readStored(): { token: string | null; user: any | null; roles: string[]
   }
 }
 
-async function fetchPermissions(token: string): Promise<Record<string, boolean>> {
+async function fetchPermissions(token: string): Promise<Record<string, boolean> | null> {
   try {
     const res = await fetch(`${API}/api/permissions`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) throw new Error("failed");
+    if (!res.ok) return null;
     const data = await res.json();
-    return (data.effective || {}) as Record<string, boolean>;
+    return (data.effective || null) as Record<string, boolean> | null;
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -92,7 +92,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
   }, []);
 
-  const applyAuth = (token: string, backendUser: { id: string; email: string; full_name?: string | null; emp_no?: string | null; job_title?: string | null; department?: string | null; designation?: string | null; employment_type?: string | null; join_date?: string | null; phone?: string | null; avatar_url?: string | null; manager_id?: string | null }, backendRoles: string[]) => {
+  const rolesRef = React.useRef<string[]>(roles);
+  rolesRef.current = roles;
+
+  const applyAuth = useCallback((token: string, backendUser: { id: string; email: string; full_name?: string | null; emp_no?: string | null; job_title?: string | null; department?: string | null; designation?: string | null; employment_type?: string | null; join_date?: string | null; phone?: string | null; avatar_url?: string | null; manager_id?: string | null }, backendRoles: string[]) => {
     const mockUser: MockAuthUser = { id: backendUser.id, email: backendUser.email, user_metadata: { full_name: backendUser.full_name || undefined } };
     const mockSession: MockAuthSession = {
       access_token: token,
@@ -122,26 +125,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSession(mockSession);
     setRoles(backendRoles);
     setProfile(mockProfile);
+    // Don't blindly downgrade to empty: fallback preserves admin nav if backend is temporarily unreachable
     setPermissions(resolveFallbackPermissions(backendRoles));
-  };
+  }, []);
 
-  const refreshPermissions = async () => {
+  const refreshPermissions = useCallback(async (rolesOverride?: string[]) => {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token) return;
     const effective = await fetchPermissions(token);
-    const fallback = resolveFallbackPermissions(roles);
-    setPermissions(Object.keys(effective).length > 0 ? effective : fallback);
-  };
+    if (effective && Object.keys(effective).length > 0) {
+      setPermissions(effective);
+      return;
+    }
+    // No effective from backend (down/empty): keep current permissions if they are meaningful,
+    // otherwise fallback using correct roles (override or current state). Avoid stale [] fallback.
+    const rolesToUse = rolesOverride ?? rolesRef.current;
+    if (rolesToUse.length > 0) {
+      setPermissions(resolveFallbackPermissions(rolesToUse));
+    }
+  }, []);
 
   const fetchMe = async (token: string) => {
     const res = await fetch(`${API}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) throw new Error("Session expired");
+    if (!res.ok) {
+      const err: any = new Error(res.status === 401 ? "Session expired" : `Auth check failed: ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
     const data = await res.json();
-    // data: { user: {id,email,full_name,emp_no,...}, roles: [] }
     return data as { user: { id: string; email: string; full_name: string | null; emp_no?: string | null; job_title?: string | null; department?: string | null; designation?: string | null; employment_type?: string | null; join_date?: string | null; phone?: string | null; avatar_url?: string | null; manager_id?: string | null }; roles: string[] };
   };
 
   useEffect(() => {
+    let cancelled = false;
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const init = async () => {
       const { token, user: storedUser, roles: storedRoles } = readStored();
       if (!token) {
@@ -149,33 +166,68 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      // Render the cached session while the backend validates it.
+      // Render the cached session immediately so sidebar never flashes employee on cold backend.
       if (storedUser) {
         applyAuth(token, storedUser, storedRoles);
-        setLoading(false);
       }
+      setLoading(false);
 
-      try {
-        const data = await fetchMe(token);
-        applyAuth(token, data.user, data.roles);
-      } catch {
-        clearAuth();
-        setUser(null);
-        setSession(null);
-        setProfile(null);
-        setRoles([]);
-        setPermissions({});
-      } finally {
-        setLoading(false);
+      // Validate with backend — retry on transient/network errors so a just-restarted
+      // backend doesn't look like an expired session. Only 401 clears the session.
+      let lastErr: any = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const data = await fetchMe(token);
+          if (cancelled) return;
+          applyAuth(token, data.user, data.roles);
+          saveAuth(token, data.user, data.roles);
+          // Fetch effective permissions with the *fresh* roles, not a stale closure.
+          const eff = await fetchPermissions(token);
+          if (eff && Object.keys(eff).length > 0) {
+            setPermissions(eff);
+          } else {
+            setPermissions(resolveFallbackPermissions(data.roles));
+          }
+          return;
+        } catch (e: any) {
+          lastErr = e;
+          if (e?.status === 401) {
+            clearAuth();
+            if (!cancelled) {
+              setUser(null);
+              setSession(null);
+              setProfile(null);
+              setRoles([]);
+              setPermissions({});
+              setLoading(false);
+            }
+            return;
+          }
+          // Transient: backend cold / network blip — retry with backoff.
+          if (attempt < 3) {
+            await sleep(1200 * (attempt + 1));
+            if (cancelled) return;
+            continue;
+          }
+        }
+      }
+      // All retries exhausted but not 401: keep the cached session/roles and
+      // keep admin-like fallback permissions — don't downgrade or log out.
+      // The session will be revalidated on next refreshPermissions / navigation.
+      if (lastErr && !cancelled) {
+        // Show a soft retry in background after a short delay
+        setTimeout(() => refreshPermissions(storedRoles), 4000);
       }
     };
     init();
+    return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => {
-    if (user) refreshPermissions();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  // After a successful sign-in/up, permissions are already set via applyAuth.
+  // No implicit refresh on every user object change — that was causing a stale
+  // closure where `roles` was still `[]` and overwrote admin perms with employee.
+  // Callers that need a re-sync (e.g. admin changed perms) should call
+  // refreshPermissions explicitly with fresh roles.
 
   const signUp = async (email: string, password: string, fullName: string) => {
     const res = await fetch(`${API}/api/auth/signup`, {
@@ -185,9 +237,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.detail || "Signup failed");
-    // body: { user, access_token, roles }
     saveAuth(body.access_token, body.user, body.roles);
     applyAuth(body.access_token, body.user, body.roles);
+    const eff = await fetchPermissions(body.access_token);
+    if (eff && Object.keys(eff).length > 0) setPermissions(eff);
   };
 
   const signIn = async (email: string, password: string) => {
@@ -200,6 +253,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!res.ok) throw new Error(body.detail || "Invalid credentials");
     saveAuth(body.access_token, body.user, body.roles);
     applyAuth(body.access_token, body.user, body.roles);
+    const eff = await fetchPermissions(body.access_token);
+    if (eff && Object.keys(eff).length > 0) setPermissions(eff);
   };
 
   const signOut = async () => {
@@ -221,6 +276,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const data = await fetchMe(token);
       applyAuth(token, data.user, data.roles);
+      saveAuth(token, data.user, data.roles);
+      await refreshPermissions(data.roles);
     } catch {}
   };
 

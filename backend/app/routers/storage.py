@@ -1,3 +1,4 @@
+import mimetypes
 import os
 import uuid
 from pathlib import Path
@@ -8,6 +9,7 @@ from fastapi.responses import Response
 
 from app.core.config import settings
 from app.core.security import get_current_user
+from app.services.cache import cache
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
@@ -30,30 +32,41 @@ PREFIX_MAP: dict[str, str] = {
 LOCAL_FALLBACK = Path(__file__).resolve().parents[2] / "uploads"
 
 
+_gcs_client_cache: dict = {}
+
+
 def _get_gcs_bucket(bucket_key: str):
     bucket_name = BUCKET_MAP.get(bucket_key)
     if not bucket_name:
         raise HTTPException(status_code=404, detail=f"Unknown bucket {bucket_key}")
-    # Cloud Run uses Application Default Credentials from its attached service
-    # account. A credentials file is only needed for local development.
+    # Fast local fallback: if no credentials and no project, skip GCS client creation (slow)
+    credentials_path = settings.google_application_credentials or os.getenv(
+        "GOOGLE_APPLICATION_CREDENTIALS", ""
+    )
+    has_creds = bool(credentials_path and Path(credentials_path).is_file())
+    has_project = bool(settings.gcp_project_id)
+    if not has_creds and not has_project and not os.getenv("K_SERVICE"):
+        LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
+        return LOCAL_FALLBACK, bucket_name, "local"
+    # Cached client per bucket
+    cache_key = bucket_name
+    if cache_key in _gcs_client_cache:
+        return _gcs_client_cache[cache_key], bucket_name, "gcs"
     try:
         from google.cloud import storage
 
-        credentials_path = settings.google_application_credentials or os.getenv(
-            "GOOGLE_APPLICATION_CREDENTIALS", ""
-        )
         client_kwargs = {"project": settings.gcp_project_id or None}
-        if credentials_path and Path(credentials_path).is_file():
+        if has_creds:
             from google.oauth2 import service_account
 
             client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
                 credentials_path
             )
         client = storage.Client(**client_kwargs)
-        return client.bucket(bucket_name), bucket_name, "gcs"
+        bucket = client.bucket(bucket_name)
+        _gcs_client_cache[cache_key] = bucket
+        return bucket, bucket_name, "gcs"
     except Exception as exc:
-        # Cloud Run's filesystem is ephemeral; never report a durable upload
-        # when GCS authentication is unavailable there.
         if os.getenv("K_SERVICE"):
             raise HTTPException(
                 status_code=503,
@@ -89,12 +102,16 @@ async def upload(
     if not dest_path.startswith(prefix + "/"):
         dest_path = f"{prefix}/{dest_path}"
     data = await file.read()
+    # Detect content-type from filename (more reliable than browser-reported type)
+    content_type = (
+        mimetypes.guess_type(file.filename or "")[0]
+        or file.content_type
+        or "application/octet-stream"
+    )
     if mode == "gcs":
         try:
             blob = backend.blob(dest_path)
-            blob.upload_from_string(
-                data, content_type=file.content_type or "application/octet-stream"
-            )
+            blob.upload_from_string(data, content_type=content_type)
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
@@ -107,30 +124,72 @@ async def upload(
         p = Path(backend) / dest_path
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
+    # Temp store in Redis with TTL 2h — for fast preview/list before DB, auto-expire or removed when done
+    try:
+        await cache.set(
+            f"temp:file:{dest_path}",
+            {
+                "file_name": file.filename,
+                "size": len(data),
+                "uploaded_by": user["user_id"],
+                "bucket": bucket,
+            },
+            ttl=7200,
+        )
+    except Exception:
+        pass
     return {"path": dest_path, "fullPath": dest_path}
 
 
 @router.get("/{bucket}/signed-url")
 async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get_current_user)):
+    # Temp store check: signed URL cached in Redis with TTL=expires, auto-remove when done (expired)
+    cache_key = f"signed:{bucket}:{path}:{expires}"
+    try:
+        cached = await cache.get(cache_key)
+        if cached:
+            return cached
+    except Exception:
+        pass
     backend, _bucket_name, mode = _get_gcs_bucket(bucket)
     if mode == "gcs":
+        from datetime import timedelta
+
         from google.cloud import storage  # noqa
 
         blob = backend.blob(path)
         try:
-            url = blob.generate_signed_url(expiration=expires, method="GET")
-            return {"signedUrl": url, "publicUrl": url}
+            # expires is seconds from now — must be timedelta, int is treated as absolute timestamp (1970)
+            url = blob.generate_signed_url(expiration=timedelta(seconds=expires), method="GET")
+            result = {"signedUrl": url, "publicUrl": url}
+            try:
+                await cache.set(cache_key, result, ttl=expires)
+            except Exception:
+                pass
+            return result
         except Exception as exc:
             proxy_url = build_content_proxy_url(bucket, path)
-            return {
+            result = {
                 "signedUrl": proxy_url,
                 "publicUrl": proxy_url,
                 "fallback": True,
                 "reason": str(exc),
             }
+            try:
+                await cache.set(cache_key, result, ttl=60)
+            except Exception:
+                pass
+            return result
     else:
-        # Local fallback: return file path as public url
-        return {"signedUrl": f"/media/{path}", "publicUrl": f"/media/{path}"}
+        # Local fallback: ensure prefix so DB paths without prefix still resolve (fix for old records)
+        prefix = _prefix(bucket)
+        normalized = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
+        result = {"signedUrl": f"/media/{normalized}", "publicUrl": f"/media/{normalized}"}
+        try:
+            await cache.set(cache_key, result, ttl=expires)
+        except Exception:
+            pass
+        return result
 
 
 @router.get("/{bucket}/content")
@@ -153,7 +212,22 @@ async def get_content(
         data = p.read_bytes()
     if as_text:
         return Response(content=data, media_type="text/plain; charset=utf-8")
-    return Response(content=data)
+    # Guess mime for proper preview of images / pdf / video / docx
+    mt = mimetypes.guess_type(full_path)[0] or mimetypes.guess_type(path)[0]
+    # fallback for common office types that mimetypes may miss
+    if not mt:
+        low = full_path.lower()
+        if low.endswith(".docx"):
+            mt = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        elif low.endswith(".xlsx"):
+            mt = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        elif low.endswith(".pdf"):
+            mt = "application/pdf"
+        else:
+            mt = "application/octet-stream"
+    # inline display for images/pdf/video, attachment fallback for others handled by frontend download
+    headers = {"Content-Disposition": f'inline; filename="{Path(full_path).name}"'}
+    return Response(content=data, media_type=mt, headers=headers)
 
 
 @router.delete("/{bucket}")
@@ -169,6 +243,24 @@ async def remove(bucket: str, paths: list[str] = Query(...), user=Depends(get_cu
             fp = Path(backend) / p
             if fp.exists():
                 fp.unlink()
+            # also try with prefix fallback
+            prefix = _prefix(bucket)
+            if not p.startswith(prefix + "/"):
+                fp2 = Path(backend) / f"{prefix}/{p}"
+                if fp2.exists():
+                    fp2.unlink()
+        # TTL remove: delete temp Redis keys when done
+        try:
+            await cache.delete(f"temp:file:{p}")
+            prefix = _prefix(bucket)
+            normalized = p if p.startswith(prefix + "/") else f"{prefix}/{p}"
+            await cache.delete(f"temp:file:{normalized}")
+            await cache.delete(f"signed:{bucket}:{p}:60")
+            await cache.delete(f"signed:{bucket}:{p}:3600")
+            await cache.delete(f"signed:{bucket}:{normalized}:60")
+            await cache.delete(f"signed:{bucket}:{normalized}:3600")
+        except Exception:
+            pass
     return {"ok": True}
 
 

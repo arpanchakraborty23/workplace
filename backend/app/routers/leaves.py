@@ -236,6 +236,7 @@ async def apply_leave(
 
 class DecidePayload(BaseModel):
     status: str  # "approved" | "rejected"
+    reason: str = ""
 
 
 @router.post("/{request_id}/decide")
@@ -262,8 +263,10 @@ async def decide_leave(
     )
     if not req:
         raise HTTPException(status_code=404, detail="Request not found")
-    if req.status != "pending":
-        raise HTTPException(status_code=400, detail="Request is already decided")
+    if req.status not in ("pending", "approved"):
+        raise HTTPException(
+            status_code=400, detail="Only pending or approved requests can be decided"
+        )
 
     # Permission: only the direct manager or an admin can decide
     requester_prof = (
@@ -276,9 +279,13 @@ async def decide_leave(
     if uid != boss_id and not is_admin:
         raise HTTPException(status_code=403, detail="Not authorised to decide this request")
 
+    # Save previous status before overwriting
+    prev_status = req.status
+
     # Update status
     req.status = payload.status
     req.approver_id = uid
+    req.approver_comment = payload.reason[:500] if payload.status == "rejected" else ""
     req.decided_at = datetime.utcnow().isoformat()
     await db.flush()
 
@@ -303,6 +310,32 @@ async def decide_leave(
         if bal:
             bal.used = int(bal.used or 0) + days
 
+    # If rejecting a previously-approved leave, restore the balance
+    if (
+        payload.status == "rejected"
+        and prev_status == "approved"
+        and req.leave_type_id
+        and not req.is_wfh
+    ):
+        days = _days(req.from_date, req.to_date)
+        bal = (
+            (
+                await db.execute(
+                    select(LeaveBalance).where(
+                        and_(
+                            LeaveBalance.user_id == req.user_id,
+                            LeaveBalance.leave_type_id == req.leave_type_id,
+                            LeaveBalance.year == int(req.from_date[:4]),
+                        )
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if bal:
+            bal.used = max(0, int(bal.used or 0) - days)
+
     await db.commit()
 
     # Invalidate cache
@@ -324,11 +357,14 @@ async def decide_leave(
             if lt:
                 lt_name = lt.name
         email_tpl = "leave_approved" if payload.status == "approved" else "leave_rejected"
+        notif_body = f"{lt_name} · {req.from_date} → {req.to_date} — {payload.status} by {my_name}"
+        if payload.status == "rejected" and payload.reason:
+            notif_body += f"\nReason: {payload.reason[:200]}"
         await create_notification(
             db,
             user_id=req.user_id,
             title=f"Your {lt_name.lower()} request has been {payload.status}",
-            body=f"{lt_name} · {req.from_date} → {req.to_date} — {payload.status} by {my_name}",
+            body=notif_body,
             kind="info",
             link="/leaves",
             email_kind=email_tpl,

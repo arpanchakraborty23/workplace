@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/AppLayout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -16,13 +16,22 @@ import {
   User, Users, Bell, Settings as SettingsIcon,
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
-  Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity,
+  Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity, Clock,
+  Volume2, Play, Check, Sparkles,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
 import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
 import { PoliciesAdminTab } from "@/components/settings/PoliciesAdminTab";
 import { CorporateLogsTab } from "@/components/settings/CorporateLogsTab";
+import { AIUsageTab } from "@/components/settings/AIUsageTab";
+import {
+  AVAILABLE_TONES,
+  getSelectedTone,
+  setSelectedTone,
+  playToneById,
+} from "@/hooks/use-notification-sound";
 
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
@@ -457,6 +466,7 @@ function NotificationsTab() {
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("mk_notif_sound") !== "false");
   const [ringtoneEnabled, setRingtoneEnabled] = useState(() => localStorage.getItem("mk_notif_ringtone") !== "false");
   const [meetingToneEnabled, setMeetingToneEnabled] = useState(() => localStorage.getItem("mk_notif_meeting_tone") !== "false");
+  const [selectedTone, setSelectedToneState] = useState(() => getSelectedTone());
   const [existingId, setExistingId] = useState<string | null>(null);
 
   const { data: notifPref, isLoading: notifPrefLoading } = useQuery<any>({
@@ -474,6 +484,17 @@ function NotificationsTab() {
     }
   }, [notifPref]);
 
+  const handleToneChange = (toneId: string) => {
+    setSelectedToneState(toneId);
+    setSelectedTone(toneId);
+    playToneById(toneId);
+  };
+
+  const previewTone = (e: React.MouseEvent, toneId: string) => {
+    e.stopPropagation();
+    playToneById(toneId);
+  };
+
   const handleSave = async () => {
     if (!user) return;
     setSaving(true);
@@ -481,6 +502,7 @@ function NotificationsTab() {
     localStorage.setItem("mk_notif_sound", String(soundEnabled));
     localStorage.setItem("mk_notif_ringtone", String(ringtoneEnabled));
     localStorage.setItem("mk_notif_meeting_tone", String(meetingToneEnabled));
+    setSelectedTone(selectedTone);
     const payload = { ...prefs, sound_enabled: soundEnabled, ringtone_enabled: ringtoneEnabled, meeting_tone_enabled: meetingToneEnabled, user_id: user.id };
     if (existingId) {
       try {
@@ -519,25 +541,78 @@ function NotificationsTab() {
       {/* Sound & Ringtone */}
       <div className="px-4 md:px-6 py-4">
         <p className="text-[12px] text-muted-foreground font-medium mb-3">In-App Sounds</p>
-        <div className="space-y-1">
+        <div className="space-y-2">
           <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
             <div>
-              <span className="text-[13px]">Notification Sound</span>
-              <p className="text-[11px] text-muted-foreground">Play a chime when new notifications arrive</p>
+              <span className="text-[13px] font-medium">Notification Sound</span>
+              <p className="text-[11px] text-muted-foreground">Play a tone when new notifications arrive</p>
             </div>
             <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} className="scale-90" />
           </div>
+
+          {/* Tone selection clips */}
+          {soundEnabled && (
+            <div className="mx-2 p-3 rounded-lg border border-border bg-card/60 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[12px] font-medium text-foreground">Notification Tone Clips</span>
+                  <p className="text-[10px] text-muted-foreground">Choose your preferred sound clip. Click play to preview.</p>
+                </div>
+                <Badge variant="outline" className="text-[10px] font-mono capitalize">
+                  Active: {AVAILABLE_TONES.find((t) => t.id === selectedTone)?.name || selectedTone}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {AVAILABLE_TONES.map((tone) => {
+                  const isSelected = selectedTone === tone.id;
+                  return (
+                    <div
+                      key={tone.id}
+                      onClick={() => handleToneChange(tone.id)}
+                      className={cn(
+                        "relative flex items-center justify-between p-2.5 rounded-md border transition-all cursor-pointer",
+                        isSelected
+                          ? "border-primary/80 bg-primary/10 shadow-sm ring-1 ring-primary/30"
+                          : "border-border hover:border-muted-foreground/30 bg-background/50 hover:bg-muted/30"
+                      )}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn("text-[12px] font-medium leading-tight", isSelected ? "text-primary" : "text-foreground")}>
+                            {tone.name}
+                          </span>
+                          {isSelected && <Check className="h-3 w-3 text-primary shrink-0" />}
+                        </div>
+                        <p className="text-[10px] text-muted-foreground mt-0.5 leading-snug line-clamp-1">{tone.description}</p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-primary hover:bg-primary/15 rounded-full"
+                        onClick={(e) => previewTone(e, tone.id)}
+                        title={`Preview ${tone.name}`}
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
             <div>
-              <span className="text-[13px]">Meeting Ringtone</span>
-              <p className="text-[11px] text-muted-foreground">Ring when someone calls you</p>
+              <span className="text-[13px] font-medium">Meeting Ringtone</span>
+              <p className="text-[11px] text-muted-foreground">Ring when someone initiates a call with you</p>
             </div>
             <Switch checked={ringtoneEnabled} onCheckedChange={setRingtoneEnabled} className="scale-90" />
           </div>
           <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
             <div>
-              <span className="text-[13px]">Meeting Admin Tone</span>
-              <p className="text-[11px] text-muted-foreground">Play a tone when recording starts or meetings are scheduled</p>
+              <span className="text-[13px] font-medium">Meeting Admin Tone</span>
+              <p className="text-[11px] text-muted-foreground">Play a chime when recording starts or meeting is scheduled</p>
             </div>
             <Switch checked={meetingToneEnabled} onCheckedChange={setMeetingToneEnabled} className="scale-90" />
           </div>
@@ -685,26 +760,125 @@ function GeneralTab() {
 // ─── Leave Policy & Holidays Tab (admin) ──────────────────────────
 
 function LeaveAdminTab() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [quotas, setQuotas] = useState<Record<string, number>>({});
   const [hName, setHName] = useState("");
   const [hDate, setHDate] = useState("");
 
-  const { data: types = [] } = useQuery<Tables<"leave_types">[]>({
-    queryKey: ["leave_types"],
-    queryFn: () => apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })) as Promise<Tables<"leave_types">[]>,
-  });
+  const [workStartTime, setWorkStartTime] = useState("09:30");
+  const [workEndTime, setWorkEndTime] = useState("18:30");
+  const [lateThreshold, setLateThreshold] = useState("10:00");
+  const [requiredHours, setRequiredHours] = useState("8.0");
+  const [autoCheckoutTime, setAutoCheckoutTime] = useState("21:00");
+  const [savingWorkingHours, setSavingWorkingHours] = useState(false);
 
-  const { data: holidays = [] } = useQuery<Tables<"company_holidays">[]>({
-    queryKey: ["company_holidays"],
-    queryFn: () => apiList<Tables<"company_holidays">>("company_holidays", buildQuery({ order: "date.asc" })) as Promise<Tables<"company_holidays">[]>,
+  const { data: typesRaw } = useQuery<Tables<"leave_types">[]>({
+    queryKey: ["leave_types"],
+    queryFn: async () => {
+      const res = await apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" }));
+      return Array.isArray(res) ? res : [];
+    },
   });
+  const types = Array.isArray(typesRaw) ? typesRaw : [];
+
+  const { data: holidaysRaw } = useQuery<Tables<"company_holidays">[]>({
+    queryKey: ["company_holidays"],
+    queryFn: async () => {
+      const res = await apiList<Tables<"company_holidays">>("company_holidays", buildQuery({ order: "date.asc" }));
+      return Array.isArray(res) ? res : [];
+    },
+  });
+  const holidays = Array.isArray(holidaysRaw) ? holidaysRaw : [];
+
+  const { data: companySettingsRaw } = useQuery<Tables<"company_settings">[]>({
+    queryKey: ["company_settings"],
+    queryFn: async () => {
+      try {
+        const t = getToken();
+        const res = await fetch(`${API}/api/g/company_settings`, {
+          headers: t ? { Authorization: `Bearer ${t}` } : {},
+        });
+        if (!res.ok) return [];
+        const json = await res.json();
+        if (!json) return [];
+        return Array.isArray(json) ? json : [json];
+      } catch {
+        return [];
+      }
+    },
+  });
+  const companySettingsList = Array.isArray(companySettingsRaw) ? companySettingsRaw : [];
+  const companySetting = companySettingsList[0];
+
+  useEffect(() => {
+    if (companySetting) {
+      if (companySetting.work_start_time) setWorkStartTime(companySetting.work_start_time);
+      if (companySetting.work_end_time) setWorkEndTime(companySetting.work_end_time);
+      if (companySetting.late_threshold) setLateThreshold(companySetting.late_threshold);
+      if (companySetting.required_hours != null) setRequiredHours(String(companySetting.required_hours));
+      if (companySetting.auto_checkout_time) setAutoCheckoutTime(companySetting.auto_checkout_time);
+    }
+  }, [companySetting]);
 
   useEffect(() => {
     if (types.length > 0 && Object.keys(quotas).length === 0) {
       setQuotas(Object.fromEntries(types.map((x) => [x.id, Number(x.default_annual_quota)])));
     }
   }, [types, quotas]);
+
+  const saveWorkingHours = async () => {
+    setSavingWorkingHours(true);
+    try {
+      const t = getToken();
+      const payload: any = {
+        work_start_time: workStartTime,
+        work_end_time: workEndTime,
+        late_threshold: lateThreshold,
+        required_hours: parseFloat(requiredHours) || 8.0,
+        standard_daily_hours: parseFloat(requiredHours) || 8.0,
+        auto_checkout_time: autoCheckoutTime,
+      };
+      if (user?.id) {
+        payload.user_id = user.id;
+      }
+
+      if (companySetting?.id) {
+        const res = await fetch(`${API}/api/g/company_settings?eq__id=${companySetting.id}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(t ? { Authorization: `Bearer ${t}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || "Failed to update working hours");
+        }
+      } else {
+        const res = await fetch(`${API}/api/g/company_settings`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(t ? { Authorization: `Bearer ${t}` } : {}),
+          },
+          body: JSON.stringify({ ...payload, company_name: "Markom Workplace" }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || "Failed to save working hours");
+        }
+      }
+
+      toast({ title: "Working hours & attendance schedule saved" });
+      queryClient.invalidateQueries({ queryKey: ["company_settings"] });
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Failed to save working hours", variant: "destructive" });
+    } finally {
+      setSavingWorkingHours(false);
+    }
+  };
 
   const saveQuota = async (id: string) => {
     try {
@@ -746,6 +920,95 @@ function LeaveAdminTab() {
 
   return (
     <div className="px-4 md:px-6 py-4 space-y-6 max-w-xl">
+      {/* Working Hours & Attendance Schedule */}
+      <div className="rounded-lg border border-border bg-card p-4 space-y-4">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <Clock className="h-4 w-4 text-primary" />
+            <p className="text-[13px] font-semibold">Working Hours & Attendance Schedule</p>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Configure official office timings, late arrival threshold, required daily hours, and early leave rules.
+          </p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label className="text-[11px]">Work Start Time</Label>
+            <Input
+              type="time"
+              className="h-8 text-[12px]"
+              value={workStartTime}
+              onChange={(e) => setWorkStartTime(e.target.value)}
+            />
+            <p className="text-[10px] text-muted-foreground">Expected start (e.g. 09:30)</p>
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-[11px]">Work End Time</Label>
+            <Input
+              type="time"
+              className="h-8 text-[12px]"
+              value={workEndTime}
+              onChange={(e) => setWorkEndTime(e.target.value)}
+            />
+            <p className="text-[10px] text-muted-foreground">Standard checkout time (e.g. 18:30)</p>
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-[11px]">Late Mark Threshold</Label>
+            <Input
+              type="time"
+              className="h-8 text-[12px]"
+              value={lateThreshold}
+              onChange={(e) => setLateThreshold(e.target.value)}
+            />
+            <p className="text-[10px] text-muted-foreground">Check-in past this is flagged as Late (e.g. 10:00)</p>
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-[11px]">Required Daily Hours</Label>
+            <Input
+              type="number"
+              step="0.5"
+              min="1"
+              max="24"
+              className="h-8 text-[12px]"
+              value={requiredHours}
+              onChange={(e) => setRequiredHours(e.target.value)}
+            />
+            <p className="text-[10px] text-muted-foreground">Checkout before this or Work End marks Early Leave</p>
+          </div>
+
+          <div className="space-y-1 sm:col-span-2">
+            <Label className="text-[11px]">Auto-Checkout Cutoff</Label>
+            <Input
+              type="time"
+              className="h-8 text-[12px] sm:w-1/2"
+              value={autoCheckoutTime}
+              onChange={(e) => setAutoCheckoutTime(e.target.value)}
+            />
+            <p className="text-[10px] text-muted-foreground">Nightly cutoff to auto-close uncompleted sessions (e.g. 21:00)</p>
+          </div>
+        </div>
+
+        <div className="rounded bg-muted/40 border border-border/50 p-2.5 text-[11px] space-y-1 text-muted-foreground">
+          <p>• <strong>Late arrival:</strong> Any check-in past <span className="font-mono text-foreground">{lateThreshold || "10:00"}</span> is labeled as <span className="text-warning font-medium">Late</span>.</p>
+          <p>• <strong>Early leave:</strong> Any check-out before <span className="font-mono text-foreground">{workEndTime || "18:30"}</span> or under <span className="font-mono text-foreground">{requiredHours || 8} hrs</span> is labeled as <span className="text-warning font-medium">Early Leave</span>.</p>
+          <p>• <strong>Tamper protection:</strong> Duplicate check-ins and non-manager alterations to check-in times are blocked.</p>
+        </div>
+
+        <Button
+          size="sm"
+          className="h-7 text-[12px] gap-1.5"
+          onClick={saveWorkingHours}
+          disabled={savingWorkingHours}
+        >
+          {savingWorkingHours ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clock className="h-3.5 w-3.5" />}
+          Save Working Hours
+        </Button>
+      </div>
+
       <div>
         <p className="text-[12px] text-muted-foreground font-medium mb-1">Leave policy</p>
         <p className="text-[11px] text-muted-foreground mb-3">Yearly quota per type. Fresh balance every calendar year; changes apply to balances created after saving.</p>
@@ -846,6 +1109,9 @@ export default function Settings() {
                 <TabsTrigger value="general" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <SettingsIcon className="h-3.5 w-3.5" /> General
                 </TabsTrigger>
+                <TabsTrigger value="ai-usage" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full text-foreground font-medium">
+                  <Sparkles className="h-3.5 w-3.5 text-primary" /> AI Usage & Cost
+                </TabsTrigger>
                 {isAdmin && (
                   <TabsTrigger value="leave" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <CalendarDaysIcon className="h-3.5 w-3.5" /> Leave & Holidays
@@ -862,6 +1128,7 @@ export default function Settings() {
               {isAdmin && <TabsContent value="logs" className="m-0"><CorporateLogsTab /></TabsContent>}
               <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
               <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
+              <TabsContent value="ai-usage" className="m-0"><AIUsageTab /></TabsContent>
               {isAdmin && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
             </div>
           </Tabs>

@@ -1,6 +1,7 @@
 from app.models.audit import AuditLog
 from app.models.hr import (
     Attendance,
+    CompanyHoliday,
     CompanySettings,
     LeaveBalance,
     LeaveRequest,
@@ -18,8 +19,17 @@ from app.models.task import (
     TaskFile,
     TaskUpdate,
 )
-from app.models.user import Profile, UserAccount, UserRole
+from app.models.user import (
+    Profile,
+    RolePermission,
+    UserAccount,
+    UserPermission,
+    UserRole,
+)
+from app.models.user_settings import UserSettings
 from app.models.workplace import (
+    AIUsageLog,
+    CalendarEvent,
     Channel,
     ChannelMember,
     DailyLog,
@@ -27,16 +37,21 @@ from app.models.workplace import (
     LogEntry,
     Meeting,
     MeetingAttendee,
+    MeetingKnock,
     Message,
+    Policy,
     WorkplaceFile,
 )
 
 __all__ = [
+    "AIUsageLog",
     "Attendance",
     "AuditLog",
+    "CalendarEvent",
     "Channel",
     "ChannelMember",
     "Client",
+    "CompanyHoliday",
     "CompanySettings",
     "DailyLog",
     "Issue",
@@ -46,12 +61,15 @@ __all__ = [
     "LogEntry",
     "Meeting",
     "MeetingAttendee",
+    "MeetingKnock",
     "Message",
     "Notification",
     "NotificationPreference",
+    "Policy",
     "Profile",
     "Project",
     "ProjectMember",
+    "RolePermission",
     "Task",
     "TaskAssignee",
     "TaskChecklist",
@@ -60,6 +78,8 @@ __all__ = [
     "TaskFile",
     "TaskUpdate",
     "UserAccount",
+    "UserPermission",
     "UserRole",
+    "UserSettings",
     "WorkplaceFile",
 ]
