@@ -35,11 +35,8 @@ from app.routers import (
     user_settings,
 )
 from app.services.redis import close_redis, init_redis
-from sqlalchemy import func as _func
-from sqlalchemy import select as _select
-from app.models.hr import CompanySettings as _CompanySettings
-from sqlalchemy import func as _func
-from app.models.hr import LeaveType
+from sqlalchemy import func as _func, select as _select
+from app.models.hr import CompanySettings as _CompanySettings, LeaveType
 
 logging.basicConfig(
     level=logging.INFO,
@@ -64,9 +61,6 @@ async def seed_default_data() -> None:
         logger.warning("background: leave type seed skipped", exc_info=True)
 
     try:
-        from sqlalchemy import func as _func
-        from sqlalchemy import select as _select
-
         from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
         from app.core.roles import PAGE_KEYS as _PAGE_KEYS
         from app.core.roles import ROLES as _ROLES

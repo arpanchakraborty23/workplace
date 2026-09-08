@@ -62,5 +62,29 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
+    @property
+    def resolved_credentials_path(self) -> str:
+        raw = self.google_application_credentials or os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+        if raw:
+            p = Path(raw)
+            if not p.is_absolute():
+                base = Path(__file__).resolve().parents[2]
+                candidate = (base / p).resolve()
+                if candidate.is_file():
+                    return str(candidate)
+            elif p.is_file():
+                return str(p)
+        # Fallback check for service account json in backend folder
+        backend_dir = Path(__file__).resolve().parents[2]
+        for f in backend_dir.glob("*realestate*.json"):
+            return str(f)
+        return raw
+
 
 settings = Settings()
+
+# Ensure GOOGLE_APPLICATION_CREDENTIALS is set in env for all Google SDKs
+if settings.resolved_credentials_path:
+    import os
+    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = settings.resolved_credentials_path
+

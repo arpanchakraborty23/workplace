@@ -17,7 +17,7 @@ import {
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
   Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity, Clock,
-  Volume2, Play, Check,
+  Volume2, Play, Check, Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
@@ -25,6 +25,7 @@ import type { Tables } from "@/lib/db-types";
 import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
 import { PoliciesAdminTab } from "@/components/settings/PoliciesAdminTab";
 import { CorporateLogsTab } from "@/components/settings/CorporateLogsTab";
+import { AIUsageTab } from "@/components/settings/AIUsageTab";
 import {
   AVAILABLE_TONES,
   getSelectedTone,
@@ -1108,6 +1109,9 @@ export default function Settings() {
                 <TabsTrigger value="general" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <SettingsIcon className="h-3.5 w-3.5" /> General
                 </TabsTrigger>
+                <TabsTrigger value="ai-usage" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full text-foreground font-medium">
+                  <Sparkles className="h-3.5 w-3.5 text-primary" /> AI Usage & Cost
+                </TabsTrigger>
                 {isAdmin && (
                   <TabsTrigger value="leave" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <CalendarDaysIcon className="h-3.5 w-3.5" /> Leave & Holidays
@@ -1124,6 +1128,7 @@ export default function Settings() {
               {isAdmin && <TabsContent value="logs" className="m-0"><CorporateLogsTab /></TabsContent>}
               <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
               <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
+              <TabsContent value="ai-usage" className="m-0"><AIUsageTab /></TabsContent>
               {isAdmin && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
             </div>
           </Tabs>

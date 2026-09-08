@@ -268,6 +268,76 @@ async def generic_list(
                 stmt = stmt.where(model.id == None)
         elif table == "task_assignees" and not is_manager:
             stmt = stmt.where(model.user_id == user.get("user_id"))
+
+        # Channels privacy: strictly member-only for dm/project/private — even admin cannot see if not member
+        # company/policy are visible to all authenticated
+        if table == "channels":
+            uid = user.get("user_id")
+            # fetch member channel ids for this user (single query)
+            try:
+                member_ids = set(
+                    (await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)))
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                member_ids = set()
+            # allow company/policy to all; others only if member
+            # Use or_ to keep SQL filtering efficient; empty member_ids handled with impossible id
+            allowed_ids = list(member_ids) if member_ids else ["__no_access__"]
+            stmt = stmt.where(
+                or_(
+                    model.type.in_(["company", "policy"]),
+                    model.id.in_(allowed_ids),
+                )
+            )
+        elif table == "channel_members":
+            # Users can only see memberships of channels they belong to, plus company/policy (open) channels.
+            # For private groups: strictly hide from non-members (even admins).
+            uid = user.get("user_id")
+            try:
+                member_channel_ids = set(
+                    (await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)))
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                member_channel_ids = set()
+            try:
+                open_cids = set(
+                    (await db.execute(select(Channel.id).where(Channel.type.in_(["company", "policy"]))))
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                open_cids = set()
+            allowed = list(member_channel_ids | open_cids) if (member_channel_ids | open_cids) else ["__no_access__"]
+            stmt = stmt.where(model.channel_id.in_(allowed))
+
+        # Messages privacy: private/dm/project messages only if member of channel (even admin blocked if not member)
+        if table == "messages":
+            uid = user.get("user_id")
+            try:
+                member_cids = set(
+                    (await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)))
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                member_cids = set()
+            try:
+                open_cids = set(
+                    (
+                        await db.execute(select(Channel.id).where(Channel.type.in_(["company", "policy"])))
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                open_cids = set()
+            allowed_cids = list(member_cids | open_cids) if (member_cids | open_cids) else ["__no_access__"]
+            stmt = stmt.where(model.channel_id.in_(allowed_cids))
+
         single = q.pop("single", None)
         order = q.pop("order", None)
         requested_limit = q.pop("limit", None)
@@ -424,6 +494,47 @@ async def generic_insert(
             await event_bus.broadcast(table, "insert", str(getattr(obj, "id", "")) or "")
             # Invalidate cache for this table
             await invalidate_table(table, user.get("user_id", ""), str(getattr(obj, "id", "")))
+
+        # Trigger Policy AI / @ai Assistant reply in Chat
+        if table == "messages":
+            channel_id = str(getattr(obj, "channel_id", "") or "")
+            sender_id = str(getattr(obj, "sender_id", "") or "")
+            msg_content = str(getattr(obj, "content", "") or "").strip()
+
+            if not sender_id.startswith("agent:") and (
+                channel_id.startswith("policy:") or msg_content.lower().startswith("@ai")
+            ):
+                async def _reply_ai_task():
+                    try:
+                        import asyncio
+                        import re
+                        from app.db.session import async_session
+                        from app.models.workplace import Message as WorkplaceMessage
+                        from app.services.ai_studio import execute_ai_request
+                        from app.services.policy_ai import process_policy_channel_message
+
+                        async with async_session() as s:
+                            if channel_id.startswith("policy:"):
+                                await process_policy_channel_message(s, channel_id, msg_content)
+                            elif msg_content.lower().startswith("@ai"):
+                                query_text = re.sub(r"^@ai\s*", "", msg_content, flags=re.IGNORECASE).strip()
+                                ai_res = await execute_ai_request(s, query_text, model_mode="chat")
+                                answer_text = ai_res.get("text", "")
+                                reply = WorkplaceMessage(
+                                    channel_id=channel_id,
+                                    sender_id="agent:policy-ai",
+                                    content=answer_text,
+                                )
+                                s.add(reply)
+                                await s.commit()
+                                await event_bus.broadcast(
+                                    "messages", "insert", str(reply.id), {"channel_id": channel_id}
+                                )
+                    except Exception as ai_err:
+                        logger.warning(f"Background AI chat reply failed: {ai_err}")
+
+                asyncio.create_task(_reply_ai_task())
+
         return _serialize_row(obj, model)
     except HTTPException:
         raise
@@ -598,6 +709,42 @@ async def generic_delete(
         stmt = _apply_filters(stmt, model, q)
         res = await db.execute(stmt)
         rows = res.scalars().all()
+
+        # Channels privacy: enforce member-only for delete — private groups only deletable by members (every member is admin)
+        if table == "channels" and rows:
+            uid = user.get("user_id")
+            # filter rows to only those where user is member or channel is not private
+            # For private channels, require membership; for others allow but still check membership for private/dm
+            filtered: list[Any] = []
+            for ch in rows:
+                ctype = getattr(ch, "type", "")
+                if ctype in ("private", "group", "private_group", "dm", "project"):
+                    # must be member — check DB
+                    is_member = (
+                        await db.execute(
+                            select(ChannelMember).where(
+                                ChannelMember.channel_id == ch.id, ChannelMember.user_id == uid
+                            )
+                        )
+                    ).scalars().first()
+                    if not is_member:
+                        continue
+                filtered.append(ch)
+            if not filtered:
+                raise HTTPException(status_code=403, detail="Not a member of this channel — cannot delete")
+            rows = filtered  # only delete allowed ones
+            # cascade delete members + messages for channels being removed
+            for ch in rows:
+                cid = getattr(ch, "id", None)
+                if cid:
+                    try:
+                        await db.execute(sa_delete(ChannelMember).where(ChannelMember.channel_id == cid))
+                    except Exception:
+                        pass
+                    try:
+                        await db.execute(sa_delete(Message).where(Message.channel_id == cid))
+                    except Exception:
+                        pass
 
         # Cascade delete for projects
         if table == "projects":

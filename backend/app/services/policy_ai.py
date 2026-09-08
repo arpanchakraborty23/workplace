@@ -83,7 +83,30 @@ async def generate_policy_answer(policy: Policy, query: str) -> str:
             f"How can I assist you today?"
         )
 
-    # ── Option 1: Gemini API (if GEMINI_API_KEY is configured) ──
+    # ── Option 1: Vertex AI (with Service Account Credentials) ──
+    try:
+        from app.services.ai_studio import _call_vertex_ai_generate
+
+        prompt = (
+            "You are the official Policy AI Assistant for Markom Workplace.\n"
+            "Your role is to assist employees by answering questions strictly and accurately based on the corporate policy document provided below.\n"
+            "Guidelines:\n"
+            "1. Answer clearly, professionally, and concisely using markdown with bullet points where appropriate.\n"
+            "2. If the question is directly addressed in the policy, cite the relevant rule or provision.\n"
+            "3. If the answer is NOT present or ambiguous in the policy, explicitly state: 'This detail is not specified in the current policy document. Please consult HR or your manager for further guidance.'\n"
+            "4. Do not speculate or make up company rules not in the text.\n\n"
+            f"=== POLICY TITLE ===\n{policy.title}\n\n"
+            f"=== POLICY CONTENT ===\n{policy.body or 'No body text provided.'}\n\n"
+            f"=== ATTACHMENT ===\n{policy.file_name or 'None'}\n\n"
+            f"=== EMPLOYEE QUERY ===\n{clean_query}"
+        )
+        answer = await _call_vertex_ai_generate(prompt, model="gemini-2.5-flash")
+        if answer:
+            return answer + "\n\n✨ *Answered by Gemini Policy Assistant (Vertex AI)*"
+    except Exception as e:
+        logger.warning("Vertex AI policy answer error: %s", e)
+
+    # ── Option 2: Gemini API (if GEMINI_API_KEY is configured) ──
     gemini_key = getattr(settings, "gemini_api_key", None) or os.getenv("GEMINI_API_KEY")
     if gemini_key:
         try:
@@ -91,13 +114,13 @@ async def generate_policy_answer(policy: Policy, query: str) -> str:
         except Exception as e:
             logger.warning("Gemini API call failed, falling back to local extractor: %s", e)
 
-    # ── Option 2: Grounded Local RAG Extractor ──
+    # ── Option 3: Grounded Local RAG Extractor ──
     return _grounded_local_answer(policy, clean_query)
 
 
 async def _call_gemini_api(api_key: str, policy: Policy, query: str) -> str:
     """Call Google Gemini REST API with policy grounding context."""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key={api_key}"
     
     prompt = (
         "You are the official Policy AI Assistant for Markom Workplace.\n"

@@ -9,12 +9,18 @@ import { useDirectory, initials } from "@/hooks/use-workplace";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Hash, Phone, Send, Loader2, ScrollText, FileText,
   Paperclip, Palette, X, Upload, Check, Sparkles, Bot,
+  Users, Plus, Trash2, ShieldCheck, FileDown, CloudUpload,
 } from "lucide-react";
+import { toast } from "@/hooks/use-toast";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import type { Tables } from "@/lib/db-types";
 
@@ -77,6 +83,14 @@ export default function Chat() {
   const [attachedFile, setAttachedFile] = useState<{ name: string; url?: string; uploading?: boolean } | null>(null);
   const [showFilePicker, setShowFilePicker] = useState(false);
 
+  // ── Private group create state ──
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [selectedMembers, setSelectedMembers] = useState<Set<string>>(new Set());
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("__none__");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
   // Fetch workspace files for the picker (only current user's files)
   const { data: workspaceFiles = [] } = useQuery<{ id: string; file_name: string; file_path: string; file_size: number }[]>({
     queryKey: ["workspace_files"],
@@ -90,14 +104,23 @@ export default function Chat() {
     enabled: showFilePicker && !!user?.id,
   });
 
+  // Projects for private group association (optional)
+  const { data: projects = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["projects_list_for_chat"],
+    queryFn: async () => {
+      try {
+        return (await apiList<{ id: string; name: string }>("projects", buildQuery({ order: "name.asc", limit: 100 }))) || [];
+      } catch { return []; }
+    },
+    enabled: showCreateGroup,
+  });
+
   const handleLocalUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
     setAttachedFile({ name: file.name, uploading: true });
     try {
-      // Upload to storage backend (correct endpoint: /api/storage/workplace-files/upload)
       const uploadResult = await apiUpload("workplace-files", file);
-      // Create a DB record so the file is trackable
       const dbFile = await apiCreate("workplace_files", {
         file_name: file.name,
         file_path: uploadResult.path,
@@ -121,8 +144,16 @@ export default function Chat() {
   const { data: channels = [] } = useQuery<Channel[]>({
     queryKey: ["channels"],
     queryFn: async () => {
-      const data = await apiList<Channel>("channels", buildQuery({ order: "name.asc" }));
-      return data || [];
+      try {
+        // Use chat endpoint which enforces strict member-only visibility for private groups
+        // Even admins cannot see groups they are not added to
+        const data = await apiGet<Channel[]>("/api/chat/channels");
+        return data || [];
+      } catch {
+        // fallback to generic (filtered server-side as well)
+        const data = await apiList<Channel>("channels", buildQuery({ order: "name.asc" }));
+        return data || [];
+      }
     },
   });
 
@@ -149,6 +180,37 @@ export default function Chat() {
   const selfName = user?.user_metadata?.full_name || user?.email || "You";
 
   const peers = useMemo(() => people.filter((p) => p.user_id !== selfId), [people, selfId]);
+
+  // ── Favorites (pinned to top) ──
+  const favKey = useMemo(() => `mk_chat_favorites:${selfId || "anon"}`, [selfId]);
+  const [favorites, setFavorites] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(`mk_chat_favorites:${selfId || "anon"}`);
+      return new Set(raw ? JSON.parse(raw) : []);
+    } catch { return new Set(); }
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(favKey);
+      setFavorites(new Set(raw ? JSON.parse(raw) : []));
+    } catch {}
+  }, [favKey]);
+  const toggleFavorite = useCallback((id: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try { localStorage.setItem(favKey, JSON.stringify(Array.from(next))); } catch {}
+      return next;
+    });
+  }, [favKey]);
+  const isFavorite = useCallback((id: string) => favorites.has(id), [favorites]);
+
+  // Derived channel groups
+  const companyChannels = useMemo(() => channels.filter((c) => c.type === "company"), [channels]);
+  const projectChannels = useMemo(() => channels.filter((c) => c.type === "project"), [channels]);
+  const privateChannels = useMemo(() => channels.filter((c) => (c.type as string) === "private" || (c.type as string) === "group" || (c.type as string) === "private_group"), [channels]);
+  const otherChannels = useMemo(() => channels.filter((c) => !["company", "project", "private", "group", "private_group", "dm"].includes((c.type as string))), [channels]);
 
   useEffect(() => {
     if (loading || channels.length === 0 || activeId) return;
@@ -184,13 +246,89 @@ export default function Chat() {
   const activeChannel = channels.find((c) => c.id === activeId);
   const activeTitle = activeChannel?.type === "dm" ? activeChannel.name : (activeChannel?.name || "");
   const activeKind = activeChannel?.type || "channel";
+  const isPrivateGroup = activeChannel ? ["private", "group", "private_group"].includes(activeChannel.type as string) : false;
   const activePolicy = policies.find((p) => p.id === activePolicyId) || null;
+
+  const toggleMember = (uid: string) => {
+    setSelectedMembers((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+  };
+
+  const handleCreateGroup = async () => {
+    if (!groupName.trim()) {
+      toast({ title: "Group name required", variant: "destructive" });
+      return;
+    }
+    if (selectedMembers.size === 0) {
+      toast({ title: "Select at least one member", description: "Add people who should see this temp group", variant: "destructive" });
+      return;
+    }
+    setCreatingGroup(true);
+    try {
+      const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+      const token = localStorage.getItem("mk_token");
+      const res = await fetch(`${API}/api/chat/channels`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          name: groupName.trim(),
+          type: "private",
+          project_id: selectedProjectId && selectedProjectId !== "__none__" ? selectedProjectId : null,
+          member_ids: Array.from(selectedMembers),
+        }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.detail || "Failed to create group");
+      }
+      const ch: Channel = await res.json();
+      queryClient.invalidateQueries({ queryKey: ["channels"] });
+      setShowCreateGroup(false);
+      setGroupName("");
+      setSelectedMembers(new Set());
+      setSelectedProjectId("__none__");
+      toast({ title: "Group created", description: `"${ch.name}" — only added members can see it (even admins outside cannot) — everyone inside is admin.` });
+      setActiveId(ch.id);
+    } catch (e: any) {
+      toast({ title: "Failed to create group", description: e.message, variant: "destructive" });
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const handleDeleteGroup = async (channelId: string) => {
+    if (!confirm("Delete this temp group? All messages will be removed. This cannot be undone.")) return;
+    setDeletingId(channelId);
+    try {
+      const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+      const token = localStorage.getItem("mk_token");
+      const res = await fetch(`${API}/api/chat/channels/${encodeURIComponent(channelId)}`, {
+        method: "DELETE",
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.detail || "Delete failed");
+      }
+      toast({ title: "Group deleted" });
+      if (activeId === channelId) setActiveId(companyChannels[0]?.id || null);
+      queryClient.invalidateQueries({ queryKey: ["channels"] });
+      queryClient.invalidateQueries({ queryKey: ["messages"] });
+    } catch (e: any) {
+      toast({ title: "Delete failed", description: e.message, variant: "destructive" });
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const send = async () => {
     if (!activeId || (!draft.trim() && !attachedFile) || !selfId) return;
     setSending(true);
     const text = draft.trim();
-    // Build content — file info as markdown link for proper rendering
     let content = text;
     if (attachedFile) {
       const fileLink = attachedFile.url
@@ -208,6 +346,42 @@ export default function Chat() {
     setAttachedFile(null);
     queryClient.invalidateQueries({ queryKey: ["messages"], exact: false });
     setSending(false);
+  };
+
+  const downloadMarkdown = (title: string, content: string) => {
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${title.replace(/\s+/g, "_")}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "Downloaded markdown file" });
+  };
+
+  const saveMarkdownToBucket = async (title: string, content: string) => {
+    try {
+      const apiHost = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+      const res = await fetch(`${apiHost}/api/ai/save-markdown`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(),
+        },
+        body: JSON.stringify({ title, content }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        toast({
+          title: "Stored in Cloud Bucket",
+          description: `Persisted to ${data.bucket} (${data.file_name})`,
+        });
+      } else {
+        throw new Error("Failed to save to bucket");
+      }
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message, variant: "destructive" });
+    }
   };
 
   const startCall = async () => {
@@ -238,66 +412,164 @@ export default function Chat() {
         <aside className={`w-60 shrink-0 flex-col border-r border-border bg-card ${activeId ? "hidden md:flex" : "flex"}`}>
           <div className="px-3 h-11 flex items-center border-b border-border">
             <span className="text-[13px] font-medium">Chat</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-[10px] gap-1 text-primary hover:bg-primary/10"
-              onClick={() => navigate("/ai")}
-              title="Open AI Studio"
-            >
-              <Sparkles className="h-3 w-3" /> AI Studio
-            </Button>
           </div>
           <div className="flex-1 overflow-y-auto py-2">
-            <div className="px-2 pb-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full justify-start gap-2 h-7 text-[11px] font-semibold border-primary/30 text-primary hover:bg-primary/10"
-                onClick={() => navigate("/ai")}
+            {/* Favorites — pinned to top */}
+            {(() => {
+              const favPrivate = privateChannels.filter((c) => isFavorite(c.id));
+              const favPolicies = policies.filter((p) => isFavorite(`policy:${p.id}`));
+              const favPeers = peers.filter((p) => isFavorite(`dm:${[selfId, p.user_id].sort().join(":")}`));
+              const hasFavs = favPrivate.length + favPolicies.length + favPeers.length > 0;
+              if (!hasFavs) return null;
+              return (
+                <div className="mb-2">
+                  <div className="px-2 pb-1 flex items-center gap-1 text-[10px] uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                    <Star className="h-3 w-3 fill-amber-500 text-amber-500" /> Favorites
+                  </div>
+                  <div className="space-y-px px-1">
+                    {favPrivate.map((c) => (
+                      <button
+                        key={`fav-${c.id}`}
+                        onClick={() => openChannel(c.id)}
+                        className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
+                          activeId === c.id ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20" : "text-foreground hover:bg-muted"
+                        }`}
+                      >
+                        <Users className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <span className="truncate">{c.name}</span>
+                        <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
+                      </button>
+                    ))}
+                    {favPolicies.map((p) => (
+                      <button
+                        key={`fav-policy-${p.id}`}
+                        onClick={() => openPolicy(p.id)}
+                        className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
+                          activePolicyId === p.id ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20" : "text-foreground hover:bg-muted"
+                        }`}
+                      >
+                        <ScrollText className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <span className="truncate">{p.title}</span>
+                        <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
+                      </button>
+                    ))}
+                    {favPeers.map((p) => {
+                      const dmId = `dm:${[selfId, p.user_id].sort().join(":")}`;
+                      const isActive = activeId === dmId;
+                      return (
+                        <button
+                          key={`fav-dm-${p.user_id}`}
+                          onClick={() => openDm(p.user_id)}
+                          className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
+                            isActive ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20" : "text-foreground hover:bg-muted"
+                          }`}
+                        >
+                          <Avatar className="h-5 w-5">
+                            <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
+                          </Avatar>
+                          <span className="truncate">{p.full_name || "Contact"}</span>
+                          <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mx-2 mt-2 border-b border-border" />
+                </div>
+              );
+            })()}
+
+            {/* Private / Temp Groups — invite-only */}
+            <div className="px-2 pb-1 flex items-center justify-between">
+              <span className="text-[10px] uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+                <Users className="h-3 w-3" /> Groups
+              </span>
+              <button
+                onClick={() => setShowCreateGroup(true)}
+                className="h-5 w-5 grid place-items-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                title="Create temp group"
               >
-                <Sparkles className="h-3.5 w-3.5" /> Multi-modal AI Studio
-              </Button>
+                <Plus className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <div className="px-2 pb-1 text-[10px] uppercase tracking-wide text-muted-foreground">Channels</div>
-            <div className="space-y-px">
-              {channels.filter((c) => c.type !== "dm").map((c) => (
-                <button
+            <div className="space-y-px px-1">
+              {privateChannels.length === 0 && (
+                <div className="px-1 py-1.5 text-[11px] text-muted-foreground/60 leading-tight">
+                  Invite-only groups for projects. Only added members can see them — even admins outside cannot. Everyone inside is admin and can delete.
+                </div>
+              )}
+              {privateChannels.map((c) => {
+                const fav = isFavorite(c.id);
+                return (
+                <div
                   key={c.id}
-                  onClick={() => openChannel(c.id)}
-                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
+                  className={`group flex w-full items-center gap-1 rounded px-1.5 py-1 transition-colors ${
                     activeId === c.id ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-muted"
                   }`}
                 >
-                  {c.type === "policy" ? (
-                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
-                  ) : (
-                    <Hash className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">{c.name}</span>
-                  {c.type === "policy" && <span className="ml-auto text-[9px] px-1 bg-primary/20 text-primary rounded font-mono">AI</span>}
-                  {c.type === "project" && <span className="ml-auto text-[10px] text-muted-foreground/60">proj</span>}
-                </button>
-              ))}
+                  <button
+                    onClick={() => openChannel(c.id)}
+                    className="flex flex-1 items-center gap-2 min-w-0 text-left"
+                  >
+                    <Users className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate text-[12px]">{c.name}</span>
+                    <span className="ml-auto hidden sm:inline text-[9px] px-1 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">private</span>
+                  </button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); toggleFavorite(c.id); }}
+                    className={`h-6 w-6 grid place-items-center rounded hover:bg-amber-500/10 transition-colors ${fav ? "text-amber-500" : "text-muted-foreground/40 hover:text-amber-500 opacity-0 group-hover:opacity-100"}`}
+                    title={fav ? "Remove from favorites" : "Add to favorites — will appear at top"}
+                  >
+                    <Star className={`h-3.5 w-3.5 ${fav ? "fill-amber-500" : ""}`} />
+                  </button>
+                  <button
+                    onClick={() => handleDeleteGroup(c.id)}
+                    disabled={deletingId === c.id}
+                    className="opacity-0 group-hover:opacity-100 h-6 w-6 grid place-items-center rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all disabled:opacity-50"
+                    title="Delete group (all members are admin)"
+                  >
+                    {deletingId === c.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                  </button>
+                </div>
+                );
+              })}
+            </div>
+            <div className="px-2 pt-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start gap-1.5 h-7 text-[11px] text-muted-foreground hover:text-foreground border border-dashed border-border hover:border-primary/30"
+                onClick={() => setShowCreateGroup(true)}
+              >
+                <Plus className="h-3 w-3" /> New temp group
+              </Button>
             </div>
 
             {policies.length > 0 && (
               <>
                 <div className="px-2 pt-3 pb-1 text-[10px] uppercase tracking-wide text-muted-foreground">Policies</div>
                 <div className="space-y-px">
-                  {policies.map((p) => (
-                    <button
-                      key={p.id}
-                      onClick={() => openPolicy(p.id)}
-                      className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
-                        activePolicyId === p.id ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-muted"
-                      }`}
-                    >
-                      <ScrollText className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{p.title}</span>
-                      {p.file_name && <FileText className="ml-auto h-3 w-3 shrink-0 text-muted-foreground/50" />}
-                    </button>
-                  ))}
+                  {policies.map((p) => {
+                    const fav = isFavorite(`policy:${p.id}`);
+                    return (
+                    <div key={p.id} className={`group flex w-full items-center gap-1 rounded px-1 py-0.5 transition-colors ${activePolicyId === p.id ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-muted"}`}>
+                      <button
+                        onClick={() => openPolicy(p.id)}
+                        className={`flex flex-1 items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors text-left ${activePolicyId === p.id ? "text-sidebar-accent-foreground" : "text-muted-foreground"}`}
+                      >
+                        <ScrollText className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{p.title}</span>
+                        {p.file_name && <FileText className="h-3 w-3 shrink-0 text-muted-foreground/50" />}
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); toggleFavorite(`policy:${p.id}`); }}
+                        className={`h-6 w-6 mr-1 grid place-items-center rounded hover:bg-amber-500/10 transition-colors ${fav ? "text-amber-500" : "text-muted-foreground/40 hover:text-amber-500 opacity-0 group-hover:opacity-100"}`}
+                        title={fav ? "Remove from favorites" : "Add to favorites"}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${fav ? "fill-amber-500" : ""}`} />
+                      </button>
+                    </div>
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -305,20 +577,28 @@ export default function Chat() {
             <div className="px-2 pt-3 pb-1 text-[10px] uppercase tracking-wide text-muted-foreground">Direct messages</div>
             <div className="space-y-px">
               {peers.map((p) => {
-                const isDmActive = activeId === `dm:${[selfId, p.user_id].sort().join(":")}`;
+                const dmId = `dm:${[selfId, p.user_id].sort().join(":")}`;
+                const isDmActive = activeId === dmId;
+                const fav = isFavorite(dmId);
                 return (
-                  <button
-                    key={p.user_id}
-                    onClick={() => openDm(p.user_id)}
-                    className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
-                      isDmActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-muted"
-                    }`}
-                  >
-                    <Avatar className="h-5 w-5">
-                      <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
-                    </Avatar>
-                    <span className="truncate">{p.full_name || "Contact"}</span>
-                  </button>
+                  <div key={p.user_id} className={`group flex w-full items-center gap-1 rounded transition-colors ${isDmActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-muted"}`}>
+                    <button
+                      onClick={() => openDm(p.user_id)}
+                      className={`flex flex-1 items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors text-left ${isDmActive ? "text-sidebar-accent-foreground" : "text-muted-foreground"}`}
+                    >
+                      <Avatar className="h-5 w-5">
+                        <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
+                      </Avatar>
+                      <span className="truncate">{p.full_name || "Contact"}</span>
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); toggleFavorite(dmId); }}
+                      className={`h-6 w-6 mr-1 grid place-items-center rounded hover:bg-amber-500/10 transition-colors ${fav ? "text-amber-500" : "text-muted-foreground/40 hover:text-amber-500 opacity-0 group-hover:opacity-100"}`}
+                      title={fav ? "Remove from favorites" : "Add to favorites — will appear at top"}
+                    >
+                      <Star className={`h-3.5 w-3.5 ${fav ? "fill-amber-500" : ""}`} />
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -332,6 +612,8 @@ export default function Chat() {
             <div className="flex items-center gap-2 min-w-0">
               {activePolicy ? (
                 <ScrollText className="h-4 w-4 text-primary" />
+              ) : isPrivateGroup ? (
+                <Users className="h-4 w-4 text-amber-600" />
               ) : activeKind === "dm" ? (
                 <Avatar className="h-5 w-5">
                   <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(activeTitle)}</AvatarFallback>
@@ -342,8 +624,25 @@ export default function Chat() {
               <span className="truncate text-[13px] font-medium">
                 {activePolicy ? activePolicy.title : (activeTitle || "Select a conversation")}
               </span>
+              {isPrivateGroup && (
+                <Badge variant="secondary" className="h-5 text-[10px] gap-1 bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20">
+                  <ShieldCheck className="h-3 w-3" /> Private — all members admin
+                </Badge>
+              )}
             </div>
             <div className="flex items-center gap-1.5">
+              {isPrivateGroup && activeId && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 gap-1 text-[11px] text-destructive hover:text-destructive hover:bg-destructive/10"
+                  onClick={() => handleDeleteGroup(activeId)}
+                  disabled={deletingId === activeId}
+                >
+                  {deletingId === activeId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                  Delete group
+                </Button>
+              )}
               {activeId && !activePolicy && (
                 <Button size="sm" variant="outline" className="h-7 gap-1.5 text-[11px]" onClick={startCall}>
                   <Phone className="h-3 w-3" /> Call
@@ -422,13 +721,13 @@ export default function Chat() {
                 {messages.length === 0 && (
                   <div className="pt-10 text-center text-[12px] text-white/40">
                     No messages yet. Say hello to <span className="text-white/70">{activeTitle}</span>!
+                    {isPrivateGroup && <div className="mt-1 text-[11px] text-amber-300/70">Invite-only — only members see this. Everyone here is admin.</div>}
                   </div>
                 )}
                 {messages.map((m) => {
                   const mine = m.sender_id === selfId;
                   const isPolicyAI = m.sender_id === "agent:policy-ai";
                   const sender = byId[m.sender_id];
-                  // Parse file attachment from message content
                   const fileMatch = m.content?.match(/\[File: (.+?)(?:\s*\|\s*(.+?))?\]/);
                   const textContent = fileMatch ? m.content.replace(/\[File: .+?\]/, "").trim() : m.content;
                   return (
@@ -448,7 +747,7 @@ export default function Chat() {
                       )}
                       <div className={`max-w-[70%] rounded-xl px-3 py-2 ${
                         mine
-                          ? "bg-primary/90 text-white rounded-br-sm"
+                          ? "bg-zinc-800 text-white border border-zinc-700/80 rounded-br-sm shadow-xs"
                           : isPolicyAI
                           ? "bg-violet-950/40 border border-violet-500/30 text-white/95 rounded-bl-sm backdrop-blur-sm"
                           : "bg-white/[0.08] backdrop-blur-sm text-white/90 rounded-bl-sm border border-white/[0.06]"
@@ -465,6 +764,25 @@ export default function Chat() {
                           </div>
                         )}
                         {textContent && <ChatMessage content={textContent} isMine={mine} />}
+                        {isPolicyAI && textContent && (
+                          <div className="flex items-center gap-2 mt-2 pt-1.5 border-t border-violet-500/20 text-[10px]">
+                            <button
+                              onClick={() => downloadMarkdown("policy_ai_answer", textContent)}
+                              className="inline-flex items-center gap-1 text-violet-300 hover:text-white transition-colors"
+                              title="Download response as .md file"
+                            >
+                              <FileDown className="h-3 w-3" /> Download .md
+                            </button>
+                            <span className="text-white/20">•</span>
+                            <button
+                              onClick={() => saveMarkdownToBucket("policy_ai_answer", textContent)}
+                              className="inline-flex items-center gap-1 text-violet-300 hover:text-white transition-colors"
+                              title="Store in Google Cloud Storage Bucket"
+                            >
+                              <CloudUpload className="h-3 w-3" /> Save to Bucket
+                            </button>
+                          </div>
+                        )}
                         {fileMatch && (
                           <div className={`mt-1.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${
                             mine ? "bg-white/15" : "bg-white/[0.06] border border-white/[0.06]"
@@ -562,7 +880,7 @@ export default function Chat() {
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
                   />
-                  <Button size="sm" className="h-8 gap-1.5 text-[12px]" onClick={send} disabled={sending || (!draft.trim() && !attachedFile)}>
+                  <Button size="sm" className="h-8 gap-1.5 text-[12px] bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 shadow-xs" onClick={send} disabled={sending || (!draft.trim() && !attachedFile)}>
                     {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
                   </Button>
                 </div>
@@ -571,6 +889,67 @@ export default function Chat() {
           )}
         </section>
       </div>
+
+      {/* Create Temp Group Dialog */}
+      <Dialog open={showCreateGroup} onOpenChange={(o) => { setShowCreateGroup(o); if (!o) { setGroupName(""); setSelectedMembers(new Set()); setSelectedProjectId("__none__"); } }}>
+        <DialogContent className="sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] flex items-center gap-2"><Users className="h-4 w-4" /> Create temp group</DialogTitle>
+            <DialogDescription className="text-[12px]">
+              Invite-only group for a project. <b>Only added members can see it</b> — even admins not in the group cannot. Everyone inside is admin and can delete the group.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-[12px]">Group name *</Label>
+              <Input placeholder="e.g. Website Redesign — sprint sync" value={groupName} onChange={(e) => setGroupName(e.target.value)} className="h-8 text-[13px]" />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-[12px]">Project (optional)</Label>
+              <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
+                <SelectTrigger className="h-8 text-[13px]"><SelectValue placeholder="No project" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">No project</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">Attach to a project for context (does not auto-add project members).</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-[12px]">Members * — everyone added is admin</Label>
+              <div className="rounded-md border border-border max-h-[200px] overflow-y-auto divide-y divide-border/50">
+                {peers.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-[12px] text-muted-foreground">No colleagues found</div>
+                ) : peers.map((p) => (
+                  <label key={p.user_id} className="flex items-center gap-2.5 px-3 py-2 hover:bg-muted/50 cursor-pointer">
+                    <Checkbox checked={selectedMembers.has(p.user_id)} onCheckedChange={() => toggleMember(p.user_id)} />
+                    <Avatar className="h-6 w-6">
+                      <AvatarFallback className="text-[9px] bg-muted">{initials(p.full_name)}</AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12px] leading-none truncate">{p.full_name}</div>
+                      <div className="text-[11px] text-muted-foreground truncate">{p.email}</div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                <span>{selectedMembers.size} selected — only they (plus you) will see this group. Admins not selected cannot see it.</span>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setShowCreateGroup(false)} className="h-8 text-[12px]">Cancel</Button>
+            <Button onClick={handleCreateGroup} disabled={creatingGroup} className="h-8 text-[12px] gap-1.5">
+              {creatingGroup ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              Create group
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AppLayout>
   );
 }

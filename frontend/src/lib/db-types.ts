@@ -1420,7 +1420,7 @@ export type Database = {
         | "testing"
         | "resolved"
         | "closed"
-      channel_type: "dm" | "project" | "company"
+      channel_type: "dm" | "project" | "company" | "policy" | "private" | "group" | "private_group"
       issue_severity: "low" | "medium" | "high" | "critical"
       issue_status: "open" | "in_progress" | "resolved"
     }
@@ -1560,7 +1560,7 @@ export const Constants = {
         "resolved",
         "closed",
       ],
-      channel_type: ["dm", "project", "company"],
+      channel_type: ["dm", "project", "company", "policy", "private", "group", "private_group"],
       issue_severity: ["low", "medium", "high", "critical"],
       issue_status: ["open", "in_progress", "resolved"],
       file_visibility: ["private", "project", "shared"],

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,9 +28,13 @@ class SendMessageRequest(BaseModel):
 
 
 # Privacy map: who can see what — dict instead of if/else
+# private/group = temp project group — strictly member-only, invisible to admins not in group
 VISIBILITY: dict[str, str] = {
     "dm": "member_only",
     "project": "member_only",
+    "private": "member_only",
+    "group": "member_only",
+    "private_group": "member_only",
     "company": "all_authenticated",
     "policy": "all_authenticated",
 }
@@ -92,14 +97,32 @@ async def create_channel(
         await db.commit()
         await event_bus.broadcast("channels", "insert", str(ch.id) or "")
         return ch
-    # Project/company channels — creator must be member; admin still must be member
-    ch_id = (
-        f"{payload.type}:{payload.name}:{uid}"
-        if payload.type != "company"
-        else payload.name or "General"
-    )
+    # Project/company/private channels — creator must be member; admin still must be member
+    # Private groups are strictly invite-only: invisible to anyone not added (even admin)
+    if payload.type in ("private", "group", "private_group"):
+        if not payload.name or not payload.name.strip():
+            raise HTTPException(status_code=400, detail="Group name is required")
+        # use uuid for private groups to avoid collisions
+        import uuid
+
+        ch_id = f"private:{uuid.uuid4()}"
+        # normalize type to 'private' for storage
+        stored_type = "private"
+    else:
+        ch_id = (
+            f"{payload.type}:{payload.name}:{uid}"
+            if payload.type != "company"
+            else payload.name or "General"
+        )
+        stored_type = payload.type
+
+    # prevent duplicate id collision
+    existing = (await db.execute(select(Channel).where(Channel.id == ch_id))).scalars().first()
+    if existing:
+        raise HTTPException(status_code=409, detail="Channel already exists")
+
     ch = Channel(
-        id=ch_id, name=payload.name or "General", type=payload.type, project_id=payload.project_id
+        id=ch_id, name=payload.name or "General", type=stored_type, project_id=payload.project_id
     )
     db.add(ch)
     db.add(ChannelMember(channel_id=ch_id, user_id=uid))
@@ -107,6 +130,7 @@ async def create_channel(
         if mid != uid:
             db.add(ChannelMember(channel_id=ch_id, user_id=mid))
     await db.commit()
+    await db.refresh(ch)
     await event_bus.broadcast("channels", "insert", str(ch.id) or "")
     return ch
 
@@ -171,3 +195,40 @@ async def add_member(
     await db.commit()
     await event_bus.broadcast("channels", "insert", channel_id)
     return {"ok": True}
+
+
+@router.delete("/channels/{channel_id}")
+async def delete_channel(
+    channel_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)
+):
+    """Delete a private/temp group channel. Only members can delete (everyone in group is admin).
+    Company/policy/dm/project channels cannot be deleted via this endpoint — use generic delete with admin check if needed.
+    Private groups are fully removed including members + messages."""
+    ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
+    if not ch:
+        raise HTTPException(status_code=404, detail="Channel not found")
+    # Only private-type groups are deletable via this path (temp groups for projects)
+    if ch.type not in ("private", "group", "private_group"):
+        raise HTTPException(status_code=403, detail="Only private/temp groups can be deleted this way")
+    if not await _is_member(db, channel_id, cur["user_id"]):
+        raise HTTPException(status_code=403, detail="Only members can delete this group")
+    # Cascade delete members + messages
+    await db.execute(sa_delete(ChannelMember).where(ChannelMember.channel_id == channel_id))
+    await db.execute(sa_delete(Message).where(Message.channel_id == channel_id))
+    await db.delete(ch)
+    await db.commit()
+    await event_bus.broadcast("channels", "delete", channel_id)
+    await event_bus.broadcast("messages", "delete", channel_id)
+    return {"deleted": True, "channel_id": channel_id}
+
+
+@router.get("/channels/{channel_id}/members")
+async def list_channel_members(
+    channel_id: str, db: AsyncSession = Depends(get_db), cur=Depends(get_current_user)
+):
+    if not await _is_member(db, channel_id, cur["user_id"]):
+        ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
+        if not ch or VISIBILITY.get(ch.type, "member_only") != "all_authenticated":
+            raise HTTPException(status_code=403, detail="Not a member of this channel")
+    rows = (await db.execute(select(ChannelMember).where(ChannelMember.channel_id == channel_id))).scalars().all()
+    return rows
