@@ -234,7 +234,11 @@ async def delete_policy(
     channel_id = f"policy:{policy_id}"
     ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
     if ch:
-        msgs = (await db.execute(select(Message).where(Message.channel_id == channel_id))).scalars().all()
+        msgs = (
+            (await db.execute(select(Message).where(Message.channel_id == channel_id)))
+            .scalars()
+            .all()
+        )
         for m in msgs:
             await db.delete(m)
         await db.delete(ch)

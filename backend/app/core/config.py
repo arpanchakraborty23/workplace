@@ -86,5 +86,5 @@ settings = Settings()
 # Ensure GOOGLE_APPLICATION_CREDENTIALS is set in env for all Google SDKs
 if settings.resolved_credentials_path:
     import os
-    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = settings.resolved_credentials_path
 
+    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = settings.resolved_credentials_path

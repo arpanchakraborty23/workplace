@@ -12,8 +12,8 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from datetime import timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -45,10 +45,12 @@ class ChatMessage(BaseModel):
 
 class AIChatRequest(BaseModel):
     message: str = Field(min_length=1)
-    model_mode: str = "chat"  # "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy"
-    session_id: Optional[str] = None
-    history: Optional[List[ChatMessage]] = None
-    policy_id: Optional[str] = None
+    model_mode: str = (
+        "chat"  # "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy"
+    )
+    session_id: str | None = None
+    history: list[ChatMessage] | None = None
+    policy_id: str | None = None
 
 
 class SaveMarkdownPayload(BaseModel):
@@ -157,13 +159,13 @@ def normalize_model_name(raw_model: str, mode: str = "") -> str:
 
 
 MODEL_COLORS = {
-    "Gemini 3.6 Flash": "#3b82f6",         # Primary Electric Blue
-    "Gemini Flash Latest": "#10b981",      # Vibrant Emerald
-    "Gemini 2.5 Flash": "#f59e0b",         # Warm Amber
-    "Policy & HR RAG": "#8b5cf6",          # Deep Violet
-    "Google Search Grounding": "#06b6d4",   # Cyan
-    "Imagen 3 Studio": "#ec4899",          # Studio Pink
-    "Veo 2 Video Studio": "#f43f5e",       # Motion Rose
+    "Gemini 3.6 Flash": "#3b82f6",  # Primary Electric Blue
+    "Gemini Flash Latest": "#10b981",  # Vibrant Emerald
+    "Gemini 2.5 Flash": "#f59e0b",  # Warm Amber
+    "Policy & HR RAG": "#8b5cf6",  # Deep Violet
+    "Google Search Grounding": "#06b6d4",  # Cyan
+    "Imagen 3 Studio": "#ec4899",  # Studio Pink
+    "Veo 2 Video Studio": "#f43f5e",  # Motion Rose
 }
 
 
@@ -174,7 +176,9 @@ async def get_ai_usage_dashboard(
 ):
     """Return aggregated AI usage analytics: employee breakdown, model distribution pie chart, and activity logs."""
     try:
-        user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", "demo-admin")
+        user_id = (
+            user.get("user_id") if isinstance(user, dict) else getattr(user, "id", "demo-admin")
+        )
 
         # Fetch profiles to map user_ids to actual employee details
         profiles_res = await db.execute(select(Profile))
@@ -208,27 +212,23 @@ async def get_ai_usage_dashboard(
                 (0, "chat", "Gemini 3.6 Flash (Vertex AI)", 450, 980, 440, 0.00033, 30),
                 (0, "image", "Imagen 3 Studio", 80, 0, 1820, 0.02000, 36),
                 (0, "latest", "Gemini Flash Latest", 490, 1020, 460, 0.00035, 48),
-
                 (1, "chat", "Gemini 3.6 Flash (Vertex AI)", 580, 1340, 490, 0.00044, 4),
                 (1, "image", "Imagen 3 Studio", 95, 0, 1940, 0.02000, 10),
                 (1, "video", "Veo 2 Video Studio", 140, 0, 3400, 0.05000, 26),
                 (1, "chat", "Gemini 3.6 Flash (Vertex AI)", 620, 1400, 510, 0.00046, 38),
                 (1, "policy", "Policy & HR RAG", 380, 780, 580, 0.00027, 52),
                 (1, "image", "Imagen 3 Studio", 110, 0, 1890, 0.02000, 70),
-
                 (2, "chat", "Gemini 3.6 Flash (Vertex AI)", 360, 890, 410, 0.00029, 3),
                 (2, "latest", "Gemini Flash Latest", 440, 960, 430, 0.00032, 12),
                 (2, "policy", "Policy & HR RAG", 410, 850, 610, 0.00029, 20),
                 (2, "chat", "Gemini 3.6 Flash (Vertex AI)", 320, 750, 380, 0.00025, 34),
                 (2, "gemini-2.5", "Gemini 2.5 Flash", 280, 600, 350, 0.00018, 44),
                 (2, "policy", "Policy & HR RAG", 500, 920, 640, 0.00031, 62),
-
                 (3, "chat", "Gemini 3.6 Flash (Vertex AI)", 340, 720, 400, 0.00024, 6),
                 (3, "latest", "Gemini Flash Latest", 390, 810, 420, 0.00028, 16),
                 (3, "gemini-2.5", "Gemini 2.5 Flash", 260, 580, 340, 0.00017, 28),
                 (3, "chat", "Gemini 3.6 Flash (Vertex AI)", 410, 860, 430, 0.00029, 42),
                 (3, "policy", "Policy & HR RAG", 350, 710, 560, 0.00024, 68),
-
                 (4, "policy", "Policy & HR RAG", 480, 990, 650, 0.00034, 7),
                 (4, "chat", "Gemini 3.6 Flash (Vertex AI)", 380, 810, 410, 0.00027, 18),
                 (4, "policy", "Policy & HR RAG", 420, 870, 600, 0.00030, 32),
@@ -264,9 +264,9 @@ async def get_ai_usage_dashboard(
         total_cost = round(sum(float(l.cost_usd or 0.0) for l in all_logs), 4)
 
         # 2. Model distribution & Pie Chart data
-        model_counts: Dict[str, int] = {}
-        model_tokens: Dict[str, int] = {}
-        model_costs: Dict[str, float] = {}
+        model_counts: dict[str, int] = {}
+        model_tokens: dict[str, int] = {}
+        model_costs: dict[str, float] = {}
 
         for l in all_logs:
             norm_name = normalize_model_name(l.model, l.mode)
@@ -277,16 +277,18 @@ async def get_ai_usage_dashboard(
         model_distribution = []
         for m_name, count in sorted(model_counts.items(), key=lambda x: x[1], reverse=True):
             pct = round((count / total_reqs * 100), 1) if total_reqs > 0 else 0
-            model_distribution.append({
-                "name": m_name,
-                "model": m_name,
-                "value": count,
-                "requests": count,
-                "tokens": model_tokens.get(m_name, 0),
-                "cost_usd": round(model_costs.get(m_name, 0.0), 4),
-                "percentage": pct,
-                "fill": MODEL_COLORS.get(m_name, "#6366f1"),
-            })
+            model_distribution.append(
+                {
+                    "name": m_name,
+                    "model": m_name,
+                    "value": count,
+                    "requests": count,
+                    "tokens": model_tokens.get(m_name, 0),
+                    "cost_usd": round(model_costs.get(m_name, 0.0), 4),
+                    "percentage": pct,
+                    "fill": MODEL_COLORS.get(m_name, "#6366f1"),
+                }
+            )
 
         # 3. Determine Most Used Model
         if model_distribution:
@@ -312,7 +314,7 @@ async def get_ai_usage_dashboard(
             }
 
         # 4. Employee AI Usage breakdown
-        emp_buckets: Dict[str, Dict[str, Any]] = {}
+        emp_buckets: dict[str, dict[str, Any]] = {}
         for l in all_logs:
             uid = l.user_id or "unassigned"
             if uid not in emp_buckets:
@@ -326,7 +328,7 @@ async def get_ai_usage_dashboard(
                 }
             b = emp_buckets[uid]
             b["requests"] += 1
-            b["tokens"] += (l.total_tokens or 0)
+            b["tokens"] += l.total_tokens or 0
             b["cost_usd"] += float(l.cost_usd or 0.0)
             norm_m = normalize_model_name(l.model, l.mode)
             b["model_counts"][norm_m] = b["model_counts"].get(norm_m, 0) + 1
@@ -340,37 +342,47 @@ async def get_ai_usage_dashboard(
             if data["model_counts"]:
                 top_emp_model = max(data["model_counts"].items(), key=lambda x: x[1])[0]
 
-            name = prof.full_name if (prof and prof.full_name) else ("Admin" if uid in ("demo-admin", "admin") else "Team Member")
-            email = prof.email if (prof and prof.email) else f"{name.lower().replace(' ', '.')}@markom.co.in"
+            name = (
+                prof.full_name
+                if (prof and prof.full_name)
+                else ("Admin" if uid in ("demo-admin", "admin") else "Team Member")
+            )
+            email = (
+                prof.email
+                if (prof and prof.email)
+                else f"{name.lower().replace(' ', '.')}@markom.co.in"
+            )
             dept = prof.department if (prof and prof.department) else "Engineering"
             designation = (prof.designation or prof.job_title) if prof else "Member"
 
-            employee_usage.append({
-                "user_id": uid,
-                "name": name,
-                "email": email,
-                "department": dept,
-                "designation": designation,
-                "avatar_url": prof.avatar_url if prof else None,
-                "requests": data["requests"],
-                "tokens": data["tokens"],
-                "cost_usd": round(data["cost_usd"], 4),
-                "top_model": top_emp_model,
-                "top_model_color": MODEL_COLORS.get(top_emp_model, "#3b82f6"),
-                "last_active": data["last_active"].isoformat() if data["last_active"] else "",
-            })
+            employee_usage.append(
+                {
+                    "user_id": uid,
+                    "name": name,
+                    "email": email,
+                    "department": dept,
+                    "designation": designation,
+                    "avatar_url": prof.avatar_url if prof else None,
+                    "requests": data["requests"],
+                    "tokens": data["tokens"],
+                    "cost_usd": round(data["cost_usd"], 4),
+                    "top_model": top_emp_model,
+                    "top_model_color": MODEL_COLORS.get(top_emp_model, "#3b82f6"),
+                    "last_active": data["last_active"].isoformat() if data["last_active"] else "",
+                }
+            )
 
         # Sort employees by request count descending
         employee_usage.sort(key=lambda x: x["requests"], reverse=True)
 
         # 5. Modality breakdown
-        mode_counts: Dict[str, Dict[str, Any]] = {}
+        mode_counts: dict[str, dict[str, Any]] = {}
         for l in all_logs:
             m = l.mode or "chat"
             if m not in mode_counts:
                 mode_counts[m] = {"count": 0, "tokens": 0}
             mode_counts[m]["count"] += 1
-            mode_counts[m]["tokens"] += (l.total_tokens or 0)
+            mode_counts[m]["tokens"] += l.total_tokens or 0
 
         mode_labels = {
             "chat": "Gemini 3.6 Flash",
@@ -385,45 +397,59 @@ async def get_ai_usage_dashboard(
         for m, stats in mode_counts.items():
             cnt = stats["count"]
             pct = round((cnt / total_reqs * 100), 1) if total_reqs > 0 else 0
-            mode_stats.append({
-                "mode": m,
-                "label": mode_labels.get(m, m.capitalize()),
-                "count": cnt,
-                "tokens": stats["tokens"],
-                "percentage": pct,
-            })
+            mode_stats.append(
+                {
+                    "mode": m,
+                    "label": mode_labels.get(m, m.capitalize()),
+                    "count": cnt,
+                    "tokens": stats["tokens"],
+                    "percentage": pct,
+                }
+            )
 
         # 6. Daily trend (past 7 days)
         now = now_ist()
         daily_trend = []
         for i in range(6, -1, -1):
             day_target = (now - timedelta(days=i)).strftime("%Y-%m-%d")
-            day_logs = [l for l in all_logs if l.created_at and l.created_at.strftime("%Y-%m-%d") == day_target]
-            daily_trend.append({
-                "date": day_target,
-                "requests": len(day_logs),
-                "tokens": sum(l.total_tokens or 0 for l in day_logs),
-                "cost_usd": round(sum(float(l.cost_usd or 0.0) for l in day_logs), 4),
-            })
+            day_logs = [
+                l
+                for l in all_logs
+                if l.created_at and l.created_at.strftime("%Y-%m-%d") == day_target
+            ]
+            daily_trend.append(
+                {
+                    "date": day_target,
+                    "requests": len(day_logs),
+                    "tokens": sum(l.total_tokens or 0 for l in day_logs),
+                    "cost_usd": round(sum(float(l.cost_usd or 0.0) for l in day_logs), 4),
+                }
+            )
 
         # 7. Recent 25 logs enriched with employee names
         recent_logs = []
         for log in all_logs[:25]:
             prof = profiles.get(log.user_id) if log.user_id else None
-            emp_name = prof.full_name if (prof and prof.full_name) else ("Admin" if log.user_id in ("demo-admin", "admin") else "Team Member")
-            recent_logs.append({
-                "id": str(log.id),
-                "user_id": log.user_id,
-                "employee_name": emp_name,
-                "department": prof.department if prof else "General",
-                "mode": log.mode,
-                "model": normalize_model_name(log.model, log.mode),
-                "total_tokens": log.total_tokens,
-                "latency_ms": log.latency_ms,
-                "cost_usd": log.cost_usd,
-                "status": log.status,
-                "created_at": log.created_at.isoformat() if log.created_at else "",
-            })
+            emp_name = (
+                prof.full_name
+                if (prof and prof.full_name)
+                else ("Admin" if log.user_id in ("demo-admin", "admin") else "Team Member")
+            )
+            recent_logs.append(
+                {
+                    "id": str(log.id),
+                    "user_id": log.user_id,
+                    "employee_name": emp_name,
+                    "department": prof.department if prof else "General",
+                    "mode": log.mode,
+                    "model": normalize_model_name(log.model, log.mode),
+                    "total_tokens": log.total_tokens,
+                    "latency_ms": log.latency_ms,
+                    "cost_usd": log.cost_usd,
+                    "status": log.status,
+                    "created_at": log.created_at.isoformat() if log.created_at else "",
+                }
+            )
 
         return {
             "summary": {
@@ -529,9 +555,7 @@ async def ai_stream_endpoint(
 ):
     """Server-Sent Events (SSE) streaming endpoint for real-time typewriter AI output."""
     history_list = (
-        [{"role": h.role, "content": h.content} for h in payload.history]
-        if payload.history
-        else []
+        [{"role": h.role, "content": h.content} for h in payload.history] if payload.history else []
     )
 
     async def event_generator():

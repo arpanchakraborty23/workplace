@@ -209,7 +209,9 @@ async def delete_channel(
         raise HTTPException(status_code=404, detail="Channel not found")
     # Only private-type groups are deletable via this path (temp groups for projects)
     if ch.type not in ("private", "group", "private_group"):
-        raise HTTPException(status_code=403, detail="Only private/temp groups can be deleted this way")
+        raise HTTPException(
+            status_code=403, detail="Only private/temp groups can be deleted this way"
+        )
     if not await _is_member(db, channel_id, cur["user_id"]):
         raise HTTPException(status_code=403, detail="Only members can delete this group")
     # Cascade delete members + messages
@@ -230,5 +232,9 @@ async def list_channel_members(
         ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
         if not ch or VISIBILITY.get(ch.type, "member_only") != "all_authenticated":
             raise HTTPException(status_code=403, detail="Not a member of this channel")
-    rows = (await db.execute(select(ChannelMember).where(ChannelMember.channel_id == channel_id))).scalars().all()
+    rows = (
+        (await db.execute(select(ChannelMember).where(ChannelMember.channel_id == channel_id)))
+        .scalars()
+        .all()
+    )
     return rows

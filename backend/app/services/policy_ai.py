@@ -7,11 +7,9 @@ Supports:
 4. Intelligent local grounding fallback for immediate responses.
 """
 
-import json
 import logging
 import os
 import re
-from typing import Optional
 
 import httpx
 from sqlalchemy import select
@@ -54,7 +52,9 @@ async def ensure_policy_channel(db: AsyncSession, policy: Policy) -> Channel:
         await db.commit()
         await db.refresh(ch)
         await event_bus.broadcast("channels", "insert", channel_id)
-        await event_bus.broadcast("messages", "insert", str(welcome_msg.id), {"channel_id": channel_id})
+        await event_bus.broadcast(
+            "messages", "insert", str(welcome_msg.id), {"channel_id": channel_id}
+        )
     else:
         # Update name if changed
         if ch.name != f"📋 {policy.title}":
@@ -121,7 +121,7 @@ async def generate_policy_answer(policy: Policy, query: str) -> str:
 async def _call_gemini_api(api_key: str, policy: Policy, query: str) -> str:
     """Call Google Gemini REST API with policy grounding context."""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key={api_key}"
-    
+
     prompt = (
         "You are the official Policy AI Assistant for Markom Workplace.\n"
         "Your role is to assist employees by answering questions strictly and accurately based on the corporate policy document provided below.\n"
@@ -137,28 +137,24 @@ async def _call_gemini_api(api_key: str, policy: Policy, query: str) -> str:
     )
 
     payload = {
-        "contents": [
-            {
-                "parts": [{"text": prompt}]
-            }
-        ],
+        "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.2,
             "maxOutputTokens": 800,
-        }
+        },
     }
 
     async with httpx.AsyncClient(timeout=20.0) as client:
         res = await client.post(url, json=payload)
         if res.status_code != 200:
             logger.error("Gemini API error %d: %s", res.status_code, res.text)
-            raise RuntimeError(f"Gemini API returned {res.status_code}")
+            raise RuntimeError(f"Gemini API returned {res.status_code}")  # noqa: TRY003
         data = res.json()
         candidates = data.get("candidates", [])
         if candidates and candidates[0].get("content", {}).get("parts"):
             text = candidates[0]["content"]["parts"][0].get("text", "")
             return text.strip() + "\n\n✨ *Answered by Gemini Policy AI Agent*"
-        raise RuntimeError("No candidate returned from Gemini")
+        raise RuntimeError("No candidate returned from Gemini")  # noqa: TRY003
 
 
 def _grounded_local_answer(policy: Policy, query: str) -> str:
@@ -174,7 +170,28 @@ def _grounded_local_answer(policy: Policy, query: str) -> str:
 
     lines = [l.strip() for l in body.split("\n") if l.strip()]
     query_words = set(re.findall(r"\w+", query.lower()))
-    stop_words = {"the", "a", "an", "is", "in", "for", "to", "of", "and", "or", "what", "how", "can", "i", "we", "my", "our", "are", "do", "does"}
+    stop_words = {
+        "the",
+        "a",
+        "an",
+        "is",
+        "in",
+        "for",
+        "to",
+        "of",
+        "and",
+        "or",
+        "what",
+        "how",
+        "can",
+        "i",
+        "we",
+        "my",
+        "our",
+        "are",
+        "do",
+        "does",
+    }
     keywords = query_words - stop_words
 
     matched_lines = []
@@ -203,7 +220,9 @@ def _grounded_local_answer(policy: Policy, query: str) -> str:
     )
 
 
-async def process_policy_channel_message(db: AsyncSession, channel_id: str, query: str) -> Optional[Message]:
+async def process_policy_channel_message(
+    db: AsyncSession, channel_id: str, query: str
+) -> Message | None:
     """Process an employee's message in a policy channel and reply as Policy AI."""
     if not channel_id.startswith("policy:"):
         return None
@@ -211,7 +230,9 @@ async def process_policy_channel_message(db: AsyncSession, channel_id: str, quer
     policy_id = channel_id.replace("policy:", "")
     policy = (await db.execute(select(Policy).where(Policy.id == policy_id))).scalars().first()
     if not policy:
-        policy = (await db.execute(select(Policy).where(Policy.slug == policy_id))).scalars().first()
+        policy = (
+            (await db.execute(select(Policy).where(Policy.slug == policy_id))).scalars().first()
+        )
 
     if not policy:
         return None

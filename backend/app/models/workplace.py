@@ -195,7 +195,9 @@ class AIUsageLog(Base):
     __tablename__ = "ai_usage_logs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    mode: Mapped[str] = mapped_column(String, default="chat", index=True)  # chat, web, image, video, policy
+    mode: Mapped[str] = mapped_column(
+        String, default="chat", index=True
+    )  # chat, web, image, video, policy
     model: Mapped[str] = mapped_column(String, default="gemini-2.5-flash")
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -204,4 +206,3 @@ class AIUsageLog(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String, default="success")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, index=True)
-

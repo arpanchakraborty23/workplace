@@ -263,9 +263,11 @@ async def generic_list(
                     )
                 except Exception:
                     task_proj_ids = []
-            allowed = set(proj_ids) | set(task_proj_ids)
-            if allowed:
-                stmt = stmt.where(model.id.in_(allowed))
+            allowed_set: set[str] = set(proj_ids) | {
+                pid for pid in task_proj_ids if pid is not None
+            }
+            if allowed_set:
+                stmt = stmt.where(model.id.in_(allowed_set))
             else:
                 stmt = stmt.where(model.id == None)
         elif table == "task_assignees" and not is_manager:
@@ -325,12 +327,12 @@ async def generic_list(
                 )
             except Exception:
                 open_cids = set()
-            allowed = (
+            allowed_cm: list[str] = (
                 list(member_channel_ids | open_cids)
                 if (member_channel_ids | open_cids)
                 else ["__no_access__"]
             )
-            stmt = stmt.where(model.channel_id.in_(allowed))
+            stmt = stmt.where(model.channel_id.in_(allowed_cm))
 
         # Messages privacy: private/dm/project messages only if member of channel (even admin blocked if not member)
         if table == "messages":

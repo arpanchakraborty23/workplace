@@ -17,8 +17,9 @@ import os
 import re
 import urllib.parse
 import uuid
+from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+from typing import Any
 
 import httpx
 from sqlalchemy import select
@@ -32,7 +33,7 @@ logger = logging.getLogger("markom")
 _cached_creds = None
 
 
-def get_gcp_access_token() -> Tuple[Optional[str], Optional[str]]:
+def get_gcp_access_token() -> tuple[str | None, str | None]:
     """Obtain valid OAuth2 access token and project ID using GCP service account credentials."""
     global _cached_creds
     creds_path = settings.resolved_credentials_path
@@ -49,7 +50,9 @@ def get_gcp_access_token() -> Tuple[Optional[str], Optional[str]]:
             )
         if not _cached_creds.valid:
             _cached_creds.refresh(GoogleAuthRequest())
-        project = settings.gcp_project_id or getattr(_cached_creds, "project_id", "markom-realestate")
+        project = settings.gcp_project_id or getattr(
+            _cached_creds, "project_id", "markom-realestate"
+        )
         return _cached_creds.token, project
     except Exception as e:
         logger.warning(f"Error obtaining GCP OAuth token: {e}")
@@ -58,9 +61,9 @@ def get_gcp_access_token() -> Tuple[Optional[str], Optional[str]]:
 
 async def _call_vertex_ai_generate(
     prompt: str,
-    history: Optional[List[Dict[str, str]]] = None,
+    history: list[dict[str, str]] | None = None,
     model: str = "gemini-2.5-flash",
-) -> Optional[str]:
+) -> str | None:
     """Call Google Vertex AI generateContent endpoint using authenticated service account token."""
     token, project = get_gcp_access_token()
     if not token or not project:
@@ -100,9 +103,9 @@ async def _call_vertex_ai_generate(
 
 async def _call_gemini_api_generate(
     prompt: str,
-    history: Optional[List[Dict[str, str]]] = None,
+    history: list[dict[str, str]] | None = None,
     model: str = "gemini-3.6-flash",
-) -> Optional[str]:
+) -> str | None:
     """Call Google AI Studio Gemini API with api_key."""
     gemini_key = getattr(settings, "gemini_api_key", None) or os.getenv("GEMINI_API_KEY")
     if not gemini_key:
@@ -140,10 +143,10 @@ async def execute_ai_request(
     db: AsyncSession,
     message: str,
     model_mode: str = "chat",
-    session_id: Optional[str] = None,
-    history: Optional[List[Dict[str, str]]] = None,
-    user_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    session_id: str | None = None,
+    history: list[dict[str, str]] | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     """Route AI prompt to the corresponding modality engine."""
     mode = (model_mode or "chat").lower()
     prompt = message.strip()
@@ -162,11 +165,12 @@ async def execute_ai_request(
 
 # ─── 1. General Chat (Gemini 3.6 Flash / Latest / Vertex AI) ──────────
 
+
 async def _chat_completion(
     prompt: str,
-    history: Optional[List[Dict[str, str]]] = None,
+    history: list[dict[str, str]] | None = None,
     model_preference: str = "chat",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Chat reasoning using Gemini 3.6 Flash / latest model with automatic Vertex AI & local fallback."""
     # Target model names
     requested_model = "gemini-3.6-flash"
@@ -178,8 +182,14 @@ async def _chat_completion(
     # 1. Try Gemini Developer API with requested model
     text = await _call_gemini_api_generate(prompt, history, model=requested_model)
     if text:
-        display_name = "Gemini 3.6 Flash" if requested_model == "gemini-3.6-flash" else (
-            "Gemini Flash Latest" if requested_model == "gemini-flash-latest" else "Gemini 2.5 Flash"
+        display_name = (
+            "Gemini 3.6 Flash"
+            if requested_model == "gemini-3.6-flash"
+            else (
+                "Gemini Flash Latest"
+                if requested_model == "gemini-flash-latest"
+                else "Gemini 2.5 Flash"
+            )
         )
         return {"mode": "chat", "model": display_name, "text": text}
 
@@ -202,11 +212,12 @@ async def _chat_completion(
 
 # ─── 2. Streaming AI Generator ─────────────────────────────────────────
 
+
 async def stream_ai_request(
     message: str,
     model_mode: str = "chat",
-    history: Optional[List[Dict[str, str]]] = None,
-) -> AsyncGenerator[Dict[str, Any], None]:
+    history: list[dict[str, str]] | None = None,
+) -> AsyncGenerator[dict[str, Any]]:
     """Yield token-by-token streaming chunks for chat/web/policy prompts."""
     prompt = message.strip()
     token, project = get_gcp_access_token()
@@ -229,22 +240,24 @@ async def stream_ai_request(
                     contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
             contents.append({"role": "user", "parts": [{"text": prompt}]})
 
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                async with client.stream("POST", url, headers=headers, json={"contents": contents}) as resp:
-                    if resp.status_code == 200:
-                        async for line in resp.aiter_lines():
-                            if line.startswith("data: "):
-                                try:
-                                    chunk_json = json.loads(line[6:])
-                                    cands = chunk_json.get("candidates", [])
-                                    if cands and cands[0].get("content", {}).get("parts"):
-                                        part_text = cands[0]["content"]["parts"][0].get("text", "")
-                                        if part_text:
-                                            yield {"chunk": part_text, "done": False}
-                                except Exception:
-                                    pass
-                        yield {"chunk": "", "done": True, "model": "Gemini 3.6 Flash (Vertex AI)"}
-                        return
+            async with (
+                httpx.AsyncClient(timeout=45.0) as client,
+                client.stream("POST", url, headers=headers, json={"contents": contents}) as resp,
+            ):
+                if resp.status_code == 200:
+                    async for line in resp.aiter_lines():
+                        if line.startswith("data: "):
+                            try:
+                                chunk_json = json.loads(line[6:])
+                                cands = chunk_json.get("candidates", [])
+                                if cands and cands[0].get("content", {}).get("parts"):
+                                    part_text = cands[0]["content"]["parts"][0].get("text", "")
+                                    if part_text:
+                                        yield {"chunk": part_text, "done": False}
+                            except Exception:
+                                pass
+                    yield {"chunk": "", "done": True, "model": "Gemini 3.6 Flash (Vertex AI)"}
+                    return
         except Exception as e:
             logger.warning(f"Vertex AI live streaming failed: {e}")
 
@@ -263,7 +276,10 @@ async def stream_ai_request(
 
 # ─── 3. Web Search Agent (Grounding + Citations) ──────────────────────
 
-async def _chat_with_web_search(prompt: str, history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+
+async def _chat_with_web_search(
+    prompt: str, history: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
     """Perform live web search grounding and return cited sources with synthesized markdown."""
     query_clean = re.sub(
         r"^(search for|look up|what is|who is|find information on)\s+",
@@ -272,7 +288,7 @@ async def _chat_with_web_search(prompt: str, history: Optional[List[Dict[str, st
         flags=re.IGNORECASE,
     )
 
-    sources: List[Dict[str, str]] = []
+    sources: list[dict[str, str]] = []
     search_context = ""
 
     try:
@@ -301,7 +317,9 @@ async def _chat_with_web_search(prompt: str, history: Optional[List[Dict[str, st
                     display_url = raw_url
                     if "uddg=" in raw_url:
                         try:
-                            display_url = urllib.parse.unquote(raw_url.split("uddg=")[1].split("&")[0])
+                            display_url = urllib.parse.unquote(
+                                raw_url.split("uddg=")[1].split("&")[0]
+                            )
                         except Exception:
                             pass
 
@@ -312,12 +330,14 @@ async def _chat_with_web_search(prompt: str, history: Optional[List[Dict[str, st
                         if raw_title:
                             title = raw_title
 
-                    sources.append({
-                        "title": title,
-                        "url": display_url,
-                        "snippet": cleaned_snippet,
-                        "domain": domain,
-                    })
+                    sources.append(
+                        {
+                            "title": title,
+                            "url": display_url,
+                            "snippet": cleaned_snippet,
+                            "domain": domain,
+                        }
+                    )
 
                 if sources:
                     search_context = "\n".join(f"[{s['domain']}]: {s['snippet']}" for s in sources)
@@ -341,7 +361,9 @@ async def _chat_with_web_search(prompt: str, history: Optional[List[Dict[str, st
             f"You are a web-connected assistant. Synthesize a concise markdown report for the user's query "
             f"using these live web excerpts:\n\n{search_context}\n\nUser Query: {prompt}"
         )
-        vertex_summary = await _call_vertex_ai_generate(prompt_with_context, model="gemini-2.5-flash")
+        vertex_summary = await _call_vertex_ai_generate(
+            prompt_with_context, model="gemini-2.5-flash"
+        )
 
     if not vertex_summary:
         vertex_summary = (
@@ -361,11 +383,12 @@ async def _chat_with_web_search(prompt: str, history: Optional[List[Dict[str, st
 
 # ─── 4. AI Image Generation + GCS Bucket Storage ──────────────────────
 
+
 async def _generate_image(
     db: AsyncSession,
     prompt: str,
-    user_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    user_id: str | None = None,
+) -> dict[str, Any]:
     """Generate high-resolution AI artwork and automatically persist in GCS bucket."""
     clean_prompt = prompt.strip()
     encoded = urllib.parse.quote(clean_prompt)
@@ -392,7 +415,9 @@ async def _generate_image(
                     if creds_path and os.path.exists(creds_path):
                         from google.oauth2 import service_account
 
-                        client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(creds_path)
+                        client_kwargs["credentials"] = (
+                            service_account.Credentials.from_service_account_file(creds_path)
+                        )
                     storage_client = storage.Client(**client_kwargs)
                     bucket = storage_client.bucket(settings.gcp_bucket_files or "markom-workplace")
                     blob = bucket.blob(rel_path)
@@ -403,7 +428,9 @@ async def _generate_image(
                 except Exception as gcs_err:
                     logger.warning(f"GCS bucket upload failed, saving to local fallback: {gcs_err}")
                     # Local fallback
-                    local_dir = Path(__file__).resolve().parents[2] / "uploads" / "files" / "ai-generated"
+                    local_dir = (
+                        Path(__file__).resolve().parents[2] / "uploads" / "files" / "ai-generated"
+                    )
                     local_dir.mkdir(parents=True, exist_ok=True)
                     (local_dir / f"{file_id}.png").write_bytes(img_data)
                     final_url = f"/media/files/ai-generated/{file_id}.png"
@@ -446,7 +473,8 @@ async def _generate_image(
 
 # ─── 5. AI Video Generation ───────────────────────────────────────────
 
-async def _generate_video(prompt: str) -> Dict[str, Any]:
+
+async def _generate_video(prompt: str) -> dict[str, Any]:
     """Generate AI video output with playback and cinematic storyboard parameters."""
     clean_prompt = prompt.strip()
     lower = clean_prompt.lower()
@@ -475,7 +503,9 @@ async def _generate_video(prompt: str) -> Dict[str, Any]:
         camera_motion = "360-degree orbital pan"
 
     encoded_p = urllib.parse.quote(f"cinematic movie scene of {clean_prompt}")
-    poster_url = f"https://image.pollinations.ai/prompt/{encoded_p}?width=1280&height=720&nologo=true"
+    poster_url = (
+        f"https://image.pollinations.ai/prompt/{encoded_p}?width=1280&height=720&nologo=true"
+    )
 
     return {
         "mode": "video",
@@ -501,7 +531,8 @@ async def _generate_video(prompt: str) -> Dict[str, Any]:
 
 # ─── 6. Policy RAG ───────────────────────────────────────────────────
 
-async def _chat_with_policy_rag(db: AsyncSession, prompt: str) -> Dict[str, Any]:
+
+async def _chat_with_policy_rag(db: AsyncSession, prompt: str) -> dict[str, Any]:
     from app.services.policy_ai import generate_policy_answer
 
     res = await db.execute(select(Policy).where(Policy.published == 1))
@@ -536,12 +567,13 @@ async def _chat_with_policy_rag(db: AsyncSession, prompt: str) -> Dict[str, Any]
 
 # ─── 7. Save Markdown Report to GCS Bucket ─────────────────────────────
 
+
 async def save_markdown_report_to_bucket(
     db: AsyncSession,
     title: str,
     content: str,
-    user_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    user_id: str | None = None,
+) -> dict[str, Any]:
     """Save an AI generated response or transcript as a .md file directly into GCS bucket."""
     file_id = uuid.uuid4().hex[:10]
     safe_slug = re.sub(r"[^a-zA-Z0-9_\-]", "_", title.lower())[:30].strip("_") or "ai_report"
@@ -559,7 +591,9 @@ async def save_markdown_report_to_bucket(
         if creds_path and os.path.exists(creds_path):
             from google.oauth2 import service_account
 
-            client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(creds_path)
+            client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
+                creds_path
+            )
         storage_client = storage.Client(**client_kwargs)
         bucket = storage_client.bucket(settings.gcp_bucket_files or "markom-workplace")
         blob = bucket.blob(rel_path)
