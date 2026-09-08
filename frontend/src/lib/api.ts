@@ -117,16 +117,17 @@ export async function apiFileContent(bucket: string, path: string, asText = fals
 
 export async function apiUploadTaskFile(taskId: string, file: File, uploadedBy: string) {
   const path = `${uploadedBy}/${taskId}/${Date.now()}-${file.name}`;
-  await apiUpload("workplace-files", file, path);
+  const up = await apiUpload("workplace-files", file, path);
+  const storedPath = (up as any)?.path || path;
   return apiCreate("workplace_files", {
     task_id: taskId,
     project_id: null,
     client_id: null,
     uploaded_by: uploadedBy,
     file_name: file.name,
-    file_path: path,
+    file_path: storedPath,
     file_size: file.size,
-    mime_type: file.type,
+    mime_type: file.type || "application/octet-stream",
     version: 1,
     visibility: "private",
   });

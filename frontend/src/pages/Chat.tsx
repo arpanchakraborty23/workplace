@@ -17,8 +17,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Hash, Phone, Send, Loader2, ScrollText, FileText,
-  Paperclip, Palette, X, Upload, Check, Sparkles, Bot,
+  Paperclip, Palette, X, Upload, Check, Sparkles,
   Users, Plus, Trash2, ShieldCheck, FileDown, CloudUpload,
+  Star, PanelLeftClose, PanelLeft,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { ChatMessage } from "@/components/chat/ChatMessage";
@@ -90,6 +91,14 @@ export default function Chat() {
   const [selectedProjectId, setSelectedProjectId] = useState<string>("__none__");
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // ── Collapsible sub-sidebar (makes chat bigger) ──
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem("mk_chat_sidebar_collapsed") === "true"; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("mk_chat_sidebar_collapsed", String(sidebarCollapsed)); } catch {}
+  }, [sidebarCollapsed]);
 
   // Fetch workspace files for the picker (only current user's files)
   const { data: workspaceFiles = [] } = useQuery<{ id: string; file_name: string; file_path: string; file_size: number }[]>({
@@ -212,11 +221,8 @@ export default function Chat() {
   const privateChannels = useMemo(() => channels.filter((c) => (c.type as string) === "private" || (c.type as string) === "group" || (c.type as string) === "private_group"), [channels]);
   const otherChannels = useMemo(() => channels.filter((c) => !["company", "project", "private", "group", "private_group", "dm"].includes((c.type as string))), [channels]);
 
-  useEffect(() => {
-    if (loading || channels.length === 0 || activeId) return;
-    const company = channels.find((c) => c.type === "company");
-    if (company) setActiveId(company.id);
-  }, [loading, channels, activeId]);
+  // Channels removed from sidebar — don't auto-select hidden company channel.
+  // User picks from Favorites / Groups / DMs directly.
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -315,7 +321,7 @@ export default function Chat() {
         throw new Error(j.detail || "Delete failed");
       }
       toast({ title: "Group deleted" });
-      if (activeId === channelId) setActiveId(companyChannels[0]?.id || null);
+      if (activeId === channelId) setActiveId(null);
       queryClient.invalidateQueries({ queryKey: ["channels"] });
       queryClient.invalidateQueries({ queryKey: ["messages"] });
     } catch (e: any) {
@@ -408,10 +414,20 @@ export default function Chat() {
   return (
     <AppLayout>
       <div className="flex h-full">
-        {/* ── Sidebar ── */}
-        <aside className={`w-60 shrink-0 flex-col border-r border-border bg-card ${activeId ? "hidden md:flex" : "flex"}`}>
-          <div className="px-3 h-11 flex items-center border-b border-border">
+        {/* ── Sidebar (hideable to make chat bigger) ── */}
+        <aside className={`w-60 shrink-0 flex-col border-r border-border bg-card ${sidebarCollapsed ? "hidden" : activeId ? "hidden md:flex" : "flex"}`}>
+          <div className="px-3 h-11 flex items-center justify-between border-b border-border">
             <span className="text-[13px] font-medium">Chat</span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={() => setSidebarCollapsed(true)}
+              title="Hide sidebar — expand chat"
+              aria-label="Hide sidebar"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </Button>
           </div>
           <div className="flex-1 overflow-y-auto py-2">
             {/* Favorites — pinned to top */}
@@ -610,6 +626,16 @@ export default function Chat() {
           {/* Header */}
           <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3 bg-card/70 backdrop-blur-sm">
             <div className="flex items-center gap-2 min-w-0">
+              <Button
+                variant="ghost"
+                size="icon"
+                className={`h-7 w-7 shrink-0 ${sidebarCollapsed ? "" : "hidden md:flex"}`}
+                onClick={() => setSidebarCollapsed((v) => !v)}
+                title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar — make chat bigger"}
+                aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              >
+                {sidebarCollapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+              </Button>
               {activePolicy ? (
                 <ScrollText className="h-4 w-4 text-primary" />
               ) : isPrivateGroup ? (
@@ -892,14 +918,14 @@ export default function Chat() {
 
       {/* Create Temp Group Dialog */}
       <Dialog open={showCreateGroup} onOpenChange={(o) => { setShowCreateGroup(o); if (!o) { setGroupName(""); setSelectedMembers(new Set()); setSelectedProjectId("__none__"); } }}>
-        <DialogContent className="sm:max-w-[480px]">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-[480px] max-h-[90vh] overflow-y-auto flex flex-col p-6">
+          <DialogHeader className="shrink-0">
             <DialogTitle className="text-[15px] flex items-center gap-2"><Users className="h-4 w-4" /> Create temp group</DialogTitle>
             <DialogDescription className="text-[12px]">
               Invite-only group for a project. <b>Only added members can see it</b> — even admins not in the group cannot. Everyone inside is admin and can delete the group.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-2">
+          <div className="space-y-4 py-3 flex-1 min-h-0">
             <div className="space-y-1.5">
               <Label className="text-[12px]">Group name *</Label>
               <Input placeholder="e.g. Website Redesign — sprint sync" value={groupName} onChange={(e) => setGroupName(e.target.value)} className="h-8 text-[13px]" />
@@ -908,9 +934,11 @@ export default function Chat() {
               <Label className="text-[12px]">Project (optional)</Label>
               <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
                 <SelectTrigger className="h-8 text-[13px]"><SelectValue placeholder="No project" /></SelectTrigger>
-                <SelectContent>
+                <SelectContent className="z-[110]">
                   <SelectItem value="__none__">No project</SelectItem>
-                  {projects.map((p) => (
+                  {projects.length === 0 ? (
+                    <div className="px-2 py-2 text-[11px] text-muted-foreground">No projects found</div>
+                  ) : projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
                   ))}
                 </SelectContent>
@@ -919,7 +947,7 @@ export default function Chat() {
             </div>
             <div className="space-y-1.5">
               <Label className="text-[12px]">Members * — everyone added is admin</Label>
-              <div className="rounded-md border border-border max-h-[200px] overflow-y-auto divide-y divide-border/50">
+              <div className="rounded-md border border-border max-h-[220px] overflow-y-auto divide-y divide-border/50 overscroll-contain">
                 {peers.length === 0 ? (
                   <div className="px-3 py-6 text-center text-[12px] text-muted-foreground">No colleagues found</div>
                 ) : peers.map((p) => (
@@ -941,7 +969,7 @@ export default function Chat() {
               </div>
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0 pt-2">
             <Button variant="ghost" onClick={() => setShowCreateGroup(false)} className="h-8 text-[12px]">Cancel</Button>
             <Button onClick={handleCreateGroup} disabled={creatingGroup} className="h-8 text-[12px] gap-1.5">
               {creatingGroup ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}

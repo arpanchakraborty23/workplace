@@ -54,6 +54,15 @@ export function FilePreview({ file, open, onOpenChange }: { file: FileRow | null
   const docxRef = useRef<HTMLDivElement>(null);
 
   // Reset + resolve signed URL whenever the dialog opens with a new file.
+  // For images/videos we set a fast local /media fallback instantly, then upgrade to signedUrl.
+  const getLocalFallbackUrl = (path: string) => {
+    const prefix = "files";
+    const normalized = path.startsWith(prefix + "/") ? path : `${prefix}/${path}`;
+    const apiHost = (import.meta.env.VITE_API_URL as string) || "";
+    if (apiHost && apiHost !== window.location.origin) return `${apiHost}/media/${normalized}`;
+    return `/media/${normalized}`;
+  };
+
   useEffect(() => {
     if (!open || !file) {
       if (!open) {
@@ -63,7 +72,14 @@ export function FilePreview({ file, open, onOpenChange }: { file: FileRow | null
       return;
     }
     let cancelled = false;
-    setLoading(true);
+    const kind = kindOf(file.mime_type, file.file_name);
+    // fast path for images/videos — show instantly via local fallback while signedUrl resolves
+    if (kind === "image" || kind === "video" || kind === "audio") {
+      setUrl(getLocalFallbackUrl(file.file_path));
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setTextContent(null);
     setSheetHtml(null);
     (async () => {
@@ -71,12 +87,14 @@ export function FilePreview({ file, open, onOpenChange }: { file: FileRow | null
         const { signedUrl } = await apiSignedUrl("workplace-files", file.file_path, 3600);
         if (cancelled) return;
         if (!signedUrl) {
-          toast.error("Could not open file");
-          setLoading(false);
+          if (kind !== "image" && kind !== "video" && kind !== "audio") {
+            toast.error("Could not open file");
+            setLoading(false);
+          }
           return;
         }
+        // upgrade to signed url (handles GCS); for local it will be same /media/... with prefix
         setUrl(signedUrl);
-        const kind = kindOf(file.mime_type, file.file_name);
         if (kind === "text" || kind === "markdown") {
           // Use backend proxy to avoid CORS issues
           const txt = await apiFileContent("workplace-files", file.file_path, true);
@@ -125,10 +143,10 @@ export function FilePreview({ file, open, onOpenChange }: { file: FileRow | null
   const isDocx = kind === "docx";
 
   const renderers: Record<string, () => React.ReactNode> = {
-    image: () => <img src={url!} alt={file.file_name} className="max-h-[70vh] max-w-full object-contain mx-auto rounded" />,
-    pdf: () => <iframe src={url!} title={file.file_name} className="w-full h-[70vh] rounded border border-border" />,
-    video: () => <video src={url!} controls className="w-full max-h-[70vh] rounded" />,
-    audio: () => <audio src={url!} controls className="w-full mt-4" />,
+    image: () => <img src={url!} alt={file.file_name} loading="eager" decoding="async" className="max-h-[70vh] max-w-full object-contain mx-auto rounded" />,
+    pdf: () => <iframe src={url!} title={file.file_name} loading="eager" className="w-full h-[70vh] rounded border border-border" />,
+    video: () => <video src={url!} controls preload="metadata" className="w-full max-h-[70vh] rounded" />,
+    audio: () => <audio src={url!} controls preload="metadata" className="w-full mt-4" />,
     text: () => <pre className="max-h-[60vh] overflow-auto bg-muted p-3 rounded text-[12px] whitespace-pre-wrap font-mono">{textContent || "Loading..."}</pre>,
     markdown: () => (
       <div className="max-h-[70vh] overflow-auto rounded border border-border bg-card p-4 min-w-0">

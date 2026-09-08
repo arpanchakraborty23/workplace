@@ -222,6 +222,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"startup: auto-checkout scheduler not started: {e}")
 
+    # Redis Stream write-behind worker (checks connection first, handles bursts)
+    try:
+        from app.services.write_worker import write_worker_loop
+
+        asyncio.create_task(write_worker_loop())
+        logger.info("startup: write_worker started (Redis Stream, checks connection first)")
+    except Exception as e:
+        logger.warning(f"startup: write_worker not started: {e}")
+
     try:
         yield
     finally:

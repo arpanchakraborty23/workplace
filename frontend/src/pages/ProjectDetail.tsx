@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, apiSignedUrl, apiUploadTaskFile, openSignedFile } from "@/lib/api";
+import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, apiSignedUrl, apiUploadTaskFile, openSignedFile, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPE_LABELS, TASK_TYPES, PRIORITIES } from "@/hooks/use-workplace";
 import { useTasksBundle } from "@/hooks/use-tasks-bundle";
@@ -135,8 +135,8 @@ export default function ProjectDetail() {
     queryKey: ["projects", id],
     queryFn: async () => {
       if (!id) return null;
-      const pr = await apiList("projects", `?id=${id}&single=true`);
-      return pr?.[0] ?? null;
+      const pr = await apiList("projects", buildQuery({ eq__id: id }), true);
+      return (pr as unknown as Tables<"projects">) ?? null;
     },
     enabled: !!id,
   });
@@ -145,7 +145,7 @@ export default function ProjectDetail() {
     queryKey: ["project_members", id],
     queryFn: async () => {
       if (!id) return [];
-      return (await apiList("project_members", `?project_id=${id}`)) || [];
+      return (await apiList("project_members", buildQuery({ eq__project_id: id }))) || [];
     },
     enabled: !!id,
   });
@@ -154,7 +154,7 @@ export default function ProjectDetail() {
     queryKey: ["workplace_files", "project", id],
     queryFn: async () => {
       if (!id) return [];
-      return (await apiList("workplace_files", `?project_id=${id}&order=created_at.desc`)) || [];
+      return (await apiList("workplace_files", buildQuery({ eq__project_id: id, order: "created_at.desc" }))) || [];
     },
     enabled: !!id,
   });
@@ -163,7 +163,7 @@ export default function ProjectDetail() {
     queryKey: ["meetings", "project", id],
     queryFn: async () => {
       if (!id) return [];
-      return (await apiList("meetings", `?project_id=${id}&order=scheduled_at.desc`)) || [];
+      return (await apiList("meetings", buildQuery({ eq__project_id: id, order: "scheduled_at.desc" }))) || [];
     },
     enabled: !!id,
   });
@@ -172,7 +172,7 @@ export default function ProjectDetail() {
     queryKey: ["issues", id],
     queryFn: async () => {
       if (!id) return [];
-      return (await apiList("issues", `?project_id=${id}&order=created_at.desc`)) || [];
+      return (await apiList("issues", buildQuery({ eq__project_id: id, order: "created_at.desc" }))) || [];
     },
     enabled: !!id,
   });
@@ -277,25 +277,48 @@ export default function ProjectDetail() {
   const upload = async (file: File) => {
     if (!user || !id) return;
     setUploading(true);
+    const tempId = `tmp-${Date.now()}`;
+    const tempRow = {
+      id: tempId,
+      project_id: id,
+      uploaded_by: user.id,
+      file_name: file.name,
+      file_path: `${user.id}/${id}/${Date.now()}-${file.name}`,
+      file_size: file.size,
+      mime_type: file.type || "application/octet-stream",
+      version: files.filter((f) => f.file_name === file.name).length + 1,
+      visibility: "private",
+      created_at: new Date().toISOString(),
+    } as unknown as Tables<"workplace_files">;
+    // optimistic: show instantly before API
+    queryClient.setQueryData<Tables<"workplace_files">[]>(["workplace_files", "project", id], (old) => [tempRow, ...(old || [])]);
     const path = `${user.id}/${id}/${Date.now()}-${file.name}`;
     try {
-      await apiUpload("workplace-files", file, path);
-      await apiCreate("workplace_files", {
+      const up = await apiUpload("workplace-files", file, path);
+      const storedPath = (up as any)?.path || path;
+      const created = await apiCreate("workplace_files", {
         project_id: id,
         uploaded_by: user.id,
         file_name: file.name,
-        file_path: path,
+        file_path: storedPath,
         file_size: file.size,
-        mime_type: file.type,
+        mime_type: file.type || "application/octet-stream",
         version: files.filter((f) => f.file_name === file.name).length + 1,
         visibility: "private",
-      });
+      }) as any;
+      // replace temp with real (or queued) row
+      queryClient.setQueryData<Tables<"workplace_files">[]>(["workplace_files", "project", id], (old) =>
+        (old || []).map((r) => (r.id === tempId ? { ...tempRow, ...(created?.data || created), file_path: storedPath } as any : r))
+      );
       toast.success("File uploaded (private — only you can see it until shared)");
-      invalidateProjectData();
     } catch (e: any) {
+      // rollback optimistic
+      queryClient.setQueryData<Tables<"workplace_files">[]>(["workplace_files", "project", id], (old) => (old || []).filter((r) => r.id !== tempId));
       toast.error(e.message);
     } finally {
       setUploading(false);
+      invalidateProjectData();
+      queryClient.invalidateQueries({ queryKey: ["workplace_files"], exact: false });
     }
   };
 

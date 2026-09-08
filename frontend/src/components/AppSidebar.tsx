@@ -15,6 +15,8 @@ import {
   FileText,
   Video,
   Sparkles,
+  PanelLeftClose,
+  PanelLeft,
 } from "lucide-react";
 import { MarkomLogo } from "./MarkomLogo";
 import { Link, useLocation } from "react-router-dom";
@@ -25,6 +27,7 @@ import type { PageKey } from "@/lib/permissions";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 type NavItem = {
   icon: ComponentType<{ className?: string }>;
@@ -106,7 +109,7 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
   return (
     <>
       {/* Workspace header */}
-      <div className="flex items-center gap-2 px-3 h-11 border-b border-sidebar-border">
+      <div className={cn("flex items-center h-11 border-b border-sidebar-border", collapsed ? "justify-center px-2" : "gap-2 px-3")}>
         <MarkomLogo size={20} />
         {!collapsed && (
           <span className="font-bold uppercase tracking-[0.08em] text-[14px] text-sidebar-accent-foreground">
@@ -116,54 +119,81 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 overflow-y-auto py-1.5 px-1.5 space-y-2">
-        {visibleGroups.map((group) => (
-          <div key={group.label} className="space-y-px">
-            {!collapsed && (
-              <div className="px-2 pt-1 pb-0.5 text-[10px] uppercase tracking-wide text-sidebar-foreground/50">
-                {group.label}
-              </div>
-            )}
-            {group.items.map((item) => {
-              const isActive =
-                location.pathname === item.path ||
-                (item.path !== "/" && location.pathname.startsWith(item.path));
-              return (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onClick={onNavigate}
-                  className={cn(
-                    "flex items-center gap-2 px-2 py-1.5 rounded-none text-[13px] transition-colors",
-                    isActive
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                      : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                  )}
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  {!collapsed && <span>{item.label}</span>}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
-      </nav>
-
+      <TooltipProvider delayDuration={0}>
+        <nav className={cn("flex-1 overflow-y-auto py-1.5 space-y-2", collapsed ? "px-1" : "px-1.5")}>
+          {visibleGroups.map((group) => (
+            <div key={group.label} className="space-y-px">
+              {!collapsed && (
+                <div className="px-2 pt-1 pb-0.5 text-[10px] uppercase tracking-wide text-sidebar-foreground/50">
+                  {group.label}
+                </div>
+              )}
+              {group.items.map((item) => {
+                const isActive =
+                  location.pathname === item.path ||
+                  (item.path !== "/" && location.pathname.startsWith(item.path));
+                const link = (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    onClick={onNavigate}
+                    className={cn(
+                      "flex items-center rounded-none text-[13px] transition-colors",
+                      collapsed ? "justify-center px-1 py-2" : "gap-2 px-2 py-1.5",
+                      isActive
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                    )}
+                  >
+                    <item.icon className="h-4 w-4 shrink-0" />
+                    {!collapsed && <span>{item.label}</span>}
+                  </Link>
+                );
+                if (!collapsed) return link;
+                return (
+                  <Tooltip key={item.path}>
+                    <TooltipTrigger asChild>{link}</TooltipTrigger>
+                    <TooltipContent side="right" className="text-[12px]">
+                      {item.label}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+      </TooltipProvider>
 
       {/* Footer */}
       <div className="border-t border-sidebar-border p-2">
-        <div className="flex items-center gap-2 px-1">
-          <Avatar className="h-5 w-5">
-            <AvatarFallback className="bg-sidebar-primary text-sidebar-primary-foreground text-[9px] leading-none">
-              {initials}
-            </AvatarFallback>
-          </Avatar>
-          {!collapsed && (
+        {collapsed ? (
+          <TooltipProvider delayDuration={0}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <div className="flex justify-center">
+                  <Avatar className="h-7 w-7 cursor-pointer">
+                    <AvatarFallback className="bg-sidebar-primary text-sidebar-primary-foreground text-[9px] leading-none">
+                      {initials}
+                    </AvatarFallback>
+                  </Avatar>
+                </div>
+              </TooltipTrigger>
+              <TooltipContent side="right" className="text-[12px]">
+                <div>{profile?.full_name || "User"}</div>
+                <div className="text-[11px] opacity-70">{profile?.full_name ? "" : ""}</div>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        ) : (
+          <div className="flex items-center gap-2 px-1">
+            <Avatar className="h-5 w-5">
+              <AvatarFallback className="bg-sidebar-primary text-sidebar-primary-foreground text-[9px] leading-none">
+                {initials}
+              </AvatarFallback>
+            </Avatar>
             <span className="text-[12px] text-sidebar-foreground truncate flex-1">
               {profile?.full_name || "User"}
             </span>
-          )}
-          {!collapsed && (
             <Button
               variant="ghost"
               size="icon"
@@ -172,18 +202,36 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
             >
               <LogOut className="h-3 w-3" />
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </>
   );
 }
 
-export function AppSidebar() {
+export function AppSidebar({ collapsed = false, onToggle }: { collapsed?: boolean; onToggle?: () => void }) {
   return (
-    <aside className="hidden md:flex flex-col self-start sticky top-0 h-[calc(100vh-1.5rem)] w-52 rounded-xl border border-sidebar-border bg-sidebar overflow-hidden">
+    <aside
+      className={cn(
+        "hidden md:flex flex-col self-start sticky top-0 h-[calc(100vh-1.5rem)] rounded-xl border border-sidebar-border bg-sidebar overflow-hidden transition-all duration-200",
+        collapsed ? "w-16" : "w-52"
+      )}
+    >
       <div className="flex flex-col flex-1 min-h-0">
-        <SidebarContent />
+        {/* collapse toggle */}
+        <div className={cn("flex items-center h-2 shrink-0", collapsed ? "justify-center py-1" : "justify-end px-1 py-1")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggle}
+            className="h-6 w-6 text-sidebar-foreground hover:bg-sidebar-accent"
+            title={collapsed ? "Expand sidebar" : "Collapse to icons"}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse to icons"}
+          >
+            {collapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </Button>
+        </div>
+        <SidebarContent collapsed={collapsed} />
       </div>
     </aside>
   );

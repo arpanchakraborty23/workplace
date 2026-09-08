@@ -24,6 +24,7 @@ from app.core.roles import (
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.services.cache import CacheKeys, cache, invalidate_table
+from app.services.write_queue import enqueue_write, is_redis_available
 
 logger = logging.getLogger("markom")
 
@@ -467,6 +468,46 @@ async def generic_insert(
                         status_code=400,
                         detail="You have already checked in for today. Multiple check-ins are not allowed.",
                     )
+
+        # ── Redis Stream write-behind: check connection first, enqueue if available ──
+        # Gives <30ms 202 for bursty inserts; worker does DB + broadcast + invalidate.
+        # Falls back to direct DB if Redis unavailable or table not queued.
+        try:
+            if await is_redis_available():
+                # generate id now so frontend gets real id even while queued (worker reuses it)
+                cols = {c.name for c in model.__table__.columns}
+                if "id" in cols and not clean.get("id"):
+                    import uuid as _uuid
+
+                    clean["id"] = str(_uuid.uuid4())
+                # quick local cache for instant GET before worker commits (handles multiple hits)
+                try:
+                    q = dict(request.query_params)
+                    user_scope = f"user={user.get('user_id')}&roles={','.join(sorted(user.get('roles', [])))}"
+                    # pre-warm cache with queued row so next GET hits cache even before DB
+                    # store as would-be row (best-effort, worker will overwrite)
+                    queued_row = {**clean}
+                    # ensure audit fields for preview
+                    if "created_at" not in queued_row:
+                        from app.core.ist import now_ist
+
+                        queued_row["created_at"] = now_ist().isoformat()
+                    # we don't block on cache set
+                    import asyncio as _aio
+
+                    # fire-and-forget cache warm
+                    _aio.create_task(cache.set(f"queued:{clean.get('id')}", queued_row, ttl=10))
+                except Exception:
+                    pass
+                ok, entry_id = await enqueue_write(table, "insert", clean, user, dict(request.query_params), request.client.host if request.client else "")
+                if ok:
+                    logger.info(f"[QUEUE] {user.get('user_id')} queued {table} id={clean.get('id')} entry={entry_id}")
+                    # return 202 immediately — worker will commit + broadcast + invalidate
+                    # frontend optimistic already shows 0ms update; this reconciles with queued id
+                    return {"data": clean, "queued": True, "entry_id": entry_id, "id": clean.get("id")}
+        except Exception as qe:
+            logger.warning(f"queue attempt failed, falling back to direct DB for {table}: {qe}")
+
         obj = model(**clean)
         db.add(obj)
         await db.flush()

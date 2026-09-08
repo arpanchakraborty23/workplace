@@ -1,5 +1,5 @@
 ﻿import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery, openSignedFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { PageShell, SectionCard, EmptyState } from "@/components/workplace/PageShell";
@@ -73,6 +73,7 @@ function fmtSize(b: number): string {
 
 export default function Files() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [q, setQ] = useState("");
   const [typeTab, setTypeTab] = useState("all");
   const [staged, setStaged] = useState<StagedFile[]>([]);
@@ -104,44 +105,73 @@ export default function Files() {
 
   const uploadAll = async () => {
     if (!user || staged.length === 0) return;
+    const count = staged.length;
+    // optimistic: show files instantly
+    const optimisticRows: FileRow[] = staged.map((s) => ({
+      id: `tmp-${s.id}`,
+      file_name: s.file.name,
+      file_path: `${user.id}/${Date.now()}-${s.file.name}`,
+      file_size: s.file.size,
+      mime_type: s.file.type || "application/octet-stream",
+      uploaded_by: user.id,
+      project_id: null,
+      task_id: null,
+      client_id: null,
+      comment_id: null,
+      version: 1,
+      visibility: "private",
+      created_at: new Date().toISOString(),
+    } as unknown as FileRow));
+    queryClient.setQueryData<FileRow[]>(["workplace_files", user.id], (old) => [...optimisticRows, ...(old || [])]);
+    setStaged([]);
     setUploading(true);
     let failed = 0;
     let lastError = "";
-    for (const s of staged) {
+    for (let i = 0; i < staged.length; i++) {
+      const s = staged[i];
       const file = s.file;
       const path = `${user.id}/${Date.now()}-${file.name}`;
+      let storedPath = path;
       try {
-        await apiUpload("workplace-files", file, path);
+        const up = await apiUpload("workplace-files", file, path);
+        storedPath = (up as any)?.path || path;
       } catch (err: any) {
         failed++;
         lastError = err?.message || "Storage upload failed";
+        // remove optimistic for this file
+        queryClient.setQueryData<FileRow[]>(["workplace_files", user.id], (old) => (old || []).filter((r) => r.id !== optimisticRows[i].id));
         continue;
       }
       const version = files.filter((f) => f.file_name === file.name).length + 1;
       try {
-        await apiCreate("workplace_files", {
+        const created = await apiCreate("workplace_files", {
           uploaded_by: user.id,
           project_id: null,
           file_name: file.name,
-          file_path: path,
+          file_path: storedPath,
           file_size: file.size,
           mime_type: file.type || "application/octet-stream",
           version,
           visibility: "private",
-        });
+        }) as any;
+        const real = created?.data || created;
+        // replace optimistic with real
+        queryClient.setQueryData<FileRow[]>(["workplace_files", user.id], (old) =>
+          (old || []).map((r) => (r.id === optimisticRows[i].id ? { ...optimisticRows[i], ...(real || {}), file_path: storedPath } as FileRow : r))
+        );
       } catch (err: any) {
         failed++;
         lastError = err?.message || "Database save failed";
+        queryClient.setQueryData<FileRow[]>(["workplace_files", user.id], (old) => (old || []).filter((r) => r.id !== optimisticRows[i].id));
       }
     }
     setUploading(false);
-    setStaged([]);
     if (failed === 0) {
-      toast.success(`${staged.length} file(s) uploaded`);
-    } else if (failed === staged.length) {
+      toast.success(`${count} file(s) uploaded`);
+    } else if (failed === count) {
       toast.error(`Upload failed: ${lastError}`);
     } else {
-      toast.warning(`${staged.length - failed} uploaded, ${failed} failed: ${lastError}`);
+      toast.warning(`${count - failed} uploaded, ${failed} failed: ${lastError}`);
     }
     refetch();
   };
