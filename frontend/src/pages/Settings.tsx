@@ -17,12 +17,20 @@ import {
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
   Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity, Clock,
+  Volume2, Play, Check,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
 import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
 import { PoliciesAdminTab } from "@/components/settings/PoliciesAdminTab";
 import { CorporateLogsTab } from "@/components/settings/CorporateLogsTab";
+import {
+  AVAILABLE_TONES,
+  getSelectedTone,
+  setSelectedTone,
+  playToneById,
+} from "@/hooks/use-notification-sound";
 
 const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
@@ -457,6 +465,7 @@ function NotificationsTab() {
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("mk_notif_sound") !== "false");
   const [ringtoneEnabled, setRingtoneEnabled] = useState(() => localStorage.getItem("mk_notif_ringtone") !== "false");
   const [meetingToneEnabled, setMeetingToneEnabled] = useState(() => localStorage.getItem("mk_notif_meeting_tone") !== "false");
+  const [selectedTone, setSelectedToneState] = useState(() => getSelectedTone());
   const [existingId, setExistingId] = useState<string | null>(null);
 
   const { data: notifPref, isLoading: notifPrefLoading } = useQuery<any>({
@@ -474,6 +483,17 @@ function NotificationsTab() {
     }
   }, [notifPref]);
 
+  const handleToneChange = (toneId: string) => {
+    setSelectedToneState(toneId);
+    setSelectedTone(toneId);
+    playToneById(toneId);
+  };
+
+  const previewTone = (e: React.MouseEvent, toneId: string) => {
+    e.stopPropagation();
+    playToneById(toneId);
+  };
+
   const handleSave = async () => {
     if (!user) return;
     setSaving(true);
@@ -481,6 +501,7 @@ function NotificationsTab() {
     localStorage.setItem("mk_notif_sound", String(soundEnabled));
     localStorage.setItem("mk_notif_ringtone", String(ringtoneEnabled));
     localStorage.setItem("mk_notif_meeting_tone", String(meetingToneEnabled));
+    setSelectedTone(selectedTone);
     const payload = { ...prefs, sound_enabled: soundEnabled, ringtone_enabled: ringtoneEnabled, meeting_tone_enabled: meetingToneEnabled, user_id: user.id };
     if (existingId) {
       try {
@@ -519,25 +540,78 @@ function NotificationsTab() {
       {/* Sound & Ringtone */}
       <div className="px-4 md:px-6 py-4">
         <p className="text-[12px] text-muted-foreground font-medium mb-3">In-App Sounds</p>
-        <div className="space-y-1">
+        <div className="space-y-2">
           <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
             <div>
-              <span className="text-[13px]">Notification Sound</span>
-              <p className="text-[11px] text-muted-foreground">Play a chime when new notifications arrive</p>
+              <span className="text-[13px] font-medium">Notification Sound</span>
+              <p className="text-[11px] text-muted-foreground">Play a tone when new notifications arrive</p>
             </div>
             <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} className="scale-90" />
           </div>
+
+          {/* Tone selection clips */}
+          {soundEnabled && (
+            <div className="mx-2 p-3 rounded-lg border border-border bg-card/60 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[12px] font-medium text-foreground">Notification Tone Clips</span>
+                  <p className="text-[10px] text-muted-foreground">Choose your preferred sound clip. Click play to preview.</p>
+                </div>
+                <Badge variant="outline" className="text-[10px] font-mono capitalize">
+                  Active: {AVAILABLE_TONES.find((t) => t.id === selectedTone)?.name || selectedTone}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {AVAILABLE_TONES.map((tone) => {
+                  const isSelected = selectedTone === tone.id;
+                  return (
+                    <div
+                      key={tone.id}
+                      onClick={() => handleToneChange(tone.id)}
+                      className={cn(
+                        "relative flex items-center justify-between p-2.5 rounded-md border transition-all cursor-pointer",
+                        isSelected
+                          ? "border-primary/80 bg-primary/10 shadow-sm ring-1 ring-primary/30"
+                          : "border-border hover:border-muted-foreground/30 bg-background/50 hover:bg-muted/30"
+                      )}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn("text-[12px] font-medium leading-tight", isSelected ? "text-primary" : "text-foreground")}>
+                            {tone.name}
+                          </span>
+                          {isSelected && <Check className="h-3 w-3 text-primary shrink-0" />}
+                        </div>
+                        <p className="text-[10px] text-muted-foreground mt-0.5 leading-snug line-clamp-1">{tone.description}</p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-primary hover:bg-primary/15 rounded-full"
+                        onClick={(e) => previewTone(e, tone.id)}
+                        title={`Preview ${tone.name}`}
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
             <div>
-              <span className="text-[13px]">Meeting Ringtone</span>
-              <p className="text-[11px] text-muted-foreground">Ring when someone calls you</p>
+              <span className="text-[13px] font-medium">Meeting Ringtone</span>
+              <p className="text-[11px] text-muted-foreground">Ring when someone initiates a call with you</p>
             </div>
             <Switch checked={ringtoneEnabled} onCheckedChange={setRingtoneEnabled} className="scale-90" />
           </div>
           <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
             <div>
-              <span className="text-[13px]">Meeting Admin Tone</span>
-              <p className="text-[11px] text-muted-foreground">Play a tone when recording starts or meetings are scheduled</p>
+              <span className="text-[13px] font-medium">Meeting Admin Tone</span>
+              <p className="text-[11px] text-muted-foreground">Play a chime when recording starts or meeting is scheduled</p>
             </div>
             <Switch checked={meetingToneEnabled} onCheckedChange={setMeetingToneEnabled} className="scale-90" />
           </div>

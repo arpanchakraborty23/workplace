@@ -31,6 +31,7 @@ VISIBILITY: dict[str, str] = {
     "dm": "member_only",
     "project": "member_only",
     "company": "all_authenticated",
+    "policy": "all_authenticated",
 }
 
 

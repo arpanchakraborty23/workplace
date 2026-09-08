@@ -31,6 +31,7 @@ const Analytics = lazy(() => import("./pages/Analytics"));
 const Clients = lazy(() => import("./pages/Clients"));
 const ClientDetail = lazy(() => import("./pages/ClientDetail"));
 const Chat = lazy(() => import("./pages/Chat"));
+const AIStudio = lazy(() => import("./pages/AIStudio"));
 const Settings = lazy(() => import("./pages/Settings"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
@@ -116,6 +117,7 @@ const App = () => (
                   <Route path="/clients" element={<ProtectedRoute permission="clients"><Clients /></ProtectedRoute>} />
                   <Route path="/clients/:id" element={<ProtectedRoute permission="clients"><ClientDetail /></ProtectedRoute>} />
                   <Route path="/chat" element={<ProtectedRoute permission="chat"><Chat /></ProtectedRoute>} />
+                  <Route path="/ai" element={<ProtectedRoute permission="home"><AIStudio /></ProtectedRoute>} />
                   <Route path="/files" element={<ProtectedRoute permission="files"><Files /></ProtectedRoute>} />
                   <Route path="/meetings" element={<ProtectedRoute permission="meetings"><Meetings /></ProtectedRoute>} />
                   <Route path="/calendar" element={<ProtectedRoute permission="calendar"><CalendarPage /></ProtectedRoute>} />

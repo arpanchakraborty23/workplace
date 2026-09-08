@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,6 +11,7 @@ import { toast } from "@/hooks/use-toast";
 import { apiGet, apiUpload, openSignedFile } from "@/lib/api";
 import {
   Plus, Loader2, FileText, Trash2, Upload, Send, ScrollText, Pencil, Save, Eye,
+  Sparkles, MessageSquare,
 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 
@@ -47,6 +49,7 @@ function policyRequest(draft: Partial<Policy>) {
 
 export function PoliciesAdminTab() {
   const { isAdmin } = useAuth();
+  const navigate = useNavigate();
   const { policies, setPolicies, load, loading } = useAdminPolicies();
   const [editing, setEditing] = useState<Policy | null>(null);
   const [creating, setCreating] = useState(false);
@@ -76,19 +79,35 @@ export function PoliciesAdminTab() {
   };
 
   const handleFile = async (file: File) => {
-    if (file.type !== "application/pdf") {
-      toast({ title: "Invalid file", description: "Only PDF files are supported.", variant: "destructive" });
+    const isDoc = /\.(pdf|docx|doc|txt|md)$/i.test(file.name);
+    if (!isDoc && file.type !== "application/pdf") {
+      toast({ title: "Invalid file", description: "Supported formats: PDF, Word (DOCX), Text (TXT, MD).", variant: "destructive" });
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      toast({ title: "File too large", description: "PDF must be under 10 MB.", variant: "destructive" });
+    if (file.size > 15 * 1024 * 1024) {
+      toast({ title: "File too large", description: "Document must be under 15 MB.", variant: "destructive" });
       return;
     }
     setUploading(true);
     try {
       const path = `policies/${Date.now()}-${file.name}`;
       await apiUpload("workplace-files", file, path);
+
+      // Auto-extract text if text or markdown
+      if (file.type.startsWith("text/") || /\.(txt|md)$/i.test(file.name)) {
+        try {
+          const text = await file.text();
+          if (text && !draft.body) {
+            setDraft((d) => ({ ...d, body: text, file_name: file.name, file_path: path, file_size: file.size }));
+            setUploading(false);
+            toast({ title: "Document uploaded", description: `${file.name} attached & text populated.` });
+            return;
+          }
+        } catch {}
+      }
+
       setDraft((d) => ({ ...d, file_name: file.name, file_path: path, file_size: file.size }));
+      toast({ title: "Document uploaded", description: `${file.name} attached successfully.` });
     } catch (e: any) {
       toast({ title: "Upload failed", description: e?.message, variant: "destructive" });
     }
@@ -242,15 +261,27 @@ export function PoliciesAdminTab() {
                 <ScrollText className="h-4 w-4 shrink-0 text-primary" />
                 <div className="min-w-0">
                   <p className="text-[13px] font-medium truncate">{p.title}</p>
-                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mt-0.5">
                     <Badge variant={p.published ? "secondary" : "outline"} className="h-4 px-1 text-[9px]">
                       {p.published ? "Published" : "Draft"}
                     </Badge>
-                    {p.file_name && <span className="flex items-center gap-0.5"><FileText className="h-3 w-3" />1 PDF</span>}
+                    <span className="flex items-center gap-1 text-primary font-mono text-[9px]">
+                      <Sparkles className="h-2.5 w-2.5" /> AI Channel
+                    </span>
+                    {p.file_name && <span className="flex items-center gap-0.5"><FileText className="h-3 w-3" />{p.file_name}</span>}
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 gap-1 text-[10px] text-primary border-primary/30 hover:bg-primary/10"
+                  onClick={() => navigate("/chat")}
+                  title="Open Chat Channel for this policy"
+                >
+                  <MessageSquare className="h-3 w-3" /> AI Chat
+                </Button>
                 {p.published ? (
                   <Button size="sm" variant="ghost" className="h-6 px-1.5 text-[10px]" onClick={() => togglePublish(p)} disabled={saving}>Unpublish</Button>
                 ) : (

@@ -17,6 +17,7 @@ from app.core.exceptions import CustomException
 from app.db.base import Base
 from app.db.session import async_session, engine
 from app.routers import (
+    ai,
     audit,
     auth,
     chat,
@@ -300,6 +301,7 @@ root_router.include_router(audit.router)
 root_router.include_router(policies.router)
 root_router.include_router(events.router)
 root_router.include_router(user_settings.router)
+root_router.include_router(ai.router)
 
 app.include_router(root_router)
 

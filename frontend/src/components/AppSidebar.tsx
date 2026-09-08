@@ -14,6 +14,7 @@ import {
   NotebookPen,
   FileText,
   Video,
+  Sparkles,
 } from "lucide-react";
 import { MarkomLogo } from "./MarkomLogo";
 import { Link, useLocation } from "react-router-dom";
@@ -42,6 +43,7 @@ export const navGroups: NavGroup[] = [
     label: "Workspace",
     items: [
       { icon: Home, label: "Home", path: "/home", permission: "home" },
+      { icon: Sparkles, label: "AI Studio", path: "/ai", permission: "home" },
       { icon: BarChart3, label: "Analytics", path: "/analytics", permission: "analytics" },
       { icon: CheckSquare, label: "My Tasks", path: "/tasks", permission: "tasks" },
       { icon: NotebookPen, label: "Worksheet", path: "/logs", permission: "worksheet" },

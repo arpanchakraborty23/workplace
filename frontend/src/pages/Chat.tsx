@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Hash, Phone, Send, Loader2, ScrollText, FileText,
-  Paperclip, Palette, X, Upload, Check,
+  Paperclip, Palette, X, Upload, Check, Sparkles, Bot,
 } from "lucide-react";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import type { Tables } from "@/lib/db-types";
@@ -238,8 +238,27 @@ export default function Chat() {
         <aside className={`w-60 shrink-0 flex-col border-r border-border bg-card ${activeId ? "hidden md:flex" : "flex"}`}>
           <div className="px-3 h-11 flex items-center border-b border-border">
             <span className="text-[13px] font-medium">Chat</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-[10px] gap-1 text-primary hover:bg-primary/10"
+              onClick={() => navigate("/ai")}
+              title="Open AI Studio"
+            >
+              <Sparkles className="h-3 w-3" /> AI Studio
+            </Button>
           </div>
           <div className="flex-1 overflow-y-auto py-2">
+            <div className="px-2 pb-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full justify-start gap-2 h-7 text-[11px] font-semibold border-primary/30 text-primary hover:bg-primary/10"
+                onClick={() => navigate("/ai")}
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Multi-modal AI Studio
+              </Button>
+            </div>
             <div className="px-2 pb-1 text-[10px] uppercase tracking-wide text-muted-foreground">Channels</div>
             <div className="space-y-px">
               {channels.filter((c) => c.type !== "dm").map((c) => (
@@ -250,8 +269,13 @@ export default function Chat() {
                     activeId === c.id ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-muted"
                   }`}
                 >
-                  <Hash className="h-3.5 w-3.5 shrink-0" />
+                  {c.type === "policy" ? (
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  ) : (
+                    <Hash className="h-3.5 w-3.5 shrink-0" />
+                  )}
                   <span className="truncate">{c.name}</span>
+                  {c.type === "policy" && <span className="ml-auto text-[9px] px-1 bg-primary/20 text-primary rounded font-mono">AI</span>}
                   {c.type === "project" && <span className="ml-auto text-[10px] text-muted-foreground/60">proj</span>}
                 </button>
               ))}
@@ -373,7 +397,18 @@ export default function Chat() {
                     <FileText className="h-3 w-3" /> Download {activePolicy.file_name}
                   </Button>
                 )}
-                <p className="mt-3 text-[10px] text-muted-foreground">This is a read-only announcement. Questions can be posted in a channel or DM.</p>
+                <div className="mt-4 pt-3 border-t border-border flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-muted-foreground">
+                    Have questions about this policy? Ask our Policy AI Agent directly in the channel.
+                  </p>
+                  <Button
+                    size="sm"
+                    className="h-7 gap-1.5 text-[11px] bg-primary text-primary-foreground shadow-xs"
+                    onClick={() => openChannel(`policy:${activePolicy.id}`)}
+                  >
+                    <Sparkles className="h-3 w-3" /> Ask Policy AI in Channel
+                  </Button>
+                </div>
               </div>
             </div>
           ) : !activeId ? (
@@ -391,6 +426,7 @@ export default function Chat() {
                 )}
                 {messages.map((m) => {
                   const mine = m.sender_id === selfId;
+                  const isPolicyAI = m.sender_id === "agent:policy-ai";
                   const sender = byId[m.sender_id];
                   // Parse file attachment from message content
                   const fileMatch = m.content?.match(/\[File: (.+?)(?:\s*\|\s*(.+?))?\]/);
@@ -398,18 +434,36 @@ export default function Chat() {
                   return (
                     <div key={m.id} className={`flex gap-2.5 ${mine ? "justify-end" : ""}`}>
                       {!mine && (
-                        <Avatar className="h-6 w-6 shrink-0">
-                          <AvatarFallback className="text-[9px] leading-none bg-white/10 text-white/60">
-                            {initials(sender?.full_name || "U")}
-                          </AvatarFallback>
+                        <Avatar className="h-6 w-6 shrink-0 mt-0.5">
+                          {isPolicyAI ? (
+                            <AvatarFallback className="text-[9px] leading-none bg-violet-600 text-white shadow-xs">
+                              <Sparkles className="h-3.5 w-3.5" />
+                            </AvatarFallback>
+                          ) : (
+                            <AvatarFallback className="text-[9px] leading-none bg-white/10 text-white/60">
+                              {initials(sender?.full_name || "U")}
+                            </AvatarFallback>
+                          )}
                         </Avatar>
                       )}
                       <div className={`max-w-[70%] rounded-xl px-3 py-2 ${
                         mine
                           ? "bg-primary/90 text-white rounded-br-sm"
+                          : isPolicyAI
+                          ? "bg-violet-950/40 border border-violet-500/30 text-white/95 rounded-bl-sm backdrop-blur-sm"
                           : "bg-white/[0.08] backdrop-blur-sm text-white/90 rounded-bl-sm border border-white/[0.06]"
                       }`}>
-                        {!mine && <div className="mb-0.5 text-[10px] font-medium text-white/50">{sender?.full_name || "Unknown"}</div>}
+                        {!mine && (
+                          <div className="mb-0.5 text-[10px] font-medium text-white/50 flex items-center gap-1">
+                            {isPolicyAI ? (
+                              <span className="text-violet-400 font-semibold flex items-center gap-1">
+                                <Sparkles className="h-2.5 w-2.5" /> Policy AI Assistant
+                              </span>
+                            ) : (
+                              sender?.full_name || "Unknown"
+                            )}
+                          </div>
+                        )}
                         {textContent && <ChatMessage content={textContent} isMine={mine} />}
                         {fileMatch && (
                           <div className={`mt-1.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${

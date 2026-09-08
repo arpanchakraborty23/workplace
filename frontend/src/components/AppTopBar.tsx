@@ -23,7 +23,10 @@ import {
   BreadcrumbSeparator,
   BreadcrumbPage,
 } from "@/components/ui/breadcrumb";
-import { Search, Video, Bell, LogOut, X } from "lucide-react";
+import {
+  Search, Video, Bell, LogOut, X, CheckSquare, MessageSquare,
+  Calendar, ScrollText, CheckCheck, Sparkles, Inbox,
+} from "lucide-react";
 import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useNotificationSound } from "@/hooks/use-notification-sound";
 
@@ -36,19 +39,46 @@ function useBreadcrumbs() {
   return { group: group?.label, page: item?.label ?? fallback };
 }
 
-const FALLBACK_NOTIFICATIONS = [
-  { id: "fb1", title: "Welcome to MarKom Workplace", body: "You are all caught up — no new notifications.", time: "now", unread: false, link: null as string | null, is_read: true },
-];
+function formatRelativeTime(isoString?: string): string {
+  if (!isoString) return "";
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return isoString;
+  const now = new Date();
+  const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
+  if (diffSec < 45) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return "Yesterday";
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
 
-// Dict-driven notification kind styling — no if/else
-const KIND_STYLE: Record<string, string> = {
-  task: "bg-info",
-  comment: "bg-warning",
-  leave: "bg-success",
-  meeting: "bg-primary",
-  call: "bg-destructive animate-pulse",
-  info: "bg-muted-foreground",
-};
+function getNotificationBadge(kind?: string) {
+  switch (kind) {
+    case "task":
+      return { icon: CheckSquare, bg: "bg-blue-500/10 text-blue-500 border-blue-500/20" };
+    case "comment":
+    case "chat":
+      return { icon: MessageSquare, bg: "bg-amber-500/10 text-amber-500 border-amber-500/20" };
+    case "leave":
+    case "attendance":
+      return { icon: Calendar, bg: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20" };
+    case "meeting":
+    case "call":
+      return { icon: Video, bg: "bg-indigo-500/10 text-indigo-500 border-indigo-500/20" };
+    case "policy":
+      return { icon: ScrollText, bg: "bg-purple-500/10 text-purple-500 border-purple-500/20" };
+    default:
+      return { icon: Bell, bg: "bg-primary/10 text-primary border-primary/20" };
+  }
+}
+
+const FALLBACK_NOTIFICATIONS = [
+  { id: "fb1", title: "Welcome to MarKom Workplace", body: "You are all caught up — no new notifications.", time: "Just now", unread: false, link: null as string | null, is_read: true, kind: "info" },
+];
 
 export function AppTopBar() {
   const { group, page } = useBreadcrumbs();
@@ -57,6 +87,7 @@ export function AppTopBar() {
   const [focus, setFocus] = useState(false);
   const [query, setQuery] = useState("");
   const [notifs, setNotifs] = useState<typeof FALLBACK_NOTIFICATIONS>(FALLBACK_NOTIFICATIONS);
+  const [notifFilter, setNotifFilter] = useState<"all" | "unread">("all");
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const unread = notifs.filter((n) => n.unread).length;
@@ -88,6 +119,11 @@ export function AppTopBar() {
     [query, visibleGroups],
   );
 
+  const filteredNotifs = useMemo(() => {
+    if (notifFilter === "unread") return notifs.filter((n) => n.unread);
+    return notifs;
+  }, [notifFilter, notifs]);
+
   // Fetch real notifications — dict-driven, Pydantic-like shape
   useEffect(() => {
     if (!user) return;
@@ -96,14 +132,14 @@ export function AppTopBar() {
       const data = await apiList<any>("notifications", buildQuery({
         eq__user_id: user.id,
         order: "created_at.desc",
-        limit: 20,
+        limit: 25,
       }));
       const rows = (data as any[]) || [];
       const mapped = rows.map((n: any) => ({
         id: n.id,
         title: n.title,
         body: n.body,
-        time: new Date(n.created_at).toLocaleDateString(),
+        time: formatRelativeTime(n.created_at),
         unread: !n.is_read,
         link: n.link,
         is_read: n.is_read,
@@ -121,9 +157,14 @@ export function AppTopBar() {
       setNotifs(mapped.length > 0 ? mapped : FALLBACK_NOTIFICATIONS);
     };
     fetchNotifs();
-    // Poll every 12s for new events
-    const iv = setInterval(fetchNotifs, 12000);
-    return () => clearInterval(iv);
+    // Poll every 7s for new events + on tab focus
+    const iv = setInterval(fetchNotifs, 7000);
+    const onFocus = () => fetchNotifs();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(iv);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [user, playNotifSound]);
 
   useEffect(() => {
@@ -224,58 +265,123 @@ export function AppTopBar() {
         <Popover>
           <PopoverTrigger asChild>
             <Button variant="ghost" size="icon" className="h-8 w-8 relative" aria-label="Notifications">
-              <Bell className="h-4 w-4" />
+              <Bell className={cn("h-4 w-4 transition-colors", unread > 0 ? "text-foreground" : "text-muted-foreground")} />
               {unread > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-destructive text-[8px] text-white leading-none">
-                  {unread}
+                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-destructive text-[9px] font-semibold text-white leading-none shadow-sm">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-destructive/60 opacity-75" />
+                  <span className="relative">{unread > 99 ? "99+" : unread}</span>
                 </span>
               )}
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 p-0">
-            <div className="flex items-center justify-between border-b border-border px-3 h-9">
-              <span className="text-[12px] font-medium">Notifications</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 text-[11px] gap-1"
-                onClick={async () => {
-                  // Mark all read in DB + local
-                  if (user) {
-                    await apiUpdate("notifications", `eq__user_id=${user.id}&eq__is_read=false`, { is_read: true }).catch(() => {});
-                  }
-                  setNotifs((prev) => prev.map((n) => ({ ...n, unread: false, is_read: true })));
-                }}
-              >
-                Mark all read
-              </Button>
+          <PopoverContent align="end" className="w-[360px] p-0 shadow-xl border-border bg-popover">
+            <div className="flex items-center justify-between border-b border-border px-3.5 py-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-semibold">Notifications</span>
+                {unread > 0 && (
+                  <span className="bg-destructive/15 text-destructive text-[10px] font-medium px-1.5 py-0.5 rounded-full">
+                    {unread} new
+                  </span>
+                )}
+              </div>
+              {unread > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 text-[11px] gap-1 px-2 text-muted-foreground hover:text-foreground"
+                  onClick={async () => {
+                    // Mark all read in DB + local
+                    if (user) {
+                      await apiUpdate("notifications", `eq__user_id=${user.id}&eq__is_read=false`, { is_read: true }).catch(() => {});
+                    }
+                    setNotifs((prev) => prev.map((n) => ({ ...n, unread: false, is_read: true })));
+                  }}
+                >
+                  <CheckCheck className="h-3 w-3" /> Mark all read
+                </Button>
+              )}
             </div>
-            <ScrollArea className="max-h-[300px]">
-              {notifs.length === 0 ? (
-                <p className="text-[12px] text-muted-foreground p-4 text-center">You're all caught up.</p>
+
+            {/* Filter tabs: All vs Unread */}
+            <div className="flex border-b border-border/60 bg-muted/20 px-3 py-1 gap-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setNotifFilter("all")}
+                className={cn(
+                  "px-2.5 py-1 rounded-md transition-colors font-medium",
+                  notifFilter === "all" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                All ({notifs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setNotifFilter("unread")}
+                className={cn(
+                  "px-2.5 py-1 rounded-md transition-colors font-medium flex items-center gap-1",
+                  notifFilter === "unread" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                Unread {unread > 0 && <span className="bg-destructive/20 text-destructive text-[9px] font-bold px-1 rounded-full">{unread}</span>}
+              </button>
+            </div>
+
+            <ScrollArea className="max-h-[340px]">
+              {filteredNotifs.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-8 px-4 text-center">
+                  <div className="h-9 w-9 rounded-full bg-muted/50 flex items-center justify-center mb-2">
+                    <Inbox className="h-4 w-4 text-muted-foreground" />
+                  </div>
+                  <p className="text-[12px] font-medium text-foreground">
+                    {notifFilter === "unread" ? "No unread notifications" : "No notifications yet"}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {notifFilter === "unread" ? "You're all caught up on your alerts." : "Alerts and updates will show up here."}
+                  </p>
+                </div>
               ) : (
-                <div className="divide-y divide-border">
-                  {notifs.map((n) => (
-                    <button
-                      key={n.id}
-                      onClick={async () => {
-                        // In-app click: mark read + navigate if link
-                        if ((n as any).unread && user) {
-                          await apiUpdate("notifications", `eq__id=${n.id}`, { is_read: true }).catch(() => {});
-                          setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, unread: false, is_read: true } : x)));
-                        }
-                        if ((n as any).link) navigate((n as any).link);
-                      }}
-                      className="flex w-full flex-col gap-1 px-3 py-2 text-left hover:bg-muted/50"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", (n as any).unread ? KIND_STYLE[(n as any).kind || "info"] : "bg-transparent")} />
-                        <span className={cn("text-[12px]", (n as any).unread ? "font-medium" : "text-muted-foreground")}>{n.title}</span>
-                        <span className="ml-auto text-[10px] text-muted-foreground">{n.time}</span>
-                      </div>
-                      <span className="text-[11px] text-muted-foreground pl-3.5 line-clamp-2">{n.body}</span>
-                    </button>
-                  ))}
+                <div className="divide-y divide-border/50">
+                  {filteredNotifs.map((n) => {
+                    const badge = getNotificationBadge((n as any).kind);
+                    const IconComp = badge.icon;
+                    return (
+                      <button
+                        key={n.id}
+                        onClick={async () => {
+                          // In-app click: mark read + navigate if link
+                          if ((n as any).unread && user) {
+                            await apiUpdate("notifications", `eq__id=${n.id}`, { is_read: true }).catch(() => {});
+                            setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, unread: false, is_read: true } : x)));
+                          }
+                          if ((n as any).link) navigate((n as any).link);
+                        }}
+                        className={cn(
+                          "flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors",
+                          (n as any).unread ? "bg-primary/[0.04] hover:bg-muted/60" : "hover:bg-muted/40"
+                        )}
+                      >
+                        <div className={cn("mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border", badge.bg)}>
+                          <IconComp className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1 mb-0.5">
+                            <span className={cn("text-[12px] leading-tight truncate", (n as any).unread ? "font-semibold text-foreground" : "font-medium text-muted-foreground")}>
+                              {n.title}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-muted-foreground font-mono">
+                              {n.time}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-snug line-clamp-2">
+                            {n.body}
+                          </p>
+                        </div>
+                        {(n as any).unread && (
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </ScrollArea>
