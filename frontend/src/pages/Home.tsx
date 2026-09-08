@@ -1,4 +1,4 @@
-﻿import { useMemo } from "react";
+import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, buildQuery, getToken } from "@/lib/api";
@@ -182,7 +182,7 @@ export default function Home() {
           </Button>
         ) : today?.check_out ? (
           <Button size="sm" variant="outline" className="h-9 text-[12px] gap-1.5" disabled>
-            <Clock className="h-3.5 w-3.5" /> Day complete
+            <Clock className="h-3.5 w-3.5" /> {today.status === "early_leave" || today.status === "early-leave" ? "Early Leave • Done" : "Day complete"}
           </Button>
         ) : (
           <Button size="sm" className="h-9 text-[12px] gap-1.5" onClick={() => checkIn("office")}>
@@ -214,9 +214,17 @@ export default function Home() {
           <StatCard
             label="Attendance"
             value={today?.check_in ? fmtTime(today.check_in) : "Not in"}
-            hint={today?.check_out ? `Out ${fmtTime(today.check_out)}` : today?.status ? `Status: ${today.status}` : "Check in to start"}
+            hint={
+              today?.check_out
+                ? today.status === "early_leave" || today.status === "early-leave"
+                  ? `Early leave (Out ${fmtTime(today.check_out)})`
+                  : `Out ${fmtTime(today.check_out)}`
+                : today?.status
+                ? `Status: ${today.status}`
+                : "Check in to start"
+            }
             icon={Clock}
-            tone={today?.check_in ? "success" : "primary"}
+            tone={today?.check_in ? (today.status === "early_leave" || today.status === "early-leave" ? "warning" : "success") : "primary"}
           />,
           <StatCard label="Leave Balance" value={leaveLeft} hint="days remaining" icon={CalendarDays} tone="info" />,
           <StatCard

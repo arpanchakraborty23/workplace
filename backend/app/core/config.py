@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     app_url: str = "http://localhost:8080"
     startup_db_init: bool = True
 
+    # Database Pool
+    db_pool_size: int = 20
+    db_max_overflow: int = 20
+    db_pool_timeout: int = 30
+    db_pool_recycle: int = 300
+
     # Redis / Cache
     redis_url: str = "redis://localhost:6379/0"
     cache_ttl_user: int = 60

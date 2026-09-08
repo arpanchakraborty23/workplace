@@ -10,6 +10,7 @@ import { AuthProvider } from "@/contexts/AuthContext";
 import { LiveCallProvider } from "@/contexts/LiveCallContext";
 import { CallProvider } from "@/contexts/CallContext";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Loader2 } from "lucide-react";
 const Auth = lazy(() => import("./pages/Auth"));
 const Index = lazy(() => import("./pages/Index"));
@@ -97,31 +98,33 @@ const App = () => (
           <AuthProvider>
             <LiveCallProvider>
               <CallProvider>
-                <Suspense fallback={<AppLoading />}>
-                <Routes>
-                <Route path="/auth" element={<Auth />} />
-                <Route path="/" element={<Index />} />
-                <Route path="/meet/:room" element={<GuestJoin />} />
-                <Route path="/home" element={<ProtectedRoute permission="home"><Home /></ProtectedRoute>} />
-                <Route path="/tasks" element={<ProtectedRoute permission="tasks"><Tasks /></ProtectedRoute>} />
-                <Route path="/projects" element={<ProtectedRoute permission="projects"><Projects /></ProtectedRoute>} />
-                <Route path="/projects/:id/report" element={<ProtectedRoute permission="projects"><ProjectReport /></ProtectedRoute>} />
-                <Route path="/projects/:id" element={<ProtectedRoute permission="projects"><ProjectDetail /></ProtectedRoute>} />
-                <Route path="/team" element={<ProtectedRoute permission="team"><Team /></ProtectedRoute>} />
-                <Route path="/attendance" element={<ProtectedRoute permission="attendance"><Attendance /></ProtectedRoute>} />
-                <Route path="/leaves" element={<ProtectedRoute permission="leaves"><Leaves /></ProtectedRoute>} />
-                <Route path="/logs" element={<ProtectedRoute permission="worksheet"><DailyLogs /></ProtectedRoute>} />
-                <Route path="/clients" element={<ProtectedRoute permission="clients"><Clients /></ProtectedRoute>} />
-                <Route path="/clients/:id" element={<ProtectedRoute permission="clients"><ClientDetail /></ProtectedRoute>} />
-                <Route path="/chat" element={<ProtectedRoute permission="chat"><Chat /></ProtectedRoute>} />
-                <Route path="/files" element={<ProtectedRoute permission="files"><Files /></ProtectedRoute>} />
-                <Route path="/meetings" element={<ProtectedRoute permission="meetings"><Meetings /></ProtectedRoute>} />
-                <Route path="/calendar" element={<ProtectedRoute permission="calendar"><CalendarPage /></ProtectedRoute>} />
-                <Route path="/analytics" element={<ProtectedRoute permission="analytics"><Analytics /></ProtectedRoute>} />
-                <Route path="/settings" element={<ProtectedRoute permission="settings"><Settings /></ProtectedRoute>} />
-                <Route path="*" element={<NotFound />} />
-                </Routes>
-                </Suspense>
+                <ErrorBoundary>
+                  <Suspense fallback={<AppLoading />}>
+                  <Routes>
+                  <Route path="/auth" element={<Auth />} />
+                  <Route path="/" element={<Index />} />
+                  <Route path="/meet/:room" element={<GuestJoin />} />
+                  <Route path="/home" element={<ProtectedRoute permission="home"><Home /></ProtectedRoute>} />
+                  <Route path="/tasks" element={<ProtectedRoute permission="tasks"><Tasks /></ProtectedRoute>} />
+                  <Route path="/projects" element={<ProtectedRoute permission="projects"><Projects /></ProtectedRoute>} />
+                  <Route path="/projects/:id/report" element={<ProtectedRoute permission="projects"><ProjectReport /></ProtectedRoute>} />
+                  <Route path="/projects/:id" element={<ProtectedRoute permission="projects"><ProjectDetail /></ProtectedRoute>} />
+                  <Route path="/team" element={<ProtectedRoute permission="team"><Team /></ProtectedRoute>} />
+                  <Route path="/attendance" element={<ProtectedRoute permission="attendance"><Attendance /></ProtectedRoute>} />
+                  <Route path="/leaves" element={<ProtectedRoute permission="leaves"><Leaves /></ProtectedRoute>} />
+                  <Route path="/logs" element={<ProtectedRoute permission="worksheet"><DailyLogs /></ProtectedRoute>} />
+                  <Route path="/clients" element={<ProtectedRoute permission="clients"><Clients /></ProtectedRoute>} />
+                  <Route path="/clients/:id" element={<ProtectedRoute permission="clients"><ClientDetail /></ProtectedRoute>} />
+                  <Route path="/chat" element={<ProtectedRoute permission="chat"><Chat /></ProtectedRoute>} />
+                  <Route path="/files" element={<ProtectedRoute permission="files"><Files /></ProtectedRoute>} />
+                  <Route path="/meetings" element={<ProtectedRoute permission="meetings"><Meetings /></ProtectedRoute>} />
+                  <Route path="/calendar" element={<ProtectedRoute permission="calendar"><CalendarPage /></ProtectedRoute>} />
+                  <Route path="/analytics" element={<ProtectedRoute permission="analytics"><Analytics /></ProtectedRoute>} />
+                  <Route path="/settings" element={<ProtectedRoute permission="settings"><Settings /></ProtectedRoute>} />
+                  <Route path="*" element={<NotFound />} />
+                  </Routes>
+                  </Suspense>
+                </ErrorBoundary>
               </CallProvider>
             </LiveCallProvider>
           </AuthProvider>

@@ -1,4 +1,4 @@
-﻿import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { Tables } from "@/lib/db-types";
 import { resolveFallbackPermissions } from "@/lib/permissions";
 
@@ -92,6 +92,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
   }, []);
 
+  const rolesRef = React.useRef<string[]>(roles);
+  rolesRef.current = roles;
+
   const applyAuth = useCallback((token: string, backendUser: { id: string; email: string; full_name?: string | null; emp_no?: string | null; job_title?: string | null; department?: string | null; designation?: string | null; employment_type?: string | null; join_date?: string | null; phone?: string | null; avatar_url?: string | null; manager_id?: string | null }, backendRoles: string[]) => {
     const mockUser: MockAuthUser = { id: backendUser.id, email: backendUser.email, user_metadata: { full_name: backendUser.full_name || undefined } };
     const mockSession: MockAuthSession = {
@@ -136,12 +139,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     // No effective from backend (down/empty): keep current permissions if they are meaningful,
     // otherwise fallback using correct roles (override or current state). Avoid stale [] fallback.
-    const rolesToUse = rolesOverride ?? roles;
+    const rolesToUse = rolesOverride ?? rolesRef.current;
     if (rolesToUse.length > 0) {
       setPermissions(resolveFallbackPermissions(rolesToUse));
     }
-    // else: keep existing permissions — don't downgrade to employee on transient failure
-  }, [roles]);
+  }, []);
 
   const fetchMe = async (token: string) => {
     const res = await fetch(`${API}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
@@ -219,7 +221,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     init();
     return () => { cancelled = true; };
-  }, [applyAuth, refreshPermissions]);
+  }, []);
 
   // After a successful sign-in/up, permissions are already set via applyAuth.
   // No implicit refresh on every user object change — that was causing a stale

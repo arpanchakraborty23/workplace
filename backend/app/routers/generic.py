@@ -2,6 +2,7 @@
 Provides PostgREST-like query params for the frontend adapter.
 """
 
+from datetime import datetime
 import json
 import logging
 import sys
@@ -363,6 +364,7 @@ async def generic_insert(
             "tasks": {"created_by": user["user_id"]},
             "daily_logs": {"user_id": user["user_id"]},
             "attendance": {"user_id": user["user_id"]},
+            "company_settings": {"user_id": user["user_id"]},
         }
         for k, v in auto_fields.get(table, {}).items():
             if k not in clean or not clean[k]:
@@ -377,6 +379,24 @@ async def generic_insert(
                     status_code=403, detail="Employees can only assign tasks to themselves"
                 )
             clean["user_id"] = user.get("user_id")
+
+        # Attendance guard: reject multiple check-ins on the same day
+        if table == "attendance":
+            uid = clean.get("user_id") or user.get("user_id")
+            wdate = clean.get("work_date")
+            if uid and wdate:
+                existing_att = (
+                    await db.execute(
+                        select(Attendance).where(
+                            Attendance.user_id == uid, Attendance.work_date == wdate
+                        )
+                    )
+                ).scalars().first()
+                if existing_att:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="You have already checked in for today. Multiple check-ins are not allowed.",
+                    )
         obj = model(**clean)
         db.add(obj)
         await db.flush()
@@ -459,6 +479,60 @@ async def generic_update(
         # Don't let client override server-managed timestamps
         clean.pop("created_at", None)
         clean.pop("updated_at", None)
+
+        # Attendance guards: prevent unauthorized modifications and detect early leave
+        if table == "attendance":
+            for obj in rows:
+                if not is_manager:
+                    # Non-managers can only update their own record
+                    if getattr(obj, "user_id", None) != user.get("user_id"):
+                        raise HTTPException(
+                            status_code=403, detail="Forbidden: cannot modify another employee's attendance"
+                        )
+                    # Disallow modifying check_in, work_date, or user_id once recorded
+                    clean.pop("check_in", None)
+                    clean.pop("work_date", None)
+                    clean.pop("user_id", None)
+                    # If check_out is already recorded, disallow second check-out / modification
+                    if obj.check_out and "check_out" in clean:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Check-out has already been recorded for today. Second check-out or modification is not allowed.",
+                        )
+
+                # Early leave evaluation when check_out is being recorded
+                if "check_out" in clean and clean["check_out"]:
+                    co_val = str(clean["check_out"])
+                    try:
+                        cs_row = (await db.execute(select(CompanySettings).limit(1))).scalars().first()
+                        end_cutoff = getattr(cs_row, "work_end_time", "18:30") if cs_row else "18:30"
+                        req_hrs = getattr(cs_row, "required_hours", 8.0) if cs_row else 8.0
+
+                        time_part = co_val.split("T")[1][:5] if "T" in co_val else ""
+                        ci_time = getattr(obj, "check_in", None)
+                        total_hrs = 0.0
+                        if ci_time:
+                            ci_dt = datetime.fromisoformat(str(ci_time).replace("+05:30", "").replace("Z", ""))
+                            co_dt = datetime.fromisoformat(co_val.replace("+05:30", "").replace("Z", ""))
+                            total_hrs = (co_dt - ci_dt).total_seconds() / 3600.0
+
+                        is_early = False
+                        if time_part and time_part < end_cutoff:
+                            is_early = True
+                        elif total_hrs > 0 and total_hrs < req_hrs:
+                            is_early = True
+
+                        if is_early and getattr(obj, "status", "") != "half-day":
+                            clean["status"] = "early_leave"
+                            note_text = f"Early leave (checked out at {time_part})"
+                            cur_notes = getattr(obj, "notes", "") or ""
+                            if not cur_notes.strip():
+                                clean["notes"] = note_text
+                            elif "Early leave" not in cur_notes:
+                                clean["notes"] = f"{cur_notes} • {note_text}"
+                    except Exception as ele:
+                        logger.warning(f"early leave check error: {ele}")
+
         for obj in rows:
             for k, v in clean.items():
                 setattr(obj, k, v)

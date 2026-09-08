@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAttendance } from "@/hooks/use-attendance";
@@ -18,7 +18,24 @@ function authHeaders(): Record<string, string> {
 }
 
 const statusTone = (s: string): "success" | "warning" | "destructive" | "info" | "muted" =>
-  s === "present" ? "success" : s === "late" ? "warning" : s === "absent" ? "destructive" : s === "half-day" ? "info" : "muted";
+  s === "present"
+    ? "success"
+    : s === "late"
+    ? "warning"
+    : s === "early_leave" || s === "early-leave"
+    ? "warning"
+    : s === "absent"
+    ? "destructive"
+    : s === "half-day"
+    ? "info"
+    : "muted";
+
+const statusLabel = (s: string): string =>
+  s === "early_leave" || s === "early-leave"
+    ? "Early Leave"
+    : s === "half-day"
+    ? "Half Day"
+    : s.charAt(0).toUpperCase() + s.slice(1);
 
 const hours = (r: Row) =>
   r.check_in && r.check_out
@@ -65,9 +82,10 @@ export default function Attendance() {
   const stats = useMemo(() => {
     const present = rows.filter((r) => r.status === "present").length;
     const late = rows.filter((r) => r.status === "late").length;
+    const early = rows.filter((r) => r.status === "early_leave" || r.status === "early-leave").length;
     const wfh = rows.filter((r) => r.work_mode === "remote").length;
     const total = rows.reduce((s, r) => s + hours(r), 0);
-    return { present, late, wfh, total };
+    return { present, late, early, wfh, total };
   }, [rows]);
 
   const exportCsv = () => {
@@ -102,15 +120,18 @@ export default function Attendance() {
             </>
           ) : !today.check_out ? (
             <Button size="sm" variant="outline" className="h-7 text-[12px] gap-1.5" onClick={checkOut}><LogOut className="h-3.5 w-3.5" /> Check out</Button>
+          ) : today.status === "early_leave" || today.status === "early-leave" ? (
+            <Chip tone="warning">Early leave • Done</Chip>
           ) : (
             <Chip tone="success">Day complete</Chip>
           )}
         </div>
       }
     >
-      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         <StatCard label="Present days" value={stats.present} icon={CalendarCheck} tone="success" />
         <StatCard label="Late arrivals" value={stats.late} icon={Clock} tone="warning" />
+        <StatCard label="Early leaves" value={stats.early} icon={Clock} tone="warning" />
         <StatCard label="Remote days" value={stats.wfh} icon={HomeIcon} tone="info" />
         <StatCard label="Total hours" value={stats.total.toFixed(1)} icon={Clock} />
       </div>
@@ -173,7 +194,7 @@ export default function Attendance() {
                     </td>
                     <td>{hours(r) ? hours(r).toFixed(1) : "—"}</td>
                     <td className="capitalize text-muted-foreground">{r.work_mode}</td>
-                    <td><Chip tone={statusTone(r.status)}>{r.status}</Chip></td>
+                    <td><Chip tone={statusTone(r.status)}>{statusLabel(r.status)}</Chip></td>
                   </tr>
                 );})}
               </tbody>

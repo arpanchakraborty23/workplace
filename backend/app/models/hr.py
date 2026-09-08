@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.ist import now_ist
@@ -10,6 +10,9 @@ from app.db.base import Base
 
 class Attendance(Base):
     __tablename__ = "attendance"
+    __table_args__ = (
+        UniqueConstraint("user_id", "work_date", name="uq_attendance_user_work_date"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(String, index=True)
     work_date: Mapped[str] = mapped_column(String, index=True)
@@ -63,7 +66,7 @@ class LeaveRequest(Base):
 class CompanySettings(Base):
     __tablename__ = "company_settings"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_id: Mapped[str] = mapped_column(String)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     company_name: Mapped[str] = mapped_column(String, default="")
     company_size: Mapped[str | None] = mapped_column(String, nullable=True)
     company_logo_url: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -71,6 +74,11 @@ class CompanySettings(Base):
     industry: Mapped[str | None] = mapped_column(String, nullable=True)
     address: Mapped[str | None] = mapped_column(String, nullable=True)
     phone: Mapped[str | None] = mapped_column(String, nullable=True)
+    work_start_time: Mapped[str] = mapped_column(String, default="09:30")
+    work_end_time: Mapped[str] = mapped_column(String, default="18:30")
+    late_threshold: Mapped[str] = mapped_column(String, default="10:00")
+    required_hours: Mapped[float] = mapped_column(Float, default=8.0)
+    auto_checkout_time: Mapped[str] = mapped_column(String, default="21:00")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 

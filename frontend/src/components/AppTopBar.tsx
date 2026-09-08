@@ -23,7 +23,7 @@ import {
   BreadcrumbSeparator,
   BreadcrumbPage,
 } from "@/components/ui/breadcrumb";
-import { Search, Video, Bell, LogOut } from "lucide-react";
+import { Search, Video, Bell, LogOut, X } from "lucide-react";
 import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useNotificationSound } from "@/hooks/use-notification-sound";
 
@@ -58,10 +58,23 @@ export function AppTopBar() {
   const [query, setQuery] = useState("");
   const [notifs, setNotifs] = useState<typeof FALLBACK_NOTIFICATIONS>(FALLBACK_NOTIFICATIONS);
   const ref = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const unread = notifs.filter((n) => n.unread).length;
   const { play: playNotifSound } = useNotificationSound();
 
   const visibleGroups = useMemo(() => filterNavGroups(navGroups, permissions), [permissions]);
+
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        inputRef.current?.focus();
+        setFocus(true);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, []);
 
   const results = useMemo(
     () =>
@@ -146,19 +159,42 @@ export function AppTopBar() {
         </Breadcrumb>
       </div>
 
-      <div className={cn("flex items-center gap-2", focus ? "w-full justify-between" : "ml-auto")}>
+      <div className="flex items-center gap-2 ml-auto">
         {/* Search */}
         <div ref={ref} className="relative flex items-center">
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <Input
-            placeholder="Search pages…"
-            className="w-40 md:w-56 pl-8 h-8 text-[12px]"
+            ref={inputRef}
+            type="search"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Search pages… (Ctrl+K)"
+            className="w-44 sm:w-60 md:w-64 pl-8 pr-7 h-8 text-[12px] bg-muted/30 focus:bg-background transition-colors"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onFocus={() => setFocus(true)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setFocus(false);
+                inputRef.current?.blur();
+              }
+            }}
           />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("");
+                inputRef.current?.focus();
+              }}
+              className="absolute right-2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
           {focus && (
-            <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+            <div className="absolute right-0 top-[calc(100%+6px)] z-50 w-72 sm:w-80 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
               <ScrollArea className="max-h-[320px]">
                 {results.length === 0 && <p className="text-[12px] text-muted-foreground py-4 text-center">No matches.</p>}
                 {results.map((r) => (

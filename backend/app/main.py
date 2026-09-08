@@ -34,6 +34,11 @@ from app.routers import (
     user_settings,
 )
 from app.services.redis import close_redis, init_redis
+from sqlalchemy import func as _func
+from sqlalchemy import select as _select
+from app.models.hr import CompanySettings as _CompanySettings
+from sqlalchemy import func as _func
+from app.models.hr import LeaveType
 
 logging.basicConfig(
     level=logging.INFO,
@@ -46,10 +51,6 @@ logger = logging.getLogger("markom")
 async def seed_default_data() -> None:
     """Seed small defaults without delaying the HTTP server becoming ready."""
     try:
-        from sqlalchemy import func as _func
-        from sqlalchemy import select as _select
-
-        from app.models.hr import LeaveType
 
         async with async_session() as s:
             n = (await s.execute(_select(_func.count()).select_from(LeaveType))).scalar() or 0
@@ -88,8 +89,24 @@ async def seed_default_data() -> None:
                     len(_ROLES),
                     len(_PAGE_KEYS),
                 )
+
+        async with async_session() as s:
+            n = (await s.execute(_select(_func.count()).select_from(_CompanySettings))).scalar() or 0
+            if n == 0:
+                s.add(
+                    _CompanySettings(
+                        company_name="MarKom Workplace",
+                        work_start_time="09:30",
+                        work_end_time="18:30",
+                        late_threshold="10:00",
+                        required_hours=8.0,
+                        auto_checkout_time="21:00",
+                    )
+                )
+                await s.commit()
+                logger.info("background: seeded default company_settings with working hours")
     except Exception:
-        logger.warning("background: role_permissions seed skipped", exc_info=True)
+        logger.warning("background: company_settings seed skipped", exc_info=True)
 
 
 @asynccontextmanager
@@ -129,6 +146,51 @@ async def lifespan(app: FastAPI):
                 await conn.execute(
                     text(
                         "ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS ringtone_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+                    )
+                )
+                # Physical constraint preventing multiple check-ins per employee per date
+                try:
+                    await conn.execute(
+                        text(
+                            "DELETE FROM attendance a USING attendance b WHERE a.user_id = b.user_id AND a.work_date = b.work_date AND a.id != b.id AND (a.check_in > b.check_in OR (a.check_in = b.check_in AND a.id > b.id))"
+                        )
+                    )
+                    await conn.execute(
+                        text(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_user_work_date ON attendance (user_id, work_date)"
+                        )
+                    )
+                except Exception as ex:
+                    logger.warning(f"startup: attendance unique index check skipped: {ex}")
+                # Working hours & attendance schedule columns
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS work_start_time VARCHAR NOT NULL DEFAULT '09:30'"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS work_end_time VARCHAR NOT NULL DEFAULT '18:30'"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS late_threshold VARCHAR NOT NULL DEFAULT '10:00'"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS required_hours FLOAT NOT NULL DEFAULT 8.0"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS auto_checkout_time VARCHAR NOT NULL DEFAULT '21:00'"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ALTER COLUMN user_id DROP NOT NULL"
                     )
                 )
             logger.info("startup: database initialization completed")
@@ -290,9 +352,6 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(status_code=422, content={"detail": exc.errors()}, headers=headers)
 
 
-@app.get("/health")
-async def health():
-    return {"status": "ok"}
 
 
 @app.get("/api/health")

@@ -24,10 +24,10 @@ engine = create_async_engine(
     _normalized,
     echo=False,
     pool_pre_ping=True,
-    pool_size=5,
-    max_overflow=5,
-    pool_timeout=10,
-    pool_recycle=300,
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
+    pool_timeout=settings.db_pool_timeout,
+    pool_recycle=settings.db_pool_recycle,
 )
 
 async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -35,4 +35,10 @@ async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncS
 
 async def get_db():
     async with async_session() as session:
-        yield session
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+        finally:
+            await session.close()
