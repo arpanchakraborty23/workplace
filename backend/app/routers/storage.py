@@ -39,15 +39,25 @@ def _get_gcs_bucket(bucket_key: str):
     bucket_name = BUCKET_MAP.get(bucket_key)
     if not bucket_name:
         raise HTTPException(status_code=404, detail=f"Unknown bucket {bucket_key}")
-    # Fast local fallback: if no credentials and no project, skip GCS client creation (slow)
+
     credentials_path = settings.google_application_credentials or os.getenv(
         "GOOGLE_APPLICATION_CREDENTIALS", ""
     )
+    if credentials_path and not Path(credentials_path).is_file():
+        alt_p = Path(__file__).resolve().parents[2] / credentials_path
+        if alt_p.is_file():
+            credentials_path = str(alt_p)
+
     has_creds = bool(credentials_path and Path(credentials_path).is_file())
+    if not has_creds and "GOOGLE_APPLICATION_CREDENTIALS" in os.environ:
+        # Clean invalid env var so Google Cloud client libraries can use ADC (e.g. on Cloud Run)
+        del os.environ["GOOGLE_APPLICATION_CREDENTIALS"]
+
     has_project = bool(settings.gcp_project_id)
     if not has_creds and not has_project and not os.getenv("K_SERVICE"):
         LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
         return LOCAL_FALLBACK, bucket_name, "local"
+
     # Cached client per bucket
     cache_key = bucket_name
     if cache_key in _gcs_client_cache:
@@ -67,15 +77,9 @@ def _get_gcs_bucket(bucket_key: str):
         _gcs_client_cache[cache_key] = bucket
         return bucket, bucket_name, "gcs"
     except Exception as exc:
-        if os.getenv("K_SERVICE"):
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "Cloud Storage is unavailable. Verify GCP_BUCKET_FILES and that "
-                    "the Cloud Run service account has storage.objectAdmin permission. "
-                    f"Cause: {exc}"
-                ),
-            ) from exc
+        import logging
+
+        logging.warning("GCS client initialization failed: %s. Falling back to local.", exc)
         LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
         return LOCAL_FALLBACK, bucket_name, "local"
 
@@ -152,13 +156,17 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
     except Exception:
         pass
     backend, _bucket_name, mode = _get_gcs_bucket(bucket)
+    prefix = _prefix(bucket)
+    full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
     if mode == "gcs":
         from datetime import timedelta
 
         from google.cloud import storage  # noqa
 
-        blob = backend.blob(path)
+        blob = backend.blob(full_path)
         try:
+            if not blob.exists() and backend.blob(path).exists():
+                blob = backend.blob(path)
             # expires is seconds from now — must be timedelta, int is treated as absolute timestamp (1970)
             url = blob.generate_signed_url(expiration=timedelta(seconds=expires), method="GET")
             result = {"signedUrl": url, "publicUrl": url}
@@ -182,7 +190,6 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
             return result
     else:
         # Local fallback: ensure prefix so DB paths without prefix still resolve (fix for old records)
-        prefix = _prefix(bucket)
         normalized = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
         result = {"signedUrl": f"/media/{normalized}", "publicUrl": f"/media/{normalized}"}
         try:
@@ -194,7 +201,11 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
 
 @router.get("/{bucket}/content")
 async def get_content(
-    bucket: str, path: str, as_text: bool = False, user=Depends(get_current_user)
+    bucket: str,
+    path: str,
+    as_text: bool = False,
+    token: str | None = Query(None),
+    user=Depends(get_current_user),
 ):
     """Proxy file content to avoid CORS issues with GCS signed URLs."""
     backend, _, mode = _get_gcs_bucket(bucket)
@@ -203,29 +214,45 @@ async def get_content(
     if mode == "gcs":
         blob = backend.blob(full_path)
         if not blob.exists():
-            raise HTTPException(status_code=404, detail="File not found")
+            alt_blob = backend.blob(path)
+            if alt_blob.exists():
+                blob = alt_blob
+                full_path = path
+            else:
+                raise HTTPException(status_code=404, detail="File not found")
         data = blob.download_as_bytes()
     else:
         p = Path(backend) / full_path
         if not p.exists():
-            raise HTTPException(status_code=404, detail="File not found")
+            p2 = Path(backend) / path
+            if p2.exists():
+                p = p2
+                full_path = path
+            else:
+                raise HTTPException(status_code=404, detail="File not found")
         data = p.read_bytes()
     if as_text:
         return Response(content=data, media_type="text/plain; charset=utf-8")
-    # Guess mime for proper preview of images / pdf / video / docx
+    # Guess mime for proper preview of images / pdf / video / docx / xlsx / pptx
     mt = mimetypes.guess_type(full_path)[0] or mimetypes.guess_type(path)[0]
-    # fallback for common office types that mimetypes may miss
     if not mt:
         low = full_path.lower()
         if low.endswith(".docx"):
             mt = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         elif low.endswith(".xlsx"):
             mt = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        elif low.endswith(".pptx"):
+            mt = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         elif low.endswith(".pdf"):
             mt = "application/pdf"
+        elif low.endswith((".mp4", ".m4v")):
+            mt = "video/mp4"
+        elif low.endswith(".webm"):
+            mt = "video/webm"
+        elif low.endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif")):
+            mt = f"image/{low.split('.')[-1].replace('jpg', 'jpeg')}"
         else:
             mt = "application/octet-stream"
-    # inline display for images/pdf/video, attachment fallback for others handled by frontend download
     headers = {"Content-Disposition": f'inline; filename="{Path(full_path).name}"'}
     return Response(content=data, media_type=mt, headers=headers)
 

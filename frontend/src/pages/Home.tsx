@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, buildQuery, getToken } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
+import { FilePreview } from "@/components/FilePreview";
 import { useAttendance } from "@/hooks/use-attendance";
 import { useDirectory, todayISO, fmtTime, TASK_STATUS_LABELS } from "@/hooks/use-workplace";
 import { PageShell, StatCard, KpiStrip, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
@@ -35,6 +36,8 @@ export default function Home() {
   const { nameOf, people } = useDirectory();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [previewRecording, setPreviewRecording] = useState<{ file_path: string; file_name?: string; mime_type?: string } | null>(null);
+  const [recordingOpen, setRecordingOpen] = useState(false);
 
   const { data: tasks = [] } = useQuery<Tables<"tasks">[]>({
     queryKey: ["tasks", "home"],
@@ -275,7 +278,21 @@ export default function Home() {
                   {processing ? (
                     <Chip tone="warning">processing…</Chip>
                   ) : (
-                    <Button size="sm" variant="outline" className="h-6 text-[10px]" onClick={() => window.open(mt.recording_url, "_blank")}>Play</Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 text-[10px]"
+                      onClick={() => {
+                        setPreviewRecording({
+                          file_path: mt.recording_url,
+                          file_name: `${mt.title || "Meeting Recording"}.mp4`,
+                          mime_type: "video/mp4",
+                        });
+                        setRecordingOpen(true);
+                      }}
+                    >
+                      Play
+                    </Button>
                   )}
                 </div>
               );
@@ -416,6 +433,8 @@ export default function Home() {
           )}
         </SectionCard>
       </div>
+
+      <FilePreview file={previewRecording as any} open={recordingOpen} onOpenChange={setRecordingOpen} />
     </PageShell>
   );
 }

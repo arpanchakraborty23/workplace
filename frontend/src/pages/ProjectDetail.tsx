@@ -22,10 +22,11 @@ import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/Tas
 import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { AvatarStack } from "@/components/tasks/primitives";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
-import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye, FileText, Trash2 } from "lucide-react";
+import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye, FileText, Trash2, Pencil } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
+import { RenameFileDialog } from "@/components/RenameFileDialog";
 
 const SEVERITY_LABELS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
 const SEVERITY_TONES: Record<string, "muted" | "warning" | "destructive" | "info"> = { low: "muted", medium: "warning", high: "destructive", critical: "destructive" };
@@ -127,6 +128,8 @@ export default function ProjectDetail() {
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<Tables<"workplace_files"> | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [renameFile, setRenameFile] = useState<Tables<"workplace_files"> | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [taskForm, setTaskForm] = useState<TaskFormState>({
     title: "", priority: "medium", status: "todo", task_type: "engineering", assigned_to: "none",
   });
@@ -353,12 +356,18 @@ export default function ProjectDetail() {
     }
   };
 
-  function docIcon(mime: string) {
-    if (mime?.startsWith("image")) return "🖼";
-    if (mime?.includes("pdf")) return "🖼";
-    if (mime?.includes("spreadsheet") || mime?.includes("excel")) return "📊";
-    if (mime?.includes("word") || mime?.includes("msword")) return "📝";
-    if (mime?.includes("zip") || mime?.includes("compress")) return "🗎";
+  function docIcon(mime: string, name?: string) {
+    const m = (mime || "").toLowerCase();
+    const n = (name || "").toLowerCase();
+    if (m.startsWith("image") || n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".webp") || n.endsWith(".svg")) return "🖼️";
+    if (m.includes("pdf") || n.endsWith(".pdf")) return "📕";
+    if (m.includes("spreadsheet") || m.includes("excel") || n.endsWith(".xlsx") || n.endsWith(".xls") || n.endsWith(".csv")) return "📊";
+    if (m.includes("presentation") || m.includes("powerpoint") || n.endsWith(".pptx") || n.endsWith(".ppt")) return "📽️";
+    if (m.includes("word") || m.includes("msword") || n.endsWith(".docx") || n.endsWith(".doc")) return "📝";
+    if (m.startsWith("video") || n.endsWith(".mp4") || n.endsWith(".webm") || n.endsWith(".mov")) return "🎥";
+    if (m.startsWith("audio") || n.endsWith(".mp3") || n.endsWith(".wav")) return "🎵";
+    if (m.includes("markdown") || n.endsWith(".md")) return "📄";
+    if (m.includes("zip") || m.includes("compress")) return "🗎";
     return "📁";
   }
 
@@ -800,7 +809,24 @@ export default function ProjectDetail() {
                           <div className="truncate text-[12px]">{f.file_name}</div>
                           <div className="text-[10px] text-muted-foreground">v{f.version} · {(f.file_size / 1024).toFixed(0)} KB</div>
                         </div>
-                        <button onClick={() => openPreview(f)} className="text-muted-foreground hover:text-primary" title="View in app"><Eye className="h-3.5 w-3.5" /></button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {(user?.id === f.uploaded_by || isAdmin || isManager) && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRenameFile(f);
+                                setRenameOpen(true);
+                              }}
+                              className="text-muted-foreground hover:text-primary p-0.5"
+                              title="Rename file"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          )}
+                          <button onClick={() => openPreview(f)} className="text-muted-foreground hover:text-primary" title="View in app">
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -921,7 +947,7 @@ export default function ProjectDetail() {
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-[14px]">{docIcon(f.mime_type || "")}</span>
+                      <span className="text-[14px]">{docIcon(f.mime_type || "", f.file_name)}</span>
                       <span className="truncate text-[12px] font-medium">{f.file_name}</span>
                       {f.visibility === "project" && <span className="text-[10px] text-muted-foreground">shared</span>}
                     </div>
@@ -937,6 +963,19 @@ export default function ProjectDetail() {
                         title="Share with project"
                       >Share</button>
                     )}
+                    {(user?.id === f.uploaded_by || isAdmin || isManager) && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRenameFile(f);
+                          setRenameOpen(true);
+                        }}
+                        className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-muted"
+                        title="Rename document"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   </div>
                 </div>
@@ -946,6 +985,15 @@ export default function ProjectDetail() {
         </TabsContent>
         </Tabs>
       <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
+      <RenameFileDialog
+        file={renameFile}
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        onRenamed={() => {
+          invalidateProjectData();
+          queryClient.invalidateQueries({ queryKey: ["workplace_files"] });
+        }}
+      />
     </PageShell>
   );
 }

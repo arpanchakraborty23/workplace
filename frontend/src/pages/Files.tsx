@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery, openSignedFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -7,12 +7,13 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Eye, Upload, Search, Trash2, FileText, Loader2, X, CloudUpload,
-  Image, FileCode, FileSpreadsheet, File, Share2, Video,
+  Image, FileCode, FileSpreadsheet, File, Share2, Video, Pencil,
 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
 import { ShareFileDialog } from "@/components/ShareFileDialog";
+import { RenameFileDialog } from "@/components/RenameFileDialog";
 
 type FileRow = Tables<"workplace_files">;
 type StagedFile = { id: number; file: File };
@@ -82,6 +83,8 @@ export default function Files() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [shareFile, setShareFile] = useState<FileRow | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [renameFile, setRenameFile] = useState<FileRow | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
 
   const { data: files = [], refetch } = useQuery<FileRow[]>({
     queryKey: ["workplace_files", user?.id],
@@ -293,6 +296,9 @@ export default function Files() {
                   <button onClick={() => { setPreviewFile(f); setPreviewOpen(true); }} className="text-muted-foreground hover:text-primary" title="Preview">
                     <Eye className="h-3.5 w-3.5" />
                   </button>
+                  <button onClick={() => { setRenameFile(f); setRenameOpen(true); }} className="text-muted-foreground hover:text-primary" title="Rename">
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                   <button onClick={() => { setShareFile(f); setShareOpen(true); }} className="text-muted-foreground hover:text-primary" title="Share to project or chat">
                     <Share2 className="h-3.5 w-3.5" />
                   </button>
@@ -310,6 +316,14 @@ export default function Files() {
 
       <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
       <ShareFileDialog file={shareFile} open={shareOpen} onOpenChange={setShareOpen} />
+      <RenameFileDialog
+        file={renameFile}
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        onRenamed={() => {
+          queryClient.invalidateQueries({ queryKey: ["workplace_files"] });
+        }}
+      />
     </PageShell>
   );
 }

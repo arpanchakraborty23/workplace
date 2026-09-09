@@ -27,10 +27,51 @@ export function useSSE() {
       };
       es.onmessage = (ev: MessageEvent) => {
         try {
+          interface ChatItem {
+            id: string;
+            channel_id?: string;
+            content?: string;
+            sender_id?: string;
+            created_at?: string;
+            _source?: "stream" | "db";
+            _status?: "pending" | "committed";
+            [key: string]: unknown;
+          }
+
           const msg = JSON.parse(ev.data) as {
             type?: string;
             table?: string;
+            op?: string;
+            id?: string;
+            data?: {
+              channel_id?: string;
+              id?: string;
+              status?: string;
+              message?: ChatItem;
+            };
           };
+          if (msg.table === "messages") {
+            const channelId = msg.data?.channel_id;
+            if (channelId) {
+              if (msg.op === "pending" && msg.data?.message) {
+                // Instantly inject pending stream message into TanStack cache
+                queryClient.setQueryData<ChatItem[]>(["messages", channelId], (old = []) => {
+                  const exists = old.some((m) => m.id === msg.data?.message?.id);
+                  if (exists) {
+                    return old.map((m) => (m.id === msg.data?.message?.id ? { ...m, ...msg.data?.message } : m));
+                  }
+                  return [...old, { ...msg.data.message, _source: "stream", _status: "pending" }];
+                });
+                return;
+              } else if (msg.op === "db_committed") {
+                // Update status from "stream" to "db"
+                queryClient.setQueryData<ChatItem[]>(["messages", channelId], (old = []) => {
+                  return old.map((m) => (m.id === msg.id ? { ...m, _source: "db", _status: "committed" } : m));
+                });
+                return;
+              }
+            }
+          }
           if (msg.table) {
             queryClient.invalidateQueries({ queryKey: [msg.table], exact: false });
           }

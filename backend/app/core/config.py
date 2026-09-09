@@ -10,9 +10,20 @@ try:
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
             import os
 
-            os.environ.setdefault(k.strip(), v.strip())
+            if k == "GOOGLE_APPLICATION_CREDENTIALS":
+                creds_p = (Path(_ENV_FILE).parent / v).resolve()
+                if creds_p.is_file():
+                    os.environ[k] = str(creds_p)
+                elif Path(v).is_file():
+                    os.environ[k] = str(Path(v).resolve())
+                # If the credentials file doesn't exist, don't set it so ADC can work cleanly
+                continue
+
+            os.environ.setdefault(k, v)
 except FileNotFoundError:
     pass
 
@@ -24,7 +35,7 @@ class Settings(BaseSettings):
     gcp_project_id: str = ""
     gcp_bucket_avatars: str = "markom-workplace"
     gcp_bucket_files: str = "markom-workplace"
-    google_application_credentials: str = "./gcp-key.json"
+    google_application_credentials: str = ""
     cors_origins: str = "http://localhost:8080,http://localhost:8081"
     livekit_url: str = ""
     livekit_api_key: str = ""

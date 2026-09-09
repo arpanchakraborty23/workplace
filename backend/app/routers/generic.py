@@ -297,6 +297,8 @@ async def generic_list(
                 or_(
                     model.type.in_(["company", "policy"]),
                     model.id.in_(allowed_ids),
+                    model.id.like(f"dm:{uid}:%"),
+                    model.id.like(f"dm:%:{uid}"),
                 )
             )
         elif table == "channel_members":
@@ -388,6 +390,32 @@ async def generic_list(
                 stmt = stmt.offset(max(int(offset), 0))
             except (TypeError, ValueError):
                 pass
+
+        if table == "messages":
+            res = await db.execute(stmt)
+            rows = res.scalars().all()
+            db_msgs: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for row in rows:
+                serialized = _serialize_row(row, model)
+                serialized["_source"] = "db"
+                serialized["_status"] = "committed"
+                db_msgs.append(serialized)
+                seen_ids.add(str(serialized.get("id", "")))
+
+            # Fetch pending in-flight messages from Redis Stream buffer
+            cid = q.get("eq__channel_id") or q.get("channel_id")
+            if cid:
+                from app.services.chat_stream import get_pending_messages
+
+                pending = await get_pending_messages(str(cid))
+                for pmsg in pending:
+                    pid = str(pmsg.get("id", ""))
+                    if pid and pid not in seen_ids:
+                        db_msgs.append(pmsg)
+                        seen_ids.add(pid)
+
+            return db_msgs
 
         cached = await cache.get(cache_key)
         if cached is not None:
@@ -497,6 +525,36 @@ async def generic_insert(
                         detail="You have already checked in for today. Multiple check-ins are not allowed.",
                     )
 
+        # Idempotent Channel Creation: if channel already exists, don't crash with unique violation!
+        if table == "channels" and clean.get("id"):
+            existing_ch = (
+                await db.execute(select(Channel).where(Channel.id == clean["id"]))
+            ).scalar_one_or_none()
+            if existing_ch:
+                # If it's a DM, ensure both users are in channel_members
+                if existing_ch.type == "dm" and clean["id"].startswith("dm:"):
+                    parts = clean["id"].replace("dm:", "").split(":")
+                    for part_uid in parts:
+                        if part_uid:
+                            m_exists = await db.scalar(
+                                select(ChannelMember.id).where(
+                                    ChannelMember.channel_id == existing_ch.id,
+                                    ChannelMember.user_id == part_uid,
+                                )
+                            )
+                            if not m_exists:
+                                import uuid as _m_uuid
+
+                                db.add(
+                                    ChannelMember(
+                                        id=str(_m_uuid.uuid4()),
+                                        channel_id=existing_ch.id,
+                                        user_id=part_uid,
+                                    )
+                                )
+                    await db.commit()
+                return {"data": _serialize_row(existing_ch, Channel), "existing": True}
+
         # ── Redis Stream write-behind: check connection first, enqueue if available ──
         # Gives <30ms 202 for bursty inserts; worker does DB + broadcast + invalidate.
         # Falls back to direct DB if Redis unavailable or table not queued.
@@ -525,6 +583,27 @@ async def generic_insert(
                     _aio.create_task(cache.set(f"queued:{clean.get('id')}", queued_row, ttl=10))
                 except Exception:
                     pass
+
+                # Chat real-time buffer: store in Redis with 120s TTL and broadcast immediately (<15ms)
+                if table == "messages" and clean.get("channel_id"):
+                    from app.core.ist import now_ist
+                    from app.services.chat_stream import add_pending_message
+
+                    msg_preview = {**clean}
+                    if "created_at" not in msg_preview:
+                        msg_preview["created_at"] = now_ist().isoformat()
+                    await add_pending_message(clean["channel_id"], msg_preview, ttl=120)
+                    await event_bus.broadcast(
+                        "messages",
+                        "pending",
+                        clean["id"],
+                        {
+                            "channel_id": clean["channel_id"],
+                            "message": msg_preview,
+                            "status": "stream",
+                        },
+                    )
+
                 ok, entry_id = await enqueue_write(
                     table,
                     "insert",

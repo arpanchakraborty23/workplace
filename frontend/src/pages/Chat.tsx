@@ -19,14 +19,17 @@ import {
   Hash, Phone, Send, Loader2, ScrollText, FileText,
   Paperclip, Palette, X, Upload, Check, Sparkles,
   Users, Plus, Trash2, ShieldCheck, FileDown, CloudUpload,
-  Star, PanelLeftClose, PanelLeft,
+  Star, PanelLeftClose, PanelLeft, Clock,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import type { Tables } from "@/lib/db-types";
 
 type Channel = Tables<"channels">;
-type Message = Tables<"messages">;
+type Message = Tables<"messages"> & {
+  _source?: "stream" | "db";
+  _status?: "pending" | "committed";
+};
 type Policy = Tables<"policies">;
 
 const WALLPAPERS = [
@@ -232,21 +235,55 @@ export default function Chat() {
   const openPolicy = (id: string) => { setActiveId(null); setActivePolicyId(id); };
 
   const getOrCreateDm = async (peerId: string, peerName: string): Promise<Channel> => {
+    if (!selfId || !peerId) {
+      throw new Error("Invalid user ID for direct message");
+    }
     const dmId = `dm:${[selfId, peerId].sort().join(":")}`;
-    const existing = await apiList<Channel>("channels", buildQuery({ eq__id: dmId }), true);
-    if (existing) return existing;
+
+    // 1. Check in-memory channels state first
+    const inMem = channels.find((c) => c.id === dmId);
+    if (inMem) return inMem;
+
+    // 2. Query API
+    try {
+      const existing = await apiList<Channel>("channels", buildQuery({ eq__id: dmId }), true);
+      if (existing) return existing;
+    } catch {
+      // ignore read error and proceed to ensure/heal channel
+    }
+
+    // 3. Create or heal channel
     const channel: Channel = { id: dmId, project_id: null, name: peerName, type: "dm", created_at: new Date().toISOString() };
-    await apiCreate("channels", channel);
-    await apiCreate("channel_members", { channel_id: dmId, user_id: selfId });
-    await apiCreate("channel_members", { channel_id: dmId, user_id: peerId });
+    try {
+      await apiCreate("channels", channel);
+    } catch (err) {
+      // Channel may already exist on backend — continue to ensure memberships
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn("Channel create info:", errMsg);
+    }
+
+    // 4. Ensure memberships exist
+    try {
+      await apiCreate("channel_members", { channel_id: dmId, user_id: selfId });
+    } catch { /* already member */ }
+    try {
+      await apiCreate("channel_members", { channel_id: dmId, user_id: peerId });
+    } catch { /* already member */ }
+
     queryClient.invalidateQueries({ queryKey: ["channels"], exact: false });
     return channel;
   };
 
   const openDm = async (peerId: string) => {
-    const peer = byId[peerId];
-    const channel = await getOrCreateDm(peerId, peer?.full_name || "Contact");
-    setActiveId(channel.id);
+    if (!peerId) return;
+    try {
+      const peer = byId[peerId];
+      const channel = await getOrCreateDm(peerId, peer?.full_name || "Contact");
+      setActiveId(channel.id);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to initialize conversation";
+      toast({ title: "Could not open chat", description: msg, variant: "destructive" });
+    }
   };
 
   const activeChannel = channels.find((c) => c.id === activeId);
@@ -342,16 +379,44 @@ export default function Chat() {
         : `📄 ${attachedFile.name}`;
       content = text ? `${text}\n${fileLink}` : fileLink;
     }
-    await apiCreate("messages", {
+
+    const tempId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const tempMsg: Message = {
+      id: tempId,
       channel_id: activeId,
       sender_id: selfId,
       content,
       file_id: attachedFile?.url || null,
-    });
+      created_at: new Date().toISOString(),
+      _source: "stream",
+      _status: "pending",
+    };
+
+    // Optimistically show message immediately in chat with Stream status
+    queryClient.setQueryData<Message[]>(["messages", activeId], (old = []) => [...old, tempMsg]);
+
     setDraft("");
     setAttachedFile(null);
-    queryClient.invalidateQueries({ queryKey: ["messages"], exact: false });
-    setSending(false);
+
+    try {
+      const res = await apiCreate("messages", {
+        id: tempId,
+        channel_id: activeId,
+        sender_id: selfId,
+        content,
+        file_id: attachedFile?.url || null,
+      });
+      if (res?.id && res.id !== tempId) {
+        queryClient.setQueryData<Message[]>(["messages", activeId], (old = []) =>
+          old.map((m) => (m.id === tempId ? { ...m, id: res.id, _source: res.queued ? "stream" : "db" } : m))
+        );
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Send failed";
+      toast({ title: "Failed to send message", description: errMsg, variant: "destructive" });
+    } finally {
+      setSending(false);
+    }
   };
 
   const downloadMarkdown = (title: string, content: string) => {
@@ -825,6 +890,22 @@ export default function Chat() {
                             )}
                           </div>
                         )}
+                        <div className="flex items-center justify-end gap-1.5 mt-1 text-[9px] text-white/40 select-none">
+                          {m.created_at && (
+                            <span>{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                          )}
+                          {mine && (
+                            m._source === "stream" || m._status === "pending" ? (
+                              <span className="inline-flex items-center gap-0.5 text-amber-300/90 font-medium" title="In-flight in Redis Stream buffer (until DB upload)">
+                                <Clock className="h-2.5 w-2.5 animate-spin" /> Stream
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-400/90 font-medium" title="Uploaded & committed to Database">
+                                <Check className="h-2.5 w-2.5" /> DB
+                              </span>
+                            )
+                          )}
+                        </div>
                       </div>
                       {mine && (
                         <Avatar className="h-6 w-6 shrink-0">
