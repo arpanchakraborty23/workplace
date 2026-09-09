@@ -50,6 +50,7 @@ function ChatMessageInner({ content, isMine }: ChatMessageProps) {
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw]}
+        urlTransform={(url) => url}
         components={{
           // Paragraph
           p({ children }) {

@@ -1,0 +1,72 @@
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
+  SERVICE_NAME: ${{ vars.SERVICE_NAME || 'workplace-api' }}
+
+jobs:
+  deploy:
+    name: Build & Deploy to Cloud Run
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://${{ vars.SERVICE_NAME || 'workplace-api' }}-${{ vars.GCP_PROJECT_ID }}.${{ vars.GCP_REGION || 'asia-south1' }}.run.app
+
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Auth to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for GCR
+        run: gcloud auth configure-docker --quiet
+
+      - name: Build & Push Docker image
+        run: |
+          IMAGE=gcr.io/${{ env.GCP_PROJECT_ID }}/${{ env.SERVICE_NAME }}
+          docker build -t ${IMAGE}:latest -f backend/Dockerfile backend/
+          docker push ${IMAGE}:latest
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy ${{ env.SERVICE_NAME }} \
+            --image gcr.io/${{ env.GCP_PROJECT_ID }}/${{ env.SERVICE_NAME }}:latest \
+            --region ${{ env.GCP_REGION }} \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --memory 512Mi \
+            --cpu 1 \
+            --min-instances 0 \
+            --max-instances 5 \
+            --set-env-vars "DATABASE_URL=${{ secrets.DATABASE_URL }},JWT_SECRET=${{ secrets.JWT_SECRET }},REDIS_URL=${{ secrets.REDIS_URL }},GCP_PROJECT_ID=${{ env.GCP_PROJECT_ID }},CORS_ORIGINS=${{ vars.CORS_ORIGINS || 'https://workplace.markom.co.in' }},LIVEKIT_URL=${{ secrets.LIVEKIT_URL }},LIVEKIT_API_KEY=${{ secrets.LIVEKIT_API_KEY }},LIVEKIT_API_SECRET=${{ secrets.LIVEKIT_API_SECRET }},RESEND_API_KEY=${{ secrets.RESEND_API_KEY }},RESEND_FROM_EMAIL=${{ vars.RESEND_FROM_EMAIL || 'MARKOM <info@markom.co.in>' }},APP_URL=${{ vars.APP_URL || 'https://workplace.markom.co.in' }},GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}"
+
+      - name: Verify deployment
+        run: |
+          sleep 30
+          URL="https://${{ env.SERVICE_NAME }}-${{ env.GCP_PROJECT_ID }}.${{ env.GCP_REGION }}.run.app/api/health"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" ${URL} || true)
+          if [ "$STATUS" = "200" ]; then
+            echo "✅ Deployment verified — health check passed"
+          else
+            echo "⚠️ Health check returned ${STATUS} — deployment may still be starting"
+          fi

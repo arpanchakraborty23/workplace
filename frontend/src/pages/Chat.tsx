@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiList, apiCreate, apiGet, apiUpload, buildQuery, authHeaders, openSignedFile } from "@/lib/api";
+import { apiList, apiCreate, apiGet, apiUpload, buildQuery, authHeaders, openSignedFile, getFileContentUrl } from "@/lib/api";
 import { AppLayout } from "@/components/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveCall } from "@/contexts/LiveCallContext";
@@ -19,10 +19,12 @@ import {
   Hash, Phone, Send, Loader2, ScrollText, FileText,
   Paperclip, Palette, X, Upload, Check, Sparkles,
   Users, Plus, Trash2, ShieldCheck, FileDown, CloudUpload,
-  Star, PanelLeftClose, PanelLeft, Clock,
+  Star, PanelLeftClose, PanelLeft, Clock, Eye, Download, Play, Music,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { ChatMessage } from "@/components/chat/ChatMessage";
+import { ChatInput, type ViewMode } from "@/components/chat/ChatInput";
+import { FilePreview, kindOf, type FileLike } from "@/components/FilePreview";
 import type { Tables } from "@/lib/db-types";
 
 type Channel = Tables<"channels">;
@@ -58,9 +60,21 @@ export default function Chat() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>("raw");
   const [activePolicyId, setActivePolicyId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [previewFile, setPreviewFile] = useState<FileLike | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  const handleOpenPreview = useCallback((file: { name: string; path: string; mime?: string }) => {
+    setPreviewFile({
+      file_name: file.name,
+      file_path: file.path,
+      mime_type: file.mime,
+      bucket: file.path.startsWith("recordings/") ? "recordings" : "workplace-files",
+    });
+    setPreviewOpen(true);
+  }, []);
 
   // ── URL params for file sharing from Files page ──
   const [searchParams, setSearchParams] = useSearchParams();
@@ -103,17 +117,37 @@ export default function Chat() {
     try { localStorage.setItem("mk_chat_sidebar_collapsed", String(sidebarCollapsed)); } catch {}
   }, [sidebarCollapsed]);
 
-  // Fetch workspace files for the picker (only current user's files)
-  const { data: workspaceFiles = [] } = useQuery<{ id: string; file_name: string; file_path: string; file_size: number }[]>({
-    queryKey: ["workspace_files"],
+  // Fetch workspace files for the picker (with backend search)
+  const [fileSearchQuery, setFileSearchQuery] = useState("");
+  const { data: workspaceFiles = [], isFetching: searchingFiles } = useQuery<{ id: string; file_name: string; file_path: string; file_size: number; mime_type?: string }[]>({
+    queryKey: ["chat_workspace_files", user?.id, fileSearchQuery, activeId],
     queryFn: async () => {
       try {
+        const query = buildQuery({
+          q: fileSearchQuery.trim() || undefined,
+          channel_id: activeId || undefined,
+          limit: 50,
+        });
+        console.log("[Chat] Loading workspace files from /api/chat/files with query:", query);
+        const res = await apiGet<{ id: string; file_name: string; file_path: string; file_size: number; mime_type?: string }[]>(`/api/chat/files${query}`);
+        console.log(`[Chat] Loaded ${res?.length || 0} files from /api/chat/files:`, res);
+        return res || [];
+      } catch (apiErr) {
+        console.warn("[Chat] /api/chat/files failed, falling back to apiList:", apiErr);
+        const params: Record<string, string | number> = {
+          order: "created_at.desc",
+          limit: 50,
+        };
+        if (fileSearchQuery.trim()) {
+          params.ilike__file_name = fileSearchQuery.trim();
+        }
         return (await apiList<{ id: string; file_name: string; file_path: string; file_size: number }>(
-          "workplace_files", buildQuery({ eq__uploaded_by: user?.id, order: "created_at.desc", limit: 50 })
+          "workplace_files", buildQuery(params)
         )) || [];
-      } catch { return []; }
+      }
     },
-    enabled: showFilePicker && !!user?.id,
+    enabled: !!user?.id,
+    placeholderData: (prev) => prev,
   });
 
   // Projects for private group association (optional)
@@ -127,29 +161,50 @@ export default function Chat() {
     enabled: showCreateGroup,
   });
 
-  const handleLocalUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
+  const handleLocalUpload = useCallback(async (fileOrEvent: File | React.ChangeEvent<HTMLInputElement>) => {
+    const file = fileOrEvent instanceof File ? fileOrEvent : fileOrEvent?.target?.files?.[0];
+    if (!file || !user) {
+      console.warn("[Chat] handleLocalUpload: file or user is missing", { file: !!file, user: !!user });
+      return;
+    }
+    console.log("[Chat] handleLocalUpload starting for:", file.name, `(${file.size} bytes)`);
     setAttachedFile({ name: file.name, uploading: true });
     try {
       const uploadResult = await apiUpload("workplace-files", file);
-      const dbFile = await apiCreate("workplace_files", {
-        file_name: file.name,
-        file_path: uploadResult.path,
-        file_size: file.size,
-        mime_type: file.type || "application/octet-stream",
-        uploaded_by: user.id,
-      }) as { id: string; file_name: string; file_path: string; file_size: number; mime_type: string };
-      setAttachedFile({ name: file.name, url: dbFile.file_path, uploading: false });
-    } catch {
-      setAttachedFile({ name: file.name, uploading: false });
+      console.log("[Chat] apiUpload successful:", uploadResult);
+      const uploadedPath = uploadResult?.path || uploadResult?.fullPath || "";
+      let finalPath = uploadedPath;
+      try {
+        const dbFile = await apiCreate("workplace_files", {
+          file_name: file.name,
+          file_path: uploadedPath,
+          file_size: file.size,
+          mime_type: file.type || "application/octet-stream",
+          uploaded_by: user.id,
+        }) as { id?: string; file_name?: string; file_path?: string } | null;
+        console.log("[Chat] workplace_files DB record created:", dbFile);
+        if (dbFile?.file_path) {
+          finalPath = dbFile.file_path;
+        }
+      } catch (dbErr) {
+        console.warn("[Chat] Could not record file in workplace_files table:", dbErr);
+      }
+      console.log("[Chat] Attached file ready:", { name: file.name, url: finalPath });
+      setAttachedFile({ name: file.name, url: finalPath, uploading: false });
+      queryClient.invalidateQueries({ queryKey: ["chat_workspace_files"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace_files"] });
+      toast({ title: "File attached", description: file.name });
+    } catch (err: any) {
+      console.error("[Chat] handleLocalUpload error:", err);
+      setAttachedFile(null);
+      toast({ title: "Upload failed", description: err?.message || "Could not upload file", variant: "destructive" });
     }
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }, [user]);
+  }, [user, queryClient]);
 
   const attachWorkspaceFile = useCallback((f: { id: string; file_name: string; file_path: string }) => {
-    setAttachedFile({ name: f.file_name, url: f.file_path });
-    setShowFilePicker(false);
+    console.log("[Chat] Attaching existing workspace file:", f);
+    setAttachedFile({ name: f.file_name, url: f.file_path, uploading: false });
+    toast({ title: "File attached", description: f.file_name });
   }, []);
 
   // ── Data ──
@@ -370,15 +425,27 @@ export default function Chat() {
 
   const send = async () => {
     if (!activeId || (!draft.trim() && !attachedFile) || !selfId) return;
+    if (attachedFile?.uploading) {
+      toast({ title: "Please wait", description: "File is still uploading..." });
+      return;
+    }
     setSending(true);
     const text = draft.trim();
+    const fileToAttach = attachedFile;
     let content = text;
-    if (attachedFile) {
-      const fileLink = attachedFile.url
-        ? `[📄 ${attachedFile.name}](file:${attachedFile.url})`
-        : `📄 ${attachedFile.name}`;
-      content = text ? `${text}\n${fileLink}` : fileLink;
+    if (fileToAttach) {
+      const tag = fileToAttach.url
+        ? `[File: ${fileToAttach.name} | ${fileToAttach.url}]`
+        : `[File: ${fileToAttach.name}]`;
+      content = text ? `${text}\n\n${tag}` : tag;
     }
+
+    console.log("[Chat] Sending message:", {
+      channel_id: activeId,
+      text,
+      attachedFile: fileToAttach,
+      content,
+    });
 
     const tempId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const tempMsg: Message = {
@@ -386,7 +453,7 @@ export default function Chat() {
       channel_id: activeId,
       sender_id: selfId,
       content,
-      file_id: attachedFile?.url || null,
+      file_id: fileToAttach?.url || null,
       created_at: new Date().toISOString(),
       _source: "stream",
       _status: "pending",
@@ -404,14 +471,17 @@ export default function Chat() {
         channel_id: activeId,
         sender_id: selfId,
         content,
-        file_id: attachedFile?.url || null,
+        file_id: fileToAttach?.url || null,
       });
+      console.log("[Chat] Message created on server:", res);
       if (res?.id && res.id !== tempId) {
         queryClient.setQueryData<Message[]>(["messages", activeId], (old = []) =>
           old.map((m) => (m.id === tempId ? { ...m, id: res.id, _source: res.queued ? "stream" : "db" } : m))
         );
       }
+      queryClient.invalidateQueries({ queryKey: ["messages", activeId] });
     } catch (err) {
+      console.error("[Chat] Failed to send message:", err);
       const errMsg = err instanceof Error ? err.message : "Send failed";
       toast({ title: "Failed to send message", description: errMsg, variant: "destructive" });
     } finally {
@@ -783,9 +853,24 @@ export default function Chat() {
                 <h2 className="text-[15px] font-medium mb-2">{activePolicy.title}</h2>
                 <div className="text-[13px] leading-relaxed whitespace-pre-wrap text-foreground/90">{activePolicy.body || "No content yet."}</div>
                 {activePolicy.file_path && activePolicy.file_name && (
-                  <Button size="sm" variant="outline" className="mt-3 h-7 gap-1.5 text-[11px]" onClick={() => openSignedFile({ file_path: activePolicy.file_path!, file_name: activePolicy.file_name! })}>
-                    <FileText className="h-3 w-3" /> Download {activePolicy.file_name}
-                  </Button>
+                  <div className="mt-3 flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1.5 text-[11px]"
+                      onClick={() => handleOpenPreview({ name: activePolicy.file_name!, path: activePolicy.file_path! })}
+                    >
+                      <Eye className="h-3 w-3" /> View {activePolicy.file_name}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1.5 text-[11px]"
+                      onClick={() => openSignedFile({ file_path: activePolicy.file_path!, file_name: activePolicy.file_name! })}
+                    >
+                      <Download className="h-3 w-3" /> Download
+                    </Button>
+                  </div>
                 )}
                 <div className="mt-4 pt-3 border-t border-border flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[11px] text-muted-foreground">
@@ -806,9 +891,9 @@ export default function Chat() {
               Pick a channel or person to start chatting.
             </div>
           ) : (
-            <>
-              {/* Messages */}
-              <div className={`${wpClass} chat-bg flex-1 overflow-y-auto px-3 py-3 space-y-3`}>
+            <div className={`${wpClass} chat-bg relative flex-1 min-h-0`}>
+              {/* Messages — scrollable, padded at bottom so they don't hide behind the floating input */}
+              <div className="absolute inset-0 overflow-y-auto px-3 pt-3 pb-24 space-y-3">
                 {messages.length === 0 && (
                   <div className="pt-10 text-center text-[12px] text-white/40">
                     No messages yet. Say hello to <span className="text-white/70">{activeTitle}</span>!
@@ -819,8 +904,19 @@ export default function Chat() {
                   const mine = m.sender_id === selfId;
                   const isPolicyAI = m.sender_id === "agent:policy-ai";
                   const sender = byId[m.sender_id];
-                  const fileMatch = m.content?.match(/\[File: (.+?)(?:\s*\|\s*(.+?))?\]/);
-                  const textContent = fileMatch ? m.content.replace(/\[File: .+?\]/, "").trim() : m.content;
+                  const tagMatch = m.content?.match(/\[File:\s*(.+?)(?:\s*\|\s*(.+?))?\]/i);
+                  const mdMatch = m.content?.match(/\[(?:📄\s*)?(.+?)\]\(file:(.+?)\)/i);
+                  const fileInfo = tagMatch
+                    ? { name: tagMatch[1]?.trim() || "File", path: tagMatch[2]?.trim() || m.file_id || "" }
+                    : mdMatch
+                    ? { name: mdMatch[1]?.trim() || "File", path: mdMatch[2]?.trim() || m.file_id || "" }
+                    : m.file_id
+                    ? { name: m.file_id.split("/").pop()?.replace(/^[0-9a-fA-F-]{32,36}[-_]/, "") || "Attached file", path: m.file_id }
+                    : null;
+
+                  let textContent = m.content || "";
+                  if (tagMatch) textContent = textContent.replace(/\[File:\s*.+?(?:\s*\|\s*.+?)?\]/gi, "").trim();
+                  if (mdMatch) textContent = textContent.replace(/\[(?:📄\s*)?.+?\]\(file:.+?\)/gi, "").trim();
                   return (
                     <div key={m.id} className={`flex gap-2.5 ${mine ? "justify-end" : ""}`}>
                       {!mine && (
@@ -874,36 +970,138 @@ export default function Chat() {
                             </button>
                           </div>
                         )}
-                        {fileMatch && (
-                          <div className={`mt-1.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${
-                            mine ? "bg-white/15" : "bg-white/[0.06] border border-white/[0.06]"
-                          }`}>
-                            <FileText className="h-3.5 w-3.5 shrink-0 text-white/60" />
-                            <span className="truncate text-white/80">{fileMatch[1]}</span>
-                            {fileMatch[2] && (
-                              <button
-                                onClick={() => openSignedFile({ file_path: fileMatch[2]!, file_name: fileMatch[1] })}
-                                className="ml-auto shrink-0 text-[9px] text-primary-foreground/70 hover:text-white underline"
-                              >
-                                Open
-                              </button>
-                            )}
-                          </div>
-                        )}
+                        {fileInfo && (() => {
+                          const kind = kindOf(fileInfo.name);
+                          const fileBucket = fileInfo.path.startsWith("recordings/") ? "recordings" : "workplace-files";
+                          const contentUrl = getFileContentUrl(fileBucket, fileInfo.path);
+
+                          if (kind === "image") {
+                            return (
+                              <div className="mt-2 space-y-1">
+                                <div
+                                  onClick={() => handleOpenPreview({ name: fileInfo.name, path: fileInfo.path })}
+                                  className="group relative cursor-pointer overflow-hidden rounded-lg border border-white/10 bg-black/40 hover:border-primary/50 transition-all max-w-sm inline-block"
+                                >
+                                  <img
+                                    src={contentUrl}
+                                    alt={fileInfo.name}
+                                    className="max-h-64 w-auto max-w-full object-cover rounded-lg transition-transform duration-200 group-hover:scale-[1.02]"
+                                    loading="lazy"
+                                  />
+                                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
+                                    <span className="rounded-full bg-black/80 px-2.5 py-1 text-[11px] text-white flex items-center gap-1 shadow-md font-medium">
+                                      <Eye className="h-3.5 w-3.5" /> View image
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between text-[10px] text-white/70 px-0.5 max-w-sm">
+                                  <span className="truncate max-w-[200px]">{fileInfo.name}</span>
+                                  <button
+                                    onClick={() => openSignedFile({ file_path: fileInfo.path, file_name: fileInfo.name })}
+                                    className="hover:text-white underline font-medium"
+                                  >
+                                    Download
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          if (kind === "video") {
+                            return (
+                              <div className="mt-2 space-y-1.5 max-w-md">
+                                <div className="overflow-hidden rounded-lg border border-white/10 bg-black/60 shadow-inner">
+                                  <video
+                                    src={contentUrl}
+                                    controls
+                                    preload="metadata"
+                                    className="max-h-72 w-full rounded-lg bg-black"
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between text-[10px] text-white/70 px-0.5">
+                                  <span className="truncate max-w-[220px] font-medium">{fileInfo.name}</span>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      onClick={() => handleOpenPreview({ name: fileInfo.name, path: fileInfo.path, mime: "video/mp4" })}
+                                      className="hover:text-white underline font-medium flex items-center gap-0.5"
+                                    >
+                                      <Eye className="h-3 w-3" /> Fullscreen
+                                    </button>
+                                    <span>•</span>
+                                    <button
+                                      onClick={() => openSignedFile({ file_path: fileInfo.path, file_name: fileInfo.name })}
+                                      className="hover:text-white underline font-medium"
+                                    >
+                                      Download
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          if (kind === "audio") {
+                            return (
+                              <div className="mt-2 space-y-1 max-w-xs">
+                                <div className="rounded-lg border border-white/10 bg-white/5 p-2 backdrop-blur-sm">
+                                  <div className="flex items-center gap-2 mb-1.5 text-[11px] font-medium text-white/90">
+                                    <Music className="h-3.5 w-3.5 text-primary" />
+                                    <span className="truncate flex-1">{fileInfo.name}</span>
+                                  </div>
+                                  <audio src={contentUrl} controls className="w-full h-8" preload="metadata" />
+                                </div>
+                                <div className="flex items-center justify-end text-[10px] text-white/70 px-0.5">
+                                  <button
+                                    onClick={() => openSignedFile({ file_path: fileInfo.path, file_name: fileInfo.name })}
+                                    className="hover:text-white underline font-medium"
+                                  >
+                                    Download
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          // Documents (docx, xlsx, pptx, pdf, text, code, etc.)
+                          return (
+                            <div className={`mt-2 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[11px] border transition-colors ${
+                              mine ? "bg-white/10 border-white/15 hover:bg-white/15" : "bg-white/[0.06] border-white/10 hover:bg-white/[0.09]"
+                            }`}>
+                              <FileText className="h-4 w-4 shrink-0 text-primary" />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-white/95 font-medium">{fileInfo.name}</div>
+                                <div className="text-[10px] text-white/50 uppercase tracking-wider">{fileInfo.name.split('.').pop() || "FILE"}</div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                                <button
+                                  onClick={() => handleOpenPreview({ name: fileInfo.name, path: fileInfo.path })}
+                                  className="h-6 px-2 text-[10px] text-white/90 hover:text-white hover:bg-white/15 rounded flex items-center gap-1 border border-white/10 bg-white/5 transition-colors"
+                                >
+                                  <Eye className="h-3 w-3" /> Preview
+                                </button>
+                                <button
+                                  onClick={() => openSignedFile({ file_path: fileInfo.path, file_name: fileInfo.name })}
+                                  className="h-6 w-6 grid place-items-center text-white/70 hover:text-white hover:bg-white/15 rounded border border-white/10 bg-white/5 transition-colors"
+                                  title="Download"
+                                >
+                                  <Download className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
                         <div className="flex items-center justify-end gap-1.5 mt-1 text-[9px] text-white/40 select-none">
                           {m.created_at && (
                             <span>{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
                           )}
                           {mine && (
-                            m._source === "stream" || m._status === "pending" ? (
-                              <span className="inline-flex items-center gap-0.5 text-amber-300/90 font-medium" title="In-flight in Redis Stream buffer (until DB upload)">
-                                <Clock className="h-2.5 w-2.5 animate-spin" /> Stream
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-0.5 text-emerald-400/90 font-medium" title="Uploaded & committed to Database">
-                                <Check className="h-2.5 w-2.5" /> DB
-                              </span>
-                            )
+                            <span className={`inline-flex items-center ${m._source === "stream" || m._status === "pending" ? "text-white/30" : "text-emerald-400/90"}`}>
+                              {m._source === "stream" || m._status === "pending" ? (
+                                <Clock className="h-2.5 w-2.5 animate-spin" />
+                              ) : (
+                                <Check className="h-2.5 w-2.5" />
+                              )}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -918,81 +1116,29 @@ export default function Chat() {
                 <div ref={endRef} />
               </div>
 
-              {/* Input area */}
-              <div className="shrink-0 border-t border-border p-2.5 bg-card/50 backdrop-blur-sm">
-                {/* Attached file preview */}
-                {attachedFile && (
-                  <div className="mb-2 flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/[0.06] px-3 py-1.5 text-[11px]">
-                    <FileText className="h-3.5 w-3.5 text-primary" />
-                    <span className="truncate text-white/70">
-                      {attachedFile.name}
-                      {attachedFile.uploading && " (uploading...)"}
-                    </span>
-                    <button onClick={() => setAttachedFile(null)} className="ml-auto text-white/30 hover:text-white/60">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                )}
-                <div className="flex gap-2">
-                  {/* File attach */}
-                  <input ref={fileInputRef} type="file" className="hidden" onChange={handleLocalUpload} />
-                  <Popover open={showFilePicker} onOpenChange={setShowFilePicker}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 w-8 p-0 shrink-0 text-muted-foreground hover:text-foreground"
-                        title="Attach file"
-                      >
-                        <Paperclip className="h-4 w-4" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="w-72 p-0">
-                      <div className="p-2 border-b border-border">
-                        <div className="text-[11px] font-medium mb-2">Attach a file</div>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="w-full h-8 text-[11px] gap-1.5 justify-start"
-                          onClick={() => { fileInputRef.current?.click(); setShowFilePicker(false); }}
-                        >
-                          <Upload className="h-3 w-3" /> Upload from computer
-                        </Button>
-                      </div>
-                      {workspaceFiles.length > 0 && (
-                        <div className="max-h-[240px] overflow-y-auto">
-                          <div className="px-2 py-1.5 text-[9px] uppercase tracking-wider text-muted-foreground sticky top-0 bg-card">Files section</div>
-                          {workspaceFiles.map((f) => (
-                            <button
-                              key={f.id}
-                              onClick={() => attachWorkspaceFile(f)}
-                              className="flex w-full items-center gap-2 px-2 py-1.5 text-[11px] hover:bg-muted transition-colors text-left"
-                            >
-                              <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                              <div className="flex-1 min-w-0">
-                                <div className="truncate text-foreground">{f.file_name}</div>
-                                <div className="text-[9px] text-muted-foreground">{(f.file_size / 1024).toFixed(0)} KB</div>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </PopoverContent>
-                  </Popover>
-
-                  <Input
-                    className="h-8 text-[12px]"
-                    placeholder={`Message ${activeKind === "dm" ? activeTitle : "#" + activeTitle}`}
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-                  />
-                  <Button size="sm" className="h-8 gap-1.5 text-[12px] bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 shadow-xs" onClick={send} disabled={sending || (!draft.trim() && !attachedFile)}>
-                    {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                  </Button>
-                </div>
+              {/* Input area — floats over the wallpaper */}
+              <div className="absolute bottom-0 left-0 right-0 z-10">
+                <ChatInput
+                  draft={draft}
+                  onDraftChange={setDraft}
+                  onSend={send}
+                  sending={sending}
+                  canSend={!!activeId && (!!draft.trim() || !!attachedFile)}
+                  attachedFile={attachedFile}
+                  onAttachFile={setAttachedFile}
+                  onRemoveFile={() => setAttachedFile(null)}
+                  onUploadLocal={handleLocalUpload}
+                  workspaceFiles={workspaceFiles}
+                  onPickWorkspaceFile={attachWorkspaceFile}
+                  onSearchFiles={setFileSearchQuery}
+                  searching={searchingFiles}
+                  onFilePickerOpenChange={setShowFilePicker}
+                  placeholder={`Message ${activeKind === "dm" ? activeTitle : "#" + activeTitle}`}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                />
               </div>
-            </>
+            </div>
           )}
         </section>
       </div>
@@ -1059,6 +1205,8 @@ export default function Chat() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
     </AppLayout>
   );
 }

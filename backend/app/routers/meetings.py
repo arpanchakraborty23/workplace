@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -35,6 +36,11 @@ class DirectCallRequest(BaseModel):
     title: str | None = None
     is_video: bool = True
     room_override: str | None = None  # ring callee into an existing room (in-meeting invite)
+
+
+class RecordingShareRequest(BaseModel):
+    share_type: str  # "private" | "attendees" | "all" | "custom"
+    user_ids: list[str] = []
 
 
 # Dict-driven constants — no if/else
@@ -257,7 +263,7 @@ async def direct_call(
 
 @router.get("/meetings")
 async def list_meetings(
-    scope: str = Query("upcoming", enum=["upcoming", "history", "all"]),
+    scope: str = Query("upcoming", enum=["upcoming", "history", "recordings", "all"]),
     project_id: str | None = None,
     client_id: str | None = None,
     db: AsyncSession = Depends(get_db),
@@ -265,21 +271,50 @@ async def list_meetings(
 ):
     # Scope filter dict — IST
     now = now_ist().isoformat()
-    scope_filter: dict[str, Any] = {
-        "upcoming": lambda m: (
-            m.scheduled_at >= now and m.status in ("scheduled", "ringing", "ongoing")
-        ),
-        "history": lambda m: m.status == "ended" or m.scheduled_at < now,
-        "all": lambda _m: True,
-    }
-    # Privacy: host or attendee or project member
     uid = user["user_id"]
+
     # Get attendee meeting_ids for user
     att_rows = (
         (await db.execute(select(MeetingAttendee.meeting_id).where(MeetingAttendee.user_id == uid)))
         .scalars()
         .all()
     )
+    att_set = set(att_rows)
+
+    def can_access_recording(m: Meeting) -> bool:
+        if not m.recording_url or str(m.recording_url).startswith("egress:"):
+            return False
+        rec_by = getattr(m, "recorded_by", None)
+        # If user recorded it, they always have access
+        if rec_by and rec_by == uid:
+            return True
+        # If legacy recording without recorded_by, host has access
+        if not rec_by and m.created_by == uid:
+            return True
+        shared = (getattr(m, "recording_shared_with", "") or "").strip()
+        if not shared:
+            return False
+        if shared == "all":
+            return True
+        if shared == "attendees":
+            return uid == m.created_by or m.id in att_set
+        shared_uids = [u.strip() for u in shared.split(",") if u.strip()]
+        return uid in shared_uids
+
+    scope_filter: dict[str, Any] = {
+        "upcoming": lambda m: (
+            m.scheduled_at >= now and m.status in ("scheduled", "ringing", "ongoing")
+        ),
+        "history": lambda m: m.status == "ended" or m.scheduled_at < now,
+        "recordings": lambda m: bool(
+            m.recording_url
+            and not str(m.recording_url).startswith("egress:")
+            and can_access_recording(m)
+        ),
+        "all": lambda _m: True,
+    }
+
+    # Privacy: host or attendee or project member
     stmt = select(Meeting).where(
         or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else false())
     )
@@ -292,11 +327,110 @@ async def list_meetings(
     else:
         stmt = stmt.order_by(Meeting.scheduled_at.desc())
     rows = (await db.execute(stmt)).scalars().all()
-    # Apply scope via dict filter function — no if/else chain
+
     fn = scope_filter.get(scope, scope_filter["all"])
-    # Convert to list and filter
     filtered = [r for r in rows if fn(r)]
-    return filtered
+
+    result = []
+    for r in filtered:
+        allowed = can_access_recording(r)
+        rec_by = getattr(r, "recorded_by", None) or r.created_by
+        is_rec = (rec_by == uid) or (user.get("role") == "admin")
+        result.append({
+            "id": r.id,
+            "created_by": r.created_by,
+            "title": r.title,
+            "agenda": r.agenda,
+            "project_id": r.project_id,
+            "client_id": r.client_id,
+            "kind": r.kind,
+            "status": r.status,
+            "scheduled_at": r.scheduled_at,
+            "duration_minutes": r.duration_minutes,
+            "meeting_link": r.meeting_link,
+            "recording_url": r.recording_url if allowed else "",
+            "recorded_by": getattr(r, "recorded_by", None),
+            "recording_shared_with": getattr(r, "recording_shared_with", "") or "",
+            "is_recorder": is_rec,
+            "guest_emails": r.guest_emails,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+        })
+    return result
+
+
+@router.post("/meetings/{meeting_id}/recording/share")
+async def share_recording(
+    meeting_id: str,
+    payload: RecordingShareRequest,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    uid = user["user_id"]
+    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    if not mt:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+
+    rec_by = getattr(mt, "recorded_by", None) or mt.created_by
+    if rec_by != uid and user.get("role") != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only the person who recorded this meeting can change sharing permissions",
+        )
+
+    if payload.share_type == "private":
+        mt.recording_shared_with = ""
+    elif payload.share_type == "attendees":
+        mt.recording_shared_with = "attendees"
+    elif payload.share_type == "all":
+        mt.recording_shared_with = "all"
+    elif payload.share_type == "custom":
+        mt.recording_shared_with = ",".join(sorted(set(payload.user_ids)))
+    else:
+        raise HTTPException(status_code=400, detail="Invalid share_type")
+
+    await db.commit()
+    await invalidate_table("meetings")
+    try:
+        await event_bus.broadcast("meetings", "update", meeting_id)
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "meeting_id": meeting_id,
+        "recording_shared_with": mt.recording_shared_with,
+        "recorded_by": rec_by,
+    }
+
+
+@router.get("/meetings/{meeting_id}/recording/share")
+async def get_recording_share(
+    meeting_id: str,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    uid = user["user_id"]
+    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    if not mt:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+
+    rec_by = getattr(mt, "recorded_by", None) or mt.created_by
+    shared = getattr(mt, "recording_shared_with", "") or ""
+
+    att_rows = (
+        (await db.execute(select(MeetingAttendee.user_id).where(MeetingAttendee.meeting_id == meeting_id)))
+        .scalars()
+        .all()
+    )
+
+    return {
+        "meeting_id": meeting_id,
+        "recorded_by": rec_by,
+        "is_recorder": rec_by == uid or user.get("role") == "admin",
+        "recording_shared_with": shared,
+        "attendee_ids": list(set(att_rows)),
+    }
 
 
 @router.get("/meetings/calendar")

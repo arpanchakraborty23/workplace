@@ -508,7 +508,7 @@ async def get_content(
     as_text: bool = False,
     token: str | None = Query(None),
 ):
-    """Proxy file content to avoid CORS issues with GCS signed URLs."""
+    """Proxy file content to avoid CORS issues with GCS signed URLs, with Range streaming support."""
     # Allow public access for avatars, ai-generated imagery, and markdown reports
     is_public = bucket == "avatars" or "ai-generated" in path or "ai-reports" in path
     if not is_public:
@@ -520,29 +520,8 @@ async def get_content(
     backend, _, mode = _get_gcs_bucket(bucket)
     prefix = _prefix(bucket)
     full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
-    if mode == "gcs":
-        blob = backend.blob(full_path)
-        if not blob.exists():
-            alt_blob = backend.blob(path)
-            if alt_blob.exists():
-                blob = alt_blob
-                full_path = path
-            else:
-                raise HTTPException(status_code=404, detail="File not found")
-        data = blob.download_as_bytes()
-    else:
-        p = Path(backend) / full_path
-        if not p.exists():
-            p2 = Path(backend) / path
-            if p2.exists():
-                p = p2
-                full_path = path
-            else:
-                raise HTTPException(status_code=404, detail="File not found")
-        data = p.read_bytes()
-    if as_text:
-        return Response(content=data, media_type="text/plain; charset=utf-8")
-    # Guess mime for proper preview of images / pdf / video / docx / xlsx / pptx
+    
+    # MIME type detection
     mt = mimetypes.guess_type(full_path)[0] or mimetypes.guess_type(path)[0]
     if not mt:
         low = full_path.lower()
@@ -558,11 +537,117 @@ async def get_content(
             mt = "video/mp4"
         elif low.endswith(".webm"):
             mt = "video/webm"
+        elif low.endswith((".mp3", ".wav", ".ogg", ".m4a", ".aac")):
+            mt = f"audio/{low.split('.')[-1]}"
         elif low.endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif")):
             mt = f"image/{low.split('.')[-1].replace('jpg', 'jpeg')}"
+        elif low.endswith((".txt", ".md", ".csv", ".json", ".js", ".ts", ".py", ".html", ".css")):
+            mt = "text/plain; charset=utf-8"
         else:
             mt = "application/octet-stream"
-    headers = {"Content-Disposition": f'inline; filename="{Path(full_path).name}"'}
+
+    filename = Path(full_path).name
+    base_headers = {
+        "Content-Disposition": f'inline; filename="{filename}"',
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "*",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+    }
+
+    range_header = request.headers.get("range")
+
+    if mode == "gcs":
+        blob = backend.blob(full_path)
+        if not blob.exists():
+            alt_blob = backend.blob(path)
+            if alt_blob.exists():
+                blob = alt_blob
+                full_path = path
+            else:
+                # Also try path without prefix
+                clean_path = path.replace("files/", "").replace("recordings/", "")
+                third_blob = backend.blob(clean_path)
+                if third_blob.exists():
+                    blob = third_blob
+                    full_path = clean_path
+                else:
+                    raise HTTPException(status_code=404, detail="File not found")
+
+        total_size = blob.size
+        if total_size is None:
+            blob.reload()
+            total_size = blob.size or 0
+
+        if range_header and not as_text and total_size > 0:
+            try:
+                # Parse Range: bytes=start-end
+                range_str = range_header.replace("bytes=", "").strip()
+                parts = range_str.split("-")
+                start = int(parts[0]) if parts[0] else 0
+                end = int(parts[1]) if len(parts) > 1 and parts[1] else total_size - 1
+                end = min(end, total_size - 1)
+                chunk_len = end - start + 1
+                chunk = blob.download_as_bytes(start=start, end=end)
+
+                headers = {
+                    **base_headers,
+                    "Content-Range": f"bytes {start}-{end}/{total_size}",
+                    "Content-Length": str(chunk_len),
+                }
+                return Response(content=chunk, status_code=206, media_type=mt, headers=headers)
+            except Exception:
+                pass  # Fall back to full download
+
+        data = blob.download_as_bytes()
+    else:
+        p = Path(backend) / full_path
+        if not p.exists():
+            p2 = Path(backend) / path
+            if p2.exists():
+                p = p2
+                full_path = path
+            else:
+                clean_path = path.replace("files/", "").replace("recordings/", "")
+                p3 = Path(backend) / clean_path
+                if p3.exists():
+                    p = p3
+                    full_path = clean_path
+                else:
+                    raise HTTPException(status_code=404, detail="File not found")
+
+        total_size = p.stat().st_size
+        if range_header and not as_text and total_size > 0:
+            try:
+                range_str = range_header.replace("bytes=", "").strip()
+                parts = range_str.split("-")
+                start = int(parts[0]) if parts[0] else 0
+                end = int(parts[1]) if len(parts) > 1 and parts[1] else total_size - 1
+                end = min(end, total_size - 1)
+                chunk_len = end - start + 1
+
+                with open(p, "rb") as f:
+                    f.seek(start)
+                    chunk = f.read(chunk_len)
+
+                headers = {
+                    **base_headers,
+                    "Content-Range": f"bytes {start}-{end}/{total_size}",
+                    "Content-Length": str(chunk_len),
+                }
+                return Response(content=chunk, status_code=206, media_type=mt, headers=headers)
+            except Exception:
+                pass
+
+        data = p.read_bytes()
+
+    if as_text:
+        return Response(content=data, media_type="text/plain; charset=utf-8", headers=base_headers)
+
+    headers = {
+        **base_headers,
+        "Content-Length": str(len(data)),
+    }
     return Response(content=data, media_type=mt, headers=headers)
 
 

@@ -60,9 +60,7 @@ async def seed_default_data() -> None:
                 await s.commit()
                 logger.info("background: seeded default leave types")
 
-        # Auto-provision LeaveBalance rows for all users x all types for current year
         from datetime import datetime
-
         from app.models.hr import LeaveBalance as _LB
         from app.models.user import Profile as _Profile
 
@@ -96,6 +94,16 @@ async def seed_default_data() -> None:
                     )
     except Exception:
         logger.warning("background: leave type seed skipped", exc_info=True)
+
+    try:
+        from sqlalchemy import text
+        async with async_session() as s:
+            await s.execute(text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recorded_by VARCHAR;"))
+            await s.execute(text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recording_shared_with TEXT DEFAULT '';"))
+            await s.commit()
+            logger.info("meetings: ensured recorded_by and recording_shared_with columns exist")
+    except Exception as e:
+        logger.warning("meetings: alter table columns skipped: %s", e)
 
     try:
         from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
@@ -157,11 +165,23 @@ async def lifespan(app: FastAPI):
     if settings.startup_db_init:
         try:
             logger.info("startup: connecting to database...")
-            async with engine.begin() as conn:
-                logger.info("startup: database connection established")
-                await conn.run_sync(Base.metadata.create_all)
-                logger.info("startup: create_all completed")
+            # Phase 1a: create_all is idempotent but can race / already-exists on re-start
+            # when tables were created manually (CREATE TABLE IF NOT EXISTS) on a prior boot.
+            # Run it in its own transaction so a DuplicateTableError does not abort
+            # the subsequent ALTER TABLE migrations.
+            try:
+                async with engine.begin() as conn:
+                    logger.info("startup: database connection established")
+                    await conn.run_sync(lambda sync_conn: Base.metadata.create_all(sync_conn, checkfirst=True))
+                    logger.info("startup: create_all completed")
+            except Exception as e:
+                if "already exists" in str(e).lower():
+                    logger.warning(f"startup: create_all skipped (table already exists): {e}")
+                else:
+                    raise
 
+            # Phase 1b: incremental migrations (idempotent IF NOT EXISTS)
+            async with engine.begin() as conn:
                 from sqlalchemy import text
 
                 await conn.execute(

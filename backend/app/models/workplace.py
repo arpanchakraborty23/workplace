@@ -148,6 +148,8 @@ class Meeting(Base):
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30)
     meeting_link: Mapped[str] = mapped_column(String, default="")
     recording_url: Mapped[str] = mapped_column(String, default="")
+    recorded_by: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    recording_shared_with: Mapped[str | None] = mapped_column(Text, default="", nullable=True)
     guest_emails: Mapped[str] = mapped_column(
         Text, default=""
     )  # comma-separated external guests (no accounts)

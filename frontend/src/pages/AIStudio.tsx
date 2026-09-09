@@ -4,7 +4,6 @@ import { AppLayout } from "@/components/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,6 +28,7 @@ import {
   Download,
   ExternalLink,
   ChevronDown,
+  ChevronUp,
   ArrowUp,
   PanelLeftClose,
   PanelLeft,
@@ -39,8 +39,14 @@ import {
   ThumbsUp,
   ThumbsDown,
   RotateCcw,
+  Paperclip,
+  X,
+  Brain,
+  Play,
+  Eye,
 } from "lucide-react";
 import { ChatMessage } from "@/components/chat/ChatMessage";
+import { FilePreview, type FileLike } from "@/components/FilePreview";
 
 interface WebSource {
   title: string;
@@ -54,10 +60,18 @@ interface MediaPayload {
   url: string;
   poster?: string;
   prompt?: string;
+  master_prompt?: string;
   resolution?: string;
   duration?: string;
   aspect_ratio?: string;
   camera?: string;
+}
+
+export interface AttachedFile {
+  name: string;
+  size: number;
+  type: string;
+  url: string;
 }
 
 interface AIMessage {
@@ -67,6 +81,8 @@ interface AIMessage {
   mode?: "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy";
   modelName?: string;
   media?: MediaPayload;
+  chain_of_thought?: Record<string, string>;
+  attachments?: AttachedFile[];
   sources?: WebSource[];
   createdAt: string;
 }
@@ -216,8 +232,34 @@ export default function AIStudio() {
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [likedIds, setLikedIds] = useState<Record<string, "up" | "down">>({});
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<FileLike | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<AttachedFile[]>([]);
+  const [cotOpen, setCotOpen] = useState<Record<string, boolean>>({});
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const dataUrl = event.target?.result as string;
+        setPendingAttachments((prev) => [
+          ...prev,
+          {
+            name: f.name,
+            size: f.size,
+            type: f.type || "application/octet-stream",
+            url: dataUrl,
+          },
+        ]);
+      };
+      reader.readAsDataURL(f);
+    }
+    e.target.value = "";
+  };
 
   // Persistent Chat Sessions
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
@@ -322,15 +364,18 @@ export default function AIStudio() {
 
   const handleSend = async (overridePrompt?: string) => {
     const textToSend = (overridePrompt || prompt).trim();
-    if (!textToSend || loading) return;
+    if ((!textToSend && pendingAttachments.length === 0) || loading) return;
 
+    const currentAttachments = [...pendingAttachments];
     setPrompt("");
+    setPendingAttachments([]);
     setLoading(true);
 
     const userMsg: AIMessage = {
       id: `user-${Date.now()}`,
       role: "user",
-      content: textToSend,
+      content: textToSend || (currentAttachments.length > 0 ? `Shared ${currentAttachments.length} attachment(s)` : ""),
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
       createdAt: new Date().toISOString(),
     };
 
@@ -341,7 +386,7 @@ export default function AIStudio() {
       targetSessionId = `session-${Date.now()}`;
       const newSession: ChatSession = {
         id: targetSessionId,
-        title: textToSend.slice(0, 36) + (textToSend.length > 36 ? "..." : ""),
+        title: (textToSend || currentAttachments[0]?.name || "New Chat").slice(0, 36),
         mode,
         messages: [userMsg],
         updatedAt: new Date().toISOString(),
@@ -385,7 +430,7 @@ export default function AIStudio() {
         const data = await res.json();
         let resolvedMedia = data.media;
         if (resolvedMedia?.url && resolvedMedia.url.startsWith("/")) {
-          const token = localStorage.getItem("token") || localStorage.getItem("access_token") || "";
+          const token = localStorage.getItem("mk_token") || localStorage.getItem("token") || "";
           const delim = resolvedMedia.url.includes("?") ? "&" : "?";
           const authParam = token ? `${delim}token=${encodeURIComponent(token)}` : "";
           resolvedMedia = {
@@ -401,6 +446,7 @@ export default function AIStudio() {
           mode: data.mode || mode,
           modelName: data.model || currentModeConfig.label,
           media: resolvedMedia,
+          chain_of_thought: data.chain_of_thought,
           sources: data.sources,
           createdAt: new Date().toISOString(),
         };
@@ -852,12 +898,110 @@ export default function AIStudio() {
                           {/* Markdown Text */}
                           <ChatMessage content={m.content || (loading && !isUser ? "..." : "")} isMine={isUser} />
 
+                          {/* Attached Files Pill Grid */}
+                          {m.attachments && m.attachments.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap gap-2">
+                              {m.attachments.map((att, attIdx) => (
+                                <div
+                                  key={attIdx}
+                                  className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border/70 bg-background/80 hover:bg-background shadow-xs text-[12px] transition-colors"
+                                >
+                                  <FileText className="h-4 w-4 text-primary shrink-0" />
+                                  <div className="flex flex-col min-w-0 max-w-[180px]">
+                                    <span className="truncate font-medium text-foreground">{att.name}</span>
+                                    <span className="text-[10px] text-muted-foreground">
+                                      {att.size ? `${Math.round(att.size / 1024)} KB` : "File"}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1 ml-1 shrink-0">
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-6 w-6 rounded-md hover:bg-muted"
+                                      onClick={() =>
+                                        setPreviewFile({
+                                          file_name: att.name,
+                                          file_path: att.url,
+                                          mime_type: att.type,
+                                          file_size: att.size,
+                                        })
+                                      }
+                                      title="Preview file"
+                                    >
+                                      <Eye className="h-3.5 w-3.5 text-primary" />
+                                    </Button>
+                                    <a
+                                      href={att.url}
+                                      download={att.name}
+                                      className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-muted text-muted-foreground hover:text-foreground"
+                                      title="Download file"
+                                    >
+                                      <Download className="h-3.5 w-3.5" />
+                                    </a>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Visual Chain of Thought (CoT) Breakdown */}
+                          {m.chain_of_thought && (
+                            <div className="mt-3 rounded-xl border border-primary/25 bg-primary/5 dark:bg-primary/10 overflow-hidden text-[12px]">
+                              <button
+                                type="button"
+                                onClick={() => setCotOpen((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+                                className="w-full flex items-center justify-between px-3 py-2 text-left font-medium text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <Brain className="h-3.5 w-3.5 text-primary animate-pulse" />
+                                  <span>Visual Chain of Thought (CoT) Director Reasoning</span>
+                                </span>
+                                <span className="text-[11px] opacity-70 flex items-center gap-1">
+                                  {cotOpen[m.id] ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                                </span>
+                              </button>
+                              {cotOpen[m.id] && (
+                                <div className="p-3 pt-1 border-t border-primary/15 space-y-2 text-muted-foreground text-[11.5px]">
+                                  {m.chain_of_thought.subject && (
+                                    <div><span className="font-semibold text-foreground">🎯 Subject & Intent:</span> {m.chain_of_thought.subject}</div>
+                                  )}
+                                  {m.chain_of_thought.composition && (
+                                    <div><span className="font-semibold text-foreground">📐 Composition & Lens:</span> {m.chain_of_thought.composition}</div>
+                                  )}
+                                  {m.chain_of_thought.lighting && (
+                                    <div><span className="font-semibold text-foreground">💡 Lighting Science:</span> {m.chain_of_thought.lighting}</div>
+                                  )}
+                                  {m.chain_of_thought.texture && (
+                                    <div><span className="font-semibold text-foreground">✨ Textures & Fidelity:</span> {m.chain_of_thought.texture}</div>
+                                  )}
+                                  {m.chain_of_thought.motion && (
+                                    <div><span className="font-semibold text-foreground">🎥 Motion Choreography:</span> {m.chain_of_thought.motion}</div>
+                                  )}
+                                  {m.media?.master_prompt && (
+                                    <div className="p-2 rounded-lg bg-background/80 border border-border/60 text-foreground font-mono text-[10.5px] break-words">
+                                      <span className="font-sans font-semibold text-primary block mb-0.5">Master Refined Prompt:</span>
+                                      {m.media.master_prompt}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           {/* Image Generation Display */}
                           {m.media && m.media.type === "image" && (
                             <div className="mt-3 rounded-2xl overflow-hidden border border-border bg-black/30 p-2 space-y-2">
                               <div
                                 className="relative group rounded-xl overflow-hidden cursor-pointer"
-                                onClick={() => setPreviewImage(m.media?.url || null)}
+                                onClick={() =>
+                                  setPreviewFile({
+                                    id: m.id,
+                                    file_name: `${m.media?.prompt ? m.media.prompt.slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, "_") : "artwork"}.png`,
+                                    file_path: m.media?.url || "",
+                                    mime_type: "image/png",
+                                    file_size: 0,
+                                  })
+                                }
                               >
                                 <img
                                   src={m.media.url}
@@ -873,15 +1017,31 @@ export default function AIStudio() {
                               </div>
                               <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
                                 <span className="font-mono text-[10px]">{m.media.resolution || "1024x1024"} PNG</span>
-                                <a
-                                  href={m.media.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  download="imagen3-artwork.png"
-                                  className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
-                                >
-                                  <Download className="h-3 w-3" /> Download High-Res
-                                </a>
+                                <div className="flex items-center gap-3">
+                                  <button
+                                    onClick={() =>
+                                      setPreviewFile({
+                                        id: m.id,
+                                        file_name: `${m.media?.prompt ? m.media.prompt.slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, "_") : "artwork"}.png`,
+                                        file_path: m.media?.url || "",
+                                        mime_type: "image/png",
+                                        file_size: 0,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 text-primary hover:underline font-medium cursor-pointer"
+                                  >
+                                    <Eye className="h-3 w-3" /> Full Preview
+                                  </button>
+                                  <a
+                                    href={m.media.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    download="imagen3-artwork.png"
+                                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground font-medium"
+                                  >
+                                    <Download className="h-3 w-3" /> Download High-Res
+                                  </a>
+                                </div>
                               </div>
                             </div>
                           )}
@@ -889,24 +1049,57 @@ export default function AIStudio() {
                           {/* Video Generation Display */}
                           {m.media && m.media.type === "video" && (
                             <div className="mt-3 rounded-2xl overflow-hidden border border-border bg-black/60 p-2 space-y-2">
-                              <video
-                                src={m.media.url}
-                                poster={m.media.poster}
-                                controls
-                                playsInline
-                                className="w-full max-h-[380px] rounded-xl bg-black object-contain"
-                              />
-                              <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
-                                <span className="font-mono text-[10px]">Veo 2 • 60 FPS</span>
-                                <a
-                                  href={m.media.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  download="veo2-motion.mp4"
-                                  className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                              <div className="relative group rounded-xl overflow-hidden bg-black">
+                                <video
+                                  src={m.media.url}
+                                  poster={m.media.poster}
+                                  controls
+                                  playsInline
+                                  className="w-full max-h-[380px] rounded-xl bg-black object-contain"
+                                />
+                                <button
+                                  onClick={() =>
+                                    setPreviewFile({
+                                      id: m.id,
+                                      file_name: `${m.media?.prompt ? m.media.prompt.slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, "_") : "motion"}.mp4`,
+                                      file_path: m.media?.url || "",
+                                      mime_type: "video/mp4",
+                                      file_size: 0,
+                                    })
+                                  }
+                                  className="absolute top-2.5 right-2.5 bg-black/70 hover:bg-black/90 text-white border border-white/20 px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 shadow-md backdrop-blur-xs transition-all z-10 cursor-pointer"
+                                  title="Open full-screen video preview"
                                 >
-                                  <Download className="h-3 w-3" /> Download MP4
-                                </a>
+                                  <Maximize2 className="h-3 w-3" /> Full Preview
+                                </button>
+                              </div>
+                              <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
+                                <span className="font-mono text-[10px]">Veo 2 • 60 FPS • {m.media.camera || "Dynamic Motion"}</span>
+                                <div className="flex items-center gap-3">
+                                  <button
+                                    onClick={() =>
+                                      setPreviewFile({
+                                        id: m.id,
+                                        file_name: `${m.media?.prompt ? m.media.prompt.slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, "_") : "motion"}.mp4`,
+                                        file_path: m.media?.url || "",
+                                        mime_type: "video/mp4",
+                                        file_size: 0,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 text-primary hover:underline font-medium cursor-pointer"
+                                  >
+                                    <Eye className="h-3 w-3" /> Watch Fullscreen
+                                  </button>
+                                  <a
+                                    href={m.media.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    download="veo2-motion.mp4"
+                                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground font-medium"
+                                  >
+                                    <Download className="h-3 w-3" /> Download MP4
+                                  </a>
+                                </div>
                               </div>
                             </div>
                           )}
@@ -1007,6 +1200,28 @@ export default function AIStudio() {
             <div className="max-w-3xl mx-auto pointer-events-auto">
               {/* The Input Card */}
               <div className="rounded-[26px] bg-muted/40 dark:bg-[#212124] border border-border/80 focus-within:border-primary/50 shadow-md backdrop-blur-sm transition-all p-3 space-y-2">
+                {/* Pending Attachments Strip */}
+                {pendingAttachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 p-1 pb-2 border-b border-border/40">
+                    {pendingAttachments.map((att, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-background border border-border text-[11px] shadow-xs"
+                      >
+                        <FileText className="h-3 w-3 text-primary shrink-0" />
+                        <span className="truncate max-w-[140px] font-medium">{att.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <Textarea
                   ref={textareaRef}
                   value={prompt}
@@ -1020,28 +1235,51 @@ export default function AIStudio() {
 
                 {/* Bottom Controls inside the Input Card */}
                 <div className="flex items-center justify-between pt-1">
-                  {/* Left: Quick Mode Selector */}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background/60 hover:bg-background border border-border/60 text-[11px] font-medium text-foreground transition-colors">
-                        <currentModeConfig.icon className={cn("h-3 w-3", currentModeConfig.color)} />
-                        <span>{currentModeConfig.shortLabel}</span>
-                        <ChevronDown className="h-2.5 w-2.5 text-muted-foreground" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-56 p-1">
-                      {MODES.map((m) => (
-                        <DropdownMenuItem
-                          key={m.id}
-                          onClick={() => setMode(m.id)}
-                          className={cn("flex items-center gap-2 text-[11.5px] cursor-pointer", mode === m.id ? "font-semibold text-primary" : "")}
-                        >
-                          <m.icon className={cn("h-3.5 w-3.5", m.color)} />
-                          <span>{m.label}</span>
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  {/* Left: Quick Mode Selector & File Attachment */}
+                  <div className="flex items-center gap-1.5">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background/60 hover:bg-background border border-border/60 text-[11px] font-medium text-foreground transition-colors cursor-pointer">
+                          <currentModeConfig.icon className={cn("h-3 w-3", currentModeConfig.color)} />
+                          <span>{currentModeConfig.shortLabel}</span>
+                          <ChevronDown className="h-2.5 w-2.5 text-muted-foreground" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-56 p-1">
+                        {MODES.map((m) => (
+                          <DropdownMenuItem
+                            key={m.id}
+                            onClick={() => setMode(m.id)}
+                            className={cn(
+                              "flex items-center gap-2 text-[11.5px] cursor-pointer",
+                              mode === m.id ? "font-semibold text-primary" : ""
+                            )}
+                          >
+                            <m.icon className={cn("h-3.5 w-3.5", m.color)} />
+                            <span>{m.label}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+
+                    {/* Hidden file input */}
+                    <input
+                      type="file"
+                      ref={fileInputRef}
+                      onChange={handleFileUpload}
+                      multiple
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-background/60 hover:bg-background border border-border/60 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                      title="Attach file, image, or document to analyze"
+                    >
+                      <Paperclip className="h-3 w-3" />
+                      <span className="hidden sm:inline">Attach</span>
+                    </button>
+                  </div>
 
                   {/* Right: Round Send / Stop Button */}
                   <div className="flex items-center gap-1.5">
@@ -1049,7 +1287,7 @@ export default function AIStudio() {
                       <Button
                         onClick={handleStopGeneration}
                         size="icon"
-                        className="h-8 w-8 rounded-full bg-foreground text-background hover:bg-foreground/90 transition-all shadow-xs"
+                        className="h-8 w-8 rounded-full bg-foreground text-background hover:bg-foreground/90 transition-all shadow-xs cursor-pointer"
                         title="Stop generation"
                       >
                         <Square className="h-3 w-3 fill-current" />
@@ -1057,12 +1295,12 @@ export default function AIStudio() {
                     ) : (
                       <Button
                         onClick={() => handleSend()}
-                        disabled={!prompt.trim()}
+                        disabled={!prompt.trim() && pendingAttachments.length === 0}
                         size="icon"
                         className={cn(
                           "h-8 w-8 rounded-full transition-all shadow-xs",
-                          prompt.trim()
-                            ? "bg-primary text-primary-foreground hover:scale-105 active:scale-95"
+                          prompt.trim() || pendingAttachments.length > 0
+                            ? "bg-primary text-primary-foreground hover:scale-105 active:scale-95 cursor-pointer"
                             : "bg-muted text-muted-foreground opacity-50 cursor-not-allowed"
                         )}
                         title="Send message"
@@ -1083,34 +1321,12 @@ export default function AIStudio() {
         </main>
       </div>
 
-      {/* Fullscreen Image Lightbox */}
-      <Dialog open={!!previewImage} onOpenChange={(open) => !open && setPreviewImage(null)}>
-        <DialogContent className="max-w-4xl p-3 bg-black/95 border-zinc-800">
-          <DialogTitle className="sr-only">Artwork Preview</DialogTitle>
-          <DialogDescription className="sr-only">Full resolution view of generated artwork</DialogDescription>
-          {previewImage && (
-            <div className="relative flex flex-col items-center">
-              <img
-                src={previewImage}
-                alt="Artwork preview"
-                className="max-h-[80vh] w-auto rounded-xl object-contain"
-              />
-              <div className="mt-3 flex items-center justify-between w-full px-2">
-                <span className="text-[11px] text-zinc-400 font-mono">1024x1024 PNG</span>
-                <a
-                  href={previewImage}
-                  target="_blank"
-                  rel="noreferrer"
-                  download="ai-artwork.png"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 text-zinc-200 hover:bg-zinc-700 rounded-lg text-[12px] font-medium transition-colors"
-                >
-                  <Download className="h-3.5 w-3.5" /> Download
-                </a>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* Edge-to-edge File & Media Preview Modal */}
+      <FilePreview
+        file={previewFile}
+        open={!!previewFile}
+        onOpenChange={(open) => !open && setPreviewFile(null)}
+      />
     </AppLayout>
   );
 }

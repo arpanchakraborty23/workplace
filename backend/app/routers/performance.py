@@ -161,7 +161,7 @@ async def _check_performance_access(
 
 @router.get("/team-summary")
 async def team_performance_summary(
-    period_type: str = Query("yearly", regex="^(yearly|quarterly|monthly)$"),
+    period_type: str = Query("yearly", pattern="^(yearly|quarterly|monthly)$"),
     year: int = Query(2026),
     period: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
@@ -369,7 +369,7 @@ async def team_performance_summary(
 @router.get("/employee/{user_id}")
 async def employee_performance_detail(
     user_id: str,
-    period_type: str = Query("yearly", regex="^(yearly|quarterly|monthly)$"),
+    period_type: str = Query("yearly", pattern="^(yearly|quarterly|monthly)$"),
     year: int = Query(2026),
     period: str | None = Query(None),
     db: AsyncSession = Depends(get_db),

@@ -148,7 +148,8 @@ def _coerce(colattr, v):
 
 def _apply_filters(stmt, model, params: dict):
     # Canonical forms: `col=val` (eq) or `op__col=val` where op in
-    # eq/neq/gt/gte/lt/lte/in. `in` values are comma-separated.
+    # eq/neq/gt/gte/lt/lte/in/ilike. `in` values are comma-separated.
+    # `ilike` does case-insensitive pattern match (%val%).
     for k, v in params.items():
         if k in ("order", "limit", "offset", "single", "select"):
             continue
@@ -175,6 +176,8 @@ def _apply_filters(stmt, model, params: dict):
             stmt = stmt.where(colattr < _coerce(colattr, v))
         elif op == "lte":
             stmt = stmt.where(colattr <= _coerce(colattr, v))
+        elif op == "ilike":
+            stmt = stmt.where(colattr.ilike(f"%{v}%"))
     return stmt
 
 

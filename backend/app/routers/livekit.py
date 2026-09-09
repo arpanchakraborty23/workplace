@@ -196,6 +196,8 @@ async def start_recording(
         if not mt:
             mt = Meeting(
                 created_by=user["user_id"],
+                recorded_by=user["user_id"],
+                recording_shared_with="",  # strictly private to person who clicked record
                 title=room,
                 scheduled_at=datetime.now(tz=IST).isoformat(),
                 duration_minutes=30,
@@ -209,7 +211,11 @@ async def start_recording(
             await db.execute(
                 sa_update(Meeting)
                 .where(Meeting.meeting_link == room)
-                .values(recording_url=f"egress:{info.egress_id}")
+                .values(
+                    recording_url=f"egress:{info.egress_id}",
+                    recorded_by=user["user_id"],
+                    recording_shared_with="",  # private by default until shared
+                )
             )
             await db.commit()
     except Exception:
