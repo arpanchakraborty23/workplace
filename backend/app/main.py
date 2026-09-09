@@ -31,6 +31,7 @@ from app.routers import (
     leaves,
     livekit,
     meetings,
+    performance,
     policies,
     profiles,
     projects,
@@ -103,10 +104,14 @@ async def seed_default_data() -> None:
         from app.models.user import RolePermission as _RolePermission
 
         async with async_session() as s:
-            n = (await s.execute(_select(_func.count()).select_from(_RolePermission))).scalar() or 0
-            if n == 0:
-                for role in _ROLES:
-                    for pk in _PAGE_KEYS:
+            existing_rps = (
+                await s.execute(_select(_RolePermission.role, _RolePermission.page_key))
+            ).all()
+            existing_set = {(r[0], r[1]) for r in existing_rps}
+            added_rp = 0
+            for role in _ROLES:
+                for pk in _PAGE_KEYS:
+                    if (role, pk) not in existing_set:
                         s.add(
                             _RolePermission(
                                 role=role,
@@ -114,12 +119,10 @@ async def seed_default_data() -> None:
                                 granted=_DEFAULTS[role].get(pk, False),
                             )
                         )
+                        added_rp += 1
+            if added_rp:
                 await s.commit()
-                logger.info(
-                    "background: seeded role_permissions (%d roles x %d pages)",
-                    len(_ROLES),
-                    len(_PAGE_KEYS),
-                )
+                logger.info("background: seeded %d missing role_permissions", added_rp)
 
         async with async_session() as s:
             n = (
@@ -222,7 +225,25 @@ async def lifespan(app: FastAPI):
                     )
                 )
                 await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS default_storage_quota_mb INTEGER NOT NULL DEFAULT 2048"
+                    )
+                )
+                await conn.execute(
                     text("ALTER TABLE company_settings ALTER COLUMN user_id DROP NOT NULL")
+                )
+                await conn.execute(
+                    text(
+                        """
+                        CREATE TABLE IF NOT EXISTS user_storage_quotas (
+                            user_id VARCHAR PRIMARY KEY,
+                            quota_bytes BIGINT NOT NULL DEFAULT 2147483648,
+                            is_unlimited BOOLEAN NOT NULL DEFAULT FALSE,
+                            created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+                            updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
+                        )
+                        """
+                    )
                 )
             logger.info("startup: database initialization completed")
         except Exception:
@@ -341,6 +362,7 @@ root_router.include_router(policies.router)
 root_router.include_router(events.router)
 root_router.include_router(user_settings.router)
 root_router.include_router(ai.router)
+root_router.include_router(performance.router)
 
 app.include_router(root_router)
 

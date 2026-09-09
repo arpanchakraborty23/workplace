@@ -36,13 +36,14 @@ async def projects_analytics(
     uid = user.get("user_id")
 
     # ---- Determine which projects this user can see ----
-    if role == "team_lead" and not is_privileged(user.get("roles", [])):
+    if not is_privileged(user.get("roles", [])):
         my_project_ids = (
             (
                 await db.execute(
                     select(Project.id).where(
                         or_(
                             Project.lead_id == uid,
+                            Project.created_by == uid,
                             Project.id.in_(
                                 select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
                             ),
@@ -57,8 +58,8 @@ async def projects_analytics(
         my_project_ids = (await db.execute(select(Project.id))).scalars().all()
 
     # ---- KPI queries ----
-    # Total projects (all, or filtered for team_lead)
-    if role == "team_lead" and not is_privileged(user.get("roles", [])):
+    # Total projects (all, or filtered for non-privileged users)
+    if not is_privileged(user.get("roles", [])):
         total_projects = len(my_project_ids)
     else:
         total_projects = (await db.execute(select(func.count(Project.id)))).scalar_one()
@@ -78,7 +79,7 @@ async def projects_analytics(
     completed_projects = status_map.get("completed", 0)
 
     # ---- Tasks aggregation over accessible projects ----
-    if role == "team_lead" and not is_privileged(user.get("roles", [])):
+    if not is_privileged(user.get("roles", [])):
         task_total = (
             await db.execute(
                 select(func.count(Task.id))

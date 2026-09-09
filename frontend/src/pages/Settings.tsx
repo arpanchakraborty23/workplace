@@ -17,7 +17,7 @@ import {
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
   Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity, Clock,
-  Volume2, Play, Check, Sparkles,
+  Volume2, Play, Check, Sparkles, HardDrive,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
@@ -26,6 +26,7 @@ import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
 import { PoliciesAdminTab } from "@/components/settings/PoliciesAdminTab";
 import { CorporateLogsTab } from "@/components/settings/CorporateLogsTab";
 import { AIUsageTab } from "@/components/settings/AIUsageTab";
+import { StorageAdminTab } from "@/components/settings/StorageAdminTab";
 import {
   AVAILABLE_TONES,
   getSelectedTone,
@@ -177,7 +178,13 @@ function ProfileTab() {
 
 // ─── Team Tab (admin only) ────────────────────────────────────────
 
-const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", label: "Team Lead" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
+const ROLES = [
+  { value: "employee", label: "Employee" },
+  { value: "team_lead", label: "Team Lead" },
+  { value: "manager", label: "Manager" },
+  { value: "hr", label: "HR" },
+  { value: "admin", label: "Admin" },
+];
 
 function TeamTab() {
   const { user, isAdmin } = useAuth();
@@ -1068,7 +1075,9 @@ function LeaveAdminTab() {
 // ─── Main Settings Page ────────────────────────────────────────────
 
 export default function Settings() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isHr } = useAuth();
+  const canManageHR = isAdmin || isHr;
+
   return (
     <AppLayout>
       <div className="flex flex-col h-full">
@@ -1083,17 +1092,22 @@ export default function Settings() {
                 <TabsTrigger value="profile" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                   <User className="h-3.5 w-3.5" /> Profile
                 </TabsTrigger>
-                {isAdmin && (
+                {canManageHR && (
                   <TabsTrigger value="team" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <Users className="h-3.5 w-3.5" /> Team
                   </TabsTrigger>
                 )}
-                {isAdmin && (
-                  <TabsTrigger value="permissions" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                    <ShieldCheck className="h-3.5 w-3.5" /> Permissions
+                {canManageHR && (
+                  <TabsTrigger value="storage" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <HardDrive className="h-3.5 w-3.5 text-primary" /> Storage
                   </TabsTrigger>
                 )}
                 {isAdmin && (
+                  <TabsTrigger value="permissions" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <ShieldCheck className="h-3.5 w-3.5" /> Access Control
+                  </TabsTrigger>
+                )}
+                {canManageHR && (
                   <TabsTrigger value="policies" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <ScrollText className="h-3.5 w-3.5" /> Policies
                   </TabsTrigger>
@@ -1112,7 +1126,7 @@ export default function Settings() {
                 <TabsTrigger value="ai-usage" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full text-foreground font-medium">
                   <Sparkles className="h-3.5 w-3.5 text-primary" /> AI Usage & Cost
                 </TabsTrigger>
-                {isAdmin && (
+                {canManageHR && (
                   <TabsTrigger value="leave" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <CalendarDaysIcon className="h-3.5 w-3.5" /> Leave & Holidays
                   </TabsTrigger>
@@ -1122,14 +1136,15 @@ export default function Settings() {
 
             <div className="flex-1 min-w-0">
               <TabsContent value="profile" className="m-0"><ProfileTab /></TabsContent>
-              {isAdmin && <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>}
+              {canManageHR && <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>}
+              {canManageHR && <TabsContent value="storage" className="m-0"><StorageAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="permissions" className="m-0"><PermissionsAdminTab /></TabsContent>}
-              {isAdmin && <TabsContent value="policies" className="m-0"><PoliciesAdminTab /></TabsContent>}
+              {canManageHR && <TabsContent value="policies" className="m-0"><PoliciesAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="logs" className="m-0"><CorporateLogsTab /></TabsContent>}
               <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
               <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
               <TabsContent value="ai-usage" className="m-0"><AIUsageTab /></TabsContent>
-              {isAdmin && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
+              {canManageHR && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
             </div>
           </Tabs>
         </div>

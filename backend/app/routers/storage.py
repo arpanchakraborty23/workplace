@@ -4,11 +4,18 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_roles
+from app.db.session import get_db
+from app.models.hr import CompanySettings
+from app.models.user import Profile
+from app.models.workplace import UserStorageQuota, WorkplaceFile
 from app.services.cache import cache
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
@@ -92,20 +99,314 @@ def build_content_proxy_url(bucket: str, path: str) -> str:
     return f"/api/storage/{bucket}/content?path={quote(path, safe='')}"
 
 
+FILE_CATEGORIES: dict[str, set[str]] = {
+    "Documents": {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf", "odt"},
+    "Images": {"png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tiff"},
+    "Videos": {"mp4", "webm", "mkv", "avi", "mov", "wmv", "m4v"},
+    "Audio": {"mp3", "wav", "m4a", "ogg", "aac", "flac"},
+    "Archives": {"zip", "rar", "7z", "tar", "gz", "bz2", "7zip"},
+    "Code & Text": {
+        "js",
+        "ts",
+        "jsx",
+        "tsx",
+        "py",
+        "json",
+        "html",
+        "css",
+        "md",
+        "sql",
+        "sh",
+        "xml",
+    },
+}
+
+
+def _categorize(filename: str, mime: str) -> str:
+    ext = (filename.split(".")[-1] if "." in filename else "").lower()
+    for cat, exts in FILE_CATEGORIES.items():
+        if ext in exts:
+            return cat
+    if "image/" in (mime or ""):
+        return "Images"
+    if "video/" in (mime or ""):
+        return "Videos"
+    if "audio/" in (mime or ""):
+        return "Audio"
+    if "pdf" in (mime or "") or "document" in (mime or "") or "sheet" in (mime or ""):
+        return "Documents"
+    return "Other"
+
+
+class UserQuotaPayload(BaseModel):
+    quota_bytes: int
+    is_unlimited: bool = False
+
+
+class DefaultQuotaPayload(BaseModel):
+    default_quota_mb: int
+
+
+@router.get("/overview")
+async def storage_overview(
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    total_bytes = (
+        await db.execute(select(func.coalesce(func.sum(WorkplaceFile.file_size), 0)))
+    ).scalar() or 0
+    total_files = (await db.execute(select(func.count(WorkplaceFile.id)))).scalar() or 0
+
+    cs = (await db.execute(select(CompanySettings))).scalars().first()
+    default_quota_mb = cs.default_storage_quota_mb if cs and cs.default_storage_quota_mb else 2048
+
+    files_res = await db.execute(
+        select(WorkplaceFile.file_name, WorkplaceFile.mime_type, WorkplaceFile.file_size)
+    )
+    files_rows = files_res.all()
+
+    cat_sizes: dict[str, int] = {k: 0 for k in FILE_CATEGORIES}
+    cat_sizes["Other"] = 0
+    cat_counts: dict[str, int] = {k: 0 for k in FILE_CATEGORIES}
+    cat_counts["Other"] = 0
+
+    for fn, mt, sz in files_rows:
+        cat = _categorize(fn or "", mt or "")
+        cat_sizes[cat] = cat_sizes.get(cat, 0) + (sz or 0)
+        cat_counts[cat] = cat_counts.get(cat, 0) + 1
+
+    cat_palette: dict[str, str] = {
+        "Documents": "hsl(217, 91%, 60%)",
+        "Images": "hsl(142, 71%, 45%)",
+        "Videos": "hsl(270, 70%, 60%)",
+        "Audio": "hsl(38, 92%, 50%)",
+        "Archives": "hsl(25, 95%, 53%)",
+        "Code & Text": "hsl(180, 70%, 45%)",
+        "Other": "hsl(220, 15%, 60%)",
+    }
+
+    breakdown = []
+    for cat, sz in cat_sizes.items():
+        if cat_counts.get(cat, 0) > 0 or sz > 0:
+            pct = round((sz / total_bytes * 100), 1) if total_bytes > 0 else 0
+            breakdown.append(
+                {
+                    "category": cat,
+                    "size_bytes": sz,
+                    "count": cat_counts.get(cat, 0),
+                    "percentage": pct,
+                    "color": cat_palette.get(cat, "hsl(220, 15%, 60%)"),
+                }
+            )
+
+    top_consumers_query = (
+        select(
+            WorkplaceFile.uploaded_by,
+            Profile.full_name,
+            Profile.avatar_url,
+            Profile.department,
+            func.sum(WorkplaceFile.file_size).label("used_bytes"),
+            func.count(WorkplaceFile.id).label("file_count"),
+        )
+        .outerjoin(Profile, WorkplaceFile.uploaded_by == Profile.user_id)
+        .group_by(
+            WorkplaceFile.uploaded_by,
+            Profile.full_name,
+            Profile.avatar_url,
+            Profile.department,
+        )
+        .order_by(desc("used_bytes"))
+        .limit(10)
+    )
+    top_rows = (await db.execute(top_consumers_query)).all()
+    top_consumers = [
+        {
+            "user_id": r[0],
+            "full_name": r[1] or "Unknown",
+            "avatar_url": r[2],
+            "department": r[3] or "General",
+            "used_bytes": r[4] or 0,
+            "file_count": r[5] or 0,
+        }
+        for r in top_rows
+    ]
+
+    return {
+        "total_bytes": total_bytes,
+        "total_files": total_files,
+        "default_quota_mb": default_quota_mb,
+        "breakdown": sorted(breakdown, key=lambda x: x["size_bytes"], reverse=True),
+        "top_consumers": top_consumers,
+    }
+
+
+@router.get("/users")
+async def storage_users(
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    profiles = (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
+
+    cs = (await db.execute(select(CompanySettings))).scalars().first()
+    default_quota_mb = cs.default_storage_quota_mb if cs and cs.default_storage_quota_mb else 2048
+    default_bytes = default_quota_mb * 1024 * 1024
+
+    quotas = (await db.execute(select(UserStorageQuota))).scalars().all()
+    quota_map = {q.user_id: q for q in quotas}
+
+    usage_res = await db.execute(
+        select(
+            WorkplaceFile.uploaded_by,
+            func.sum(WorkplaceFile.file_size).label("used_bytes"),
+            func.count(WorkplaceFile.id).label("file_count"),
+        ).group_by(WorkplaceFile.uploaded_by)
+    )
+    usage_map = {r[0]: (r[1] or 0, r[2] or 0) for r in usage_res.all()}
+
+    user_list = []
+    for p in profiles:
+        uid = p.user_id
+        used, count = usage_map.get(uid, (0, 0))
+        user_quota = quota_map.get(uid)
+        is_unlimited = user_quota.is_unlimited if user_quota else False
+        quota = user_quota.quota_bytes if (user_quota and user_quota.quota_bytes) else default_bytes
+
+        if is_unlimited:
+            pct = 0.0
+            status = "unlimited"
+        else:
+            pct = round((used / quota * 100), 1) if quota > 0 else 0.0
+            if pct >= 100:
+                status = "exceeded"
+            elif pct >= 90:
+                status = "critical"
+            elif pct >= 75:
+                status = "warning"
+            else:
+                status = "normal"
+
+        user_list.append(
+            {
+                "user_id": uid,
+                "full_name": p.full_name or "Unknown",
+                "email": p.email,
+                "avatar_url": p.avatar_url,
+                "department": p.department or "General",
+                "designation": p.designation or "",
+                "emp_no": p.emp_no,
+                "used_bytes": used,
+                "quota_bytes": quota,
+                "is_unlimited": is_unlimited,
+                "usage_percentage": pct,
+                "file_count": count,
+                "status": status,
+            }
+        )
+
+    return user_list
+
+
+@router.put("/users/{user_id}/quota")
+async def update_user_quota(
+    user_id: str,
+    payload: UserQuotaPayload,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(require_roles("admin", "hr")),
+):
+    q = (
+        (await db.execute(select(UserStorageQuota).where(UserStorageQuota.user_id == user_id)))
+        .scalars()
+        .first()
+    )
+    if q:
+        q.quota_bytes = payload.quota_bytes
+        q.is_unlimited = payload.is_unlimited
+    else:
+        q = UserStorageQuota(
+            user_id=user_id, quota_bytes=payload.quota_bytes, is_unlimited=payload.is_unlimited
+        )
+        db.add(q)
+    await db.commit()
+    return {"user_id": user_id, "quota_bytes": q.quota_bytes, "is_unlimited": q.is_unlimited}
+
+
+@router.put("/default-quota")
+async def update_default_quota(
+    payload: DefaultQuotaPayload,
+    db: AsyncSession = Depends(get_db),
+    cur=Depends(require_roles("admin", "hr")),
+):
+    cs = (await db.execute(select(CompanySettings))).scalars().first()
+    if not cs:
+        cs = CompanySettings(
+            company_name="MarKom", default_storage_quota_mb=payload.default_quota_mb
+        )
+        db.add(cs)
+    else:
+        cs.default_storage_quota_mb = payload.default_quota_mb
+    await db.commit()
+    return {"default_quota_mb": cs.default_storage_quota_mb}
+
+
 @router.post("/{bucket}/upload")
 async def upload(
     bucket: str,
     file: UploadFile = File(...),
     path: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
+    data = await file.read()
+
+    # Storage quota enforcement for workplace files
+    if bucket in ("workplace-files", "workplace_files", "recordings"):
+        incoming_size = len(data)
+        res = await db.execute(
+            select(func.coalesce(func.sum(WorkplaceFile.file_size), 0)).where(
+                WorkplaceFile.uploaded_by == user["user_id"]
+            )
+        )
+        current_used = res.scalar() or 0
+
+        q_row = (
+            (
+                await db.execute(
+                    select(UserStorageQuota).where(UserStorageQuota.user_id == user["user_id"])
+                )
+            )
+            .scalars()
+            .first()
+        )
+
+        is_unlimited = q_row.is_unlimited if q_row else False
+        if not is_unlimited:
+            if q_row and q_row.quota_bytes:
+                quota_bytes = q_row.quota_bytes
+            else:
+                cs = (await db.execute(select(CompanySettings))).scalars().first()
+                default_mb = (
+                    cs.default_storage_quota_mb if cs and cs.default_storage_quota_mb else 2048
+                )
+                quota_bytes = default_mb * 1024 * 1024
+
+            if current_used + incoming_size > quota_bytes:
+                limit_mb = quota_bytes / (1024 * 1024)
+                used_mb = current_used / (1024 * 1024)
+                limit_str = (
+                    f"{limit_mb / 1024:.1f} GB" if limit_mb >= 1024 else f"{limit_mb:.0f} MB"
+                )
+                used_str = f"{used_mb / 1024:.2f} GB" if used_mb >= 1024 else f"{used_mb:.1f} MB"
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Storage quota exceeded ({used_str} used of {limit_str} limit). Contact HR or an Administrator.",
+                )
+
     backend, _, mode = _get_gcs_bucket(bucket)
     prefix = _prefix(bucket)
     dest_path = path or f"{user['user_id']}/{uuid.uuid4().hex}-{file.filename}"
     # Namespace within the shared bucket so avatars and files stay separate
     if not dest_path.startswith(prefix + "/"):
         dest_path = f"{prefix}/{dest_path}"
-    data = await file.read()
     # Detect content-type from filename (more reliable than browser-reported type)
     content_type = (
         mimetypes.guess_type(file.filename or "")[0]
@@ -203,11 +504,19 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
 async def get_content(
     bucket: str,
     path: str,
+    request: Request,
     as_text: bool = False,
     token: str | None = Query(None),
-    user=Depends(get_current_user),
 ):
     """Proxy file content to avoid CORS issues with GCS signed URLs."""
+    # Allow public access for avatars, ai-generated imagery, and markdown reports
+    is_public = bucket == "avatars" or "ai-generated" in path or "ai-reports" in path
+    if not is_public:
+        auth_header = request.headers.get("authorization", "")
+        has_auth = bool(token or auth_header)
+        if not has_auth:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+
     backend, _, mode = _get_gcs_bucket(bucket)
     prefix = _prefix(bucket)
     full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"

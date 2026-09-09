@@ -1,11 +1,24 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.ist import now_ist
 from app.db.base import Base
+
+
+class UserStorageQuota(Base):
+    """Per-user storage quota override or unlimited flag."""
+
+    __tablename__ = "user_storage_quotas"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    # Stored in bytes: 2 * 1024 * 1024 * 1024 = 2147483648 (2GB default)
+    quota_bytes: Mapped[int] = mapped_column(BigInteger, default=2147483648)
+    is_unlimited: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 
 class WorkplaceFile(Base):

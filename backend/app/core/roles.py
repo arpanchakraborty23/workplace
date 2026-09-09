@@ -7,9 +7,9 @@ Roles: admin > manager > team_lead > employee
 - admin:      everything incl. role management
 """
 
-ROLES = ("admin", "manager", "team_lead", "employee")
+ROLES = ("admin", "hr", "manager", "team_lead", "employee")
 
-ROLE_RANK: dict[str, int] = {"employee": 1, "team_lead": 2, "manager": 3, "admin": 4}
+ROLE_RANK: dict[str, int] = {"employee": 1, "team_lead": 2, "manager": 3, "hr": 4, "admin": 5}
 
 # Legacy aliases accepted on read (migrated to employee)
 LEGACY_ALIASES: dict[str, str] = {"user": "employee", "moderator": "team_lead"}
@@ -22,11 +22,14 @@ LEGACY_ALIASES: dict[str, str] = {"user": "employee", "moderator": "team_lead"}
 # ADMIN_ONLY_WRITE_TABLES below.
 EMPLOYEE_BLOCKED_TABLES = {"clients", "project_members"}
 
-# Tables readable by all authenticated users, but only admin may create/update/delete.
+# Tables readable by all authenticated users, but only admin (or HR where permitted) may create/update/delete.
 ADMIN_ONLY_WRITE_TABLES = {"leave_types", "company_holidays", "company_settings"}
 
 # Tables blocked for team_lead (clients are manager/admin only)
 TEAM_LEAD_BLOCKED_TABLES = {"clients"}
+
+# Tables blocked for HR (clients are strictly for business managers/admins, not HR)
+HR_BLOCKED_TABLES = {"clients"}
 
 # ---------------------------------------------------------------
 # Page-level permissions (frontend navigation + route gating)
@@ -48,6 +51,7 @@ PAGE_KEYS = (
     "team",
     "attendance",
     "leaves",
+    "performance",
     "settings",
 )
 
@@ -57,6 +61,23 @@ PAGE_KEYS = (
 # but listing them keeps the matrix complete.
 DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
     "admin": {k: True for k in PAGE_KEYS},
+    "hr": {
+        "home": True,
+        "analytics": True,
+        "tasks": True,
+        "worksheet": True,
+        "calendar": True,
+        "projects": True,  # Scoped strictly to projects HR is involved in (enforced in API)
+        "clients": False,  # Blocked: HR has zero access to clients
+        "chat": True,
+        "meetings": True,
+        "files": True,
+        "team": True,
+        "attendance": True,
+        "leaves": True,
+        "performance": True,
+        "settings": True,
+    },
     "manager": {k: True for k in PAGE_KEYS},
     "team_lead": {
         "home": True,
@@ -72,6 +93,7 @@ DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
         "team": True,
         "attendance": True,
         "leaves": True,
+        "performance": True,
         "settings": True,
     },
     "employee": {
@@ -88,6 +110,7 @@ DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
         "team": False,
         "attendance": False,
         "leaves": False,
+        "performance": False,
         "settings": True,
     },
 }

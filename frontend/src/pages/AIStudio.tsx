@@ -4,7 +4,7 @@ import { AppLayout } from "@/components/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -383,13 +383,24 @@ export default function AIStudio() {
         }
 
         const data = await res.json();
+        let resolvedMedia = data.media;
+        if (resolvedMedia?.url && resolvedMedia.url.startsWith("/")) {
+          const token = localStorage.getItem("token") || localStorage.getItem("access_token") || "";
+          const delim = resolvedMedia.url.includes("?") ? "&" : "?";
+          const authParam = token ? `${delim}token=${encodeURIComponent(token)}` : "";
+          resolvedMedia = {
+            ...resolvedMedia,
+            url: `${apiHost}${resolvedMedia.url}${authParam}`,
+          };
+        }
+
         const aiMsg: AIMessage = {
           id: `ai-${Date.now()}`,
           role: "assistant",
           content: data.text || "",
           mode: data.mode || mode,
           modelName: data.model || currentModeConfig.label,
-          media: data.media,
+          media: resolvedMedia,
           sources: data.sources,
           createdAt: new Date().toISOString(),
         };
@@ -501,16 +512,51 @@ export default function AIStudio() {
       const decoder = new TextDecoder();
       let accumulatedText = "";
       let finalModel = currentModeConfig.label;
+      let streamedSources: WebSource[] | undefined = undefined;
+      let buffer = "";
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        const chunkStr = decoder.decode(value, { stream: true });
-        const lines = chunkStr.split("\n");
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || ""; // Keep partial line in buffer
+
         for (const line of lines) {
-          if (line.startsWith("data: ")) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith("data: ")) {
             try {
-              const payload = JSON.parse(line.slice(6));
+              const payload = JSON.parse(trimmed.slice(6));
+              if (payload.sources && Array.isArray(payload.sources)) {
+                streamedSources = payload.sources;
+                setSessions((prev) =>
+                  prev.map((s) =>
+                    s.id === targetSessionId
+                      ? {
+                          ...s,
+                          messages: s.messages.map((m) =>
+                            m.id === aiMsgId ? { ...m, sources: streamedSources } : m
+                          ),
+                        }
+                      : s
+                  )
+                );
+              }
+              if (payload.error) {
+                accumulatedText += `\n⚠️ ${payload.error}`;
+                setSessions((prev) =>
+                  prev.map((s) =>
+                    s.id === targetSessionId
+                      ? {
+                          ...s,
+                          messages: s.messages.map((m) =>
+                            m.id === aiMsgId ? { ...m, content: accumulatedText } : m
+                          ),
+                        }
+                      : s
+                  )
+                );
+              }
               if (payload.chunk) {
                 accumulatedText += payload.chunk;
                 setSessions((prev) =>
@@ -534,14 +580,20 @@ export default function AIStudio() {
         }
       }
 
-      // Finalize message with model name
+      // Finalize message with model name and citations
       setSessions((prev) =>
         prev.map((s) =>
           s.id === targetSessionId
             ? {
                 ...s,
                 messages: s.messages.map((m) =>
-                  m.id === aiMsgId ? { ...m, modelName: finalModel } : m
+                  m.id === aiMsgId
+                    ? {
+                        ...m,
+                        modelName: finalModel,
+                        sources: streamedSources || m.sources,
+                      }
+                    : m
                 ),
               }
             : s
@@ -1034,6 +1086,8 @@ export default function AIStudio() {
       {/* Fullscreen Image Lightbox */}
       <Dialog open={!!previewImage} onOpenChange={(open) => !open && setPreviewImage(null)}>
         <DialogContent className="max-w-4xl p-3 bg-black/95 border-zinc-800">
+          <DialogTitle className="sr-only">Artwork Preview</DialogTitle>
+          <DialogDescription className="sr-only">Full resolution view of generated artwork</DialogDescription>
           {previewImage && (
             <div className="relative flex flex-col items-center">
               <img

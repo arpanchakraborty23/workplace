@@ -69,12 +69,12 @@ ALLOWED_ROLES = set(ROLES)
 
 
 def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
-    # Dict dispatch: admin gets all, self gets self set, else minimal
-    if "admin" in requester_roles:
+    # Dict dispatch: admin and hr get full fields, self gets self set, else minimal
+    if "admin" in requester_roles or "hr" in requester_roles:
         return FIELD_POLICY["admin"]
     if is_self:
         return FIELD_POLICY["self"]
-    return set()  # non-admin editing others = forbidden
+    return set()  # non-admin/hr editing others = forbidden
 
 
 @router.get("")
@@ -86,7 +86,7 @@ async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_cu
         .order_by(Profile.full_name)
     )
     rows = res.all()
-    is_admin = "admin" in user["roles"]
+    is_admin_or_hr = "admin" in user["roles"] or "hr" in user["roles"]
 
     # Cache employee list
     cache_key = CacheKeys.employees()
@@ -107,16 +107,16 @@ async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_cu
         {
             "user_id": row[0].user_id,
             "full_name": row[0].full_name,
-            "email": row[0].email if is_admin else None,
+            "email": row[0].email if is_admin_or_hr else None,
             "avatar_url": row[0].avatar_url,
             "emp_no": row[0].emp_no,
             "department": row[0].department,
             "designation": row[0].designation,
             "job_title": row[0].job_title,
-            "employment_type": row[0].employment_type if is_admin else None,
-            "join_date": row[0].join_date if is_admin else None,
+            "employment_type": row[0].employment_type if is_admin_or_hr else None,
+            "join_date": row[0].join_date if is_admin_or_hr else None,
             "manager_id": row[0].manager_id,
-            "phone": row[0].phone if is_admin else None,
+            "phone": row[0].phone if is_admin_or_hr else None,
             "role": normalize_role(row[1]),
             "created_at": row[0].created_at.isoformat() if row[0].created_at else None,
         }
@@ -140,8 +140,8 @@ async def get_employee(
 
     p, role = row[0], row[1]
     is_self = cur["user_id"] == user_id
-    is_admin = "admin" in cur["roles"]
-    show_sensitive = is_admin or is_self
+    is_admin_or_hr = "admin" in cur["roles"] or "hr" in cur["roles"]
+    show_sensitive = is_admin_or_hr or is_self
 
     return {
         "user_id": p.user_id,
@@ -170,7 +170,7 @@ async def update_employee(
     is_self = cur["user_id"] == user_id
     allowed = _allowed_fields(cur["roles"], is_self)
     if not allowed:
-        raise HTTPException(status_code=403, detail="Forbidden: admin only for editing others")
+        raise HTTPException(status_code=403, detail="Forbidden: admin/hr only for editing others")
     # Dict-driven: only keep allowed fields that are not None
     updates = {k: v for k, v in payload.model_dump(exclude_none=True).items() if k in allowed}
     if not updates:
@@ -179,10 +179,11 @@ async def update_employee(
     # Validate role via dict
     if "role" in updates and updates["role"] not in ALLOWED_ROLES:
         raise HTTPException(status_code=400, detail="Invalid role")
-    if "role" in updates and "admin" not in cur["roles"]:
-        raise HTTPException(status_code=403, detail="Only admin can change role")
-    if "manager_id" in updates and "admin" not in cur["roles"]:
-        raise HTTPException(status_code=403, detail="Only admin can change reporting manager")
+    can_change_admin_fields = "admin" in cur["roles"] or "hr" in cur["roles"]
+    if "role" in updates and not can_change_admin_fields:
+        raise HTTPException(status_code=403, detail="Only admin or HR can change role")
+    if "manager_id" in updates and not can_change_admin_fields:
+        raise HTTPException(status_code=403, detail="Only admin or HR can change reporting manager")
     # Prevent self-reporting loop via dict check
     if updates.get("manager_id") == user_id:
         raise HTTPException(status_code=400, detail="Cannot report to self")

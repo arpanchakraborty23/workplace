@@ -551,6 +551,7 @@ async def ai_chat(
 @router.post("/stream")
 async def ai_stream_endpoint(
     payload: AIChatRequest,
+    db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
     """Server-Sent Events (SSE) streaming endpoint for real-time typewriter AI output."""
@@ -564,6 +565,7 @@ async def ai_stream_endpoint(
                 message=payload.message,
                 model_mode=payload.model_mode,
                 history=history_list,
+                db=db,
             ):
                 yield f"data: {json.dumps(item)}\n\n"
         except Exception as err:

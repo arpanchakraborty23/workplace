@@ -88,14 +88,18 @@ class Settings(BaseSettings):
         # Fallback check for service account json in backend folder
         backend_dir = Path(__file__).resolve().parents[2]
         for f in backend_dir.glob("*realestate*.json"):
-            return str(f)
-        return raw
+            if f.is_file():
+                return str(f)
+        return ""
 
 
 settings = Settings()
 
-# Ensure GOOGLE_APPLICATION_CREDENTIALS is set in env for all Google SDKs
-if settings.resolved_credentials_path:
-    import os
-
+# Ensure GOOGLE_APPLICATION_CREDENTIALS is set in env ONLY if valid file exists on disk,
+# otherwise remove it so Google SDKs can transparently use Application Default Credentials (ADC).
+if settings.resolved_credentials_path and os.path.exists(settings.resolved_credentials_path):
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = settings.resolved_credentials_path
+elif "GOOGLE_APPLICATION_CREDENTIALS" in os.environ and not os.path.exists(
+    os.environ["GOOGLE_APPLICATION_CREDENTIALS"]
+):
+    del os.environ["GOOGLE_APPLICATION_CREDENTIALS"]

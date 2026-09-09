@@ -7,6 +7,7 @@ from app.core.events import event_bus
 from app.core.roles import (
     DEFAULT_PERMISSIONS,
     PAGE_KEYS,
+    ROLE_RANK,
     ROLES,
     normalize_role,
     resolve_permissions,
@@ -111,7 +112,7 @@ async def update_role(
     user_id: str,
     payload: RoleUpdate,
     db: AsyncSession = Depends(get_db),
-    cur=Depends(require_roles("admin")),
+    cur=Depends(require_roles("admin", "hr")),
 ):
     if payload.role not in ROLE_TONE:
         raise HTTPException(status_code=400, detail="Invalid role")
@@ -239,9 +240,8 @@ async def get_user_permissions(
         "user_id": user_id,
         "role": max(
             user_roles,
-            key=lambda r: {"employee": 1, "team_lead": 2, "manager": 3, "admin": 4}.get(
-                normalize_role(r), 0
-            ),
+            key=lambda r: ROLE_RANK.get(normalize_role(r), 0),
+            default="employee",
         ),
         "effective": effective,
         "user_overrides": overrides,

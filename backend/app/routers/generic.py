@@ -19,6 +19,7 @@ from app.core.exceptions import CustomException
 from app.core.roles import (
     ADMIN_ONLY_WRITE_TABLES,
     EMPLOYEE_BLOCKED_TABLES,
+    HR_BLOCKED_TABLES,
     TEAM_LEAD_BLOCKED_TABLES,
     normalize_role,
 )
@@ -206,6 +207,7 @@ async def generic_list(
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
         employee = normalize_role(user.get("role")) == "employee"
         team_lead = normalize_role(user.get("role")) == "team_lead"
+        is_hr = normalize_role(user.get("role")) == "hr" or "hr" in user.get("roles", [])
 
         # Employees cannot read projects/clients at all
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
@@ -218,6 +220,10 @@ async def generic_list(
             raise HTTPException(
                 status_code=403, detail="Forbidden: team leads cannot access clients"
             )
+
+        # HR cannot read clients (unless explicitly granted admin or manager)
+        if table in HR_BLOCKED_TABLES and is_hr and not is_manager:
+            raise HTTPException(status_code=403, detail="Forbidden: HR cannot access clients")
 
         # Non-managers (team leads and employees) only see projects they are
         # connected to: lead, creator, project member, or assigned via task_assignees.
@@ -461,9 +467,13 @@ async def generic_insert(
         employee = normalize_role(user.get("role")) == "employee"
         team_lead = normalize_role(user.get("role")) == "team_lead"
 
-        # Admin-only write tables (leave_types, company_holidays): everyone reads, admin writes
-        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
-            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
+        # Admin/HR write tables (leave_types, company_holidays, company_settings): everyone reads, admin/hr writes
+        if table in ADMIN_ONLY_WRITE_TABLES and not any(
+            r in ("admin", "hr") for r in user.get("roles", [])
+        ):
+            raise HTTPException(
+                status_code=403, detail="Forbidden: only admin or HR can modify this"
+            )
 
         # Employees cannot create projects/clients
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
@@ -476,6 +486,11 @@ async def generic_insert(
             raise HTTPException(
                 status_code=403, detail="Forbidden: team leads cannot create clients"
             )
+
+        # HR cannot create clients
+        is_hr = normalize_role(user.get("role")) == "hr" or "hr" in user.get("roles", [])
+        if table in HR_BLOCKED_TABLES and is_hr and not is_manager:
+            raise HTTPException(status_code=403, detail="Forbidden: HR cannot create clients")
 
         # Only managers and admins can create projects (team leads/employees may still view/update their own)
         if table == "projects" and not is_manager:
@@ -730,8 +745,12 @@ async def generic_update(
                 payload = {k: v for k, v in payload.items() if k not in protected_fields}
         # Backend enforcement: role-gated table access
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
-        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
-            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
+        if table in ADMIN_ONLY_WRITE_TABLES and not any(
+            r in ("admin", "hr") for r in user.get("roles", [])
+        ):
+            raise HTTPException(
+                status_code=403, detail="Forbidden: only admin or HR can modify this"
+            )
         if table in ("projects", "clients") and not is_manager:
             raise HTTPException(
                 status_code=403,
@@ -871,8 +890,12 @@ async def generic_delete(
             raise HTTPException(status_code=403, detail="Cannot delete audit_logs")
         # Backend enforcement: role-gated table access
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
-        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
-            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
+        if table in ADMIN_ONLY_WRITE_TABLES and not any(
+            r in ("admin", "hr") for r in user.get("roles", [])
+        ):
+            raise HTTPException(
+                status_code=403, detail="Forbidden: only admin or HR can modify this"
+            )
         if table in ("projects", "clients") and not is_manager:
             raise HTTPException(
                 status_code=403,

@@ -34,26 +34,37 @@ _cached_creds = None
 
 
 def get_gcp_access_token() -> tuple[str | None, str | None]:
-    """Obtain valid OAuth2 access token and project ID using GCP service account credentials."""
+    """Obtain valid OAuth2 access token and project ID using GCP service account credentials or ADC."""
     global _cached_creds
-    creds_path = settings.resolved_credentials_path
-    if not creds_path or not os.path.exists(creds_path):
-        return None, None
     try:
         import google.auth
         from google.auth.transport.requests import Request as GoogleAuthRequest
 
-        if _cached_creds is None:
-            _cached_creds, project = google.auth.load_credentials_from_file(
-                creds_path,
-                scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        creds_path = settings.resolved_credentials_path
+        if creds_path and os.path.exists(creds_path):
+            if _cached_creds is None:
+                _cached_creds, project = google.auth.load_credentials_from_file(
+                    creds_path,
+                    scopes=["https://www.googleapis.com/auth/cloud-platform"],
+                )
+        else:
+            if "GOOGLE_APPLICATION_CREDENTIALS" in os.environ and not os.path.exists(
+                os.environ["GOOGLE_APPLICATION_CREDENTIALS"]
+            ):
+                del os.environ["GOOGLE_APPLICATION_CREDENTIALS"]
+            if _cached_creds is None:
+                _cached_creds, project = google.auth.default(
+                    scopes=["https://www.googleapis.com/auth/cloud-platform"]
+                )
+
+        if _cached_creds is not None:
+            if not _cached_creds.valid:
+                _cached_creds.refresh(GoogleAuthRequest())
+            project = settings.gcp_project_id or getattr(
+                _cached_creds, "project_id", "markom-realestate"
             )
-        if not _cached_creds.valid:
-            _cached_creds.refresh(GoogleAuthRequest())
-        project = settings.gcp_project_id or getattr(
-            _cached_creds, "project_id", "markom-realestate"
-        )
-        return _cached_creds.token, project
+            return _cached_creds.token, project
+        return None, None
     except Exception as e:
         logger.warning(f"Error obtaining GCP OAuth token: {e}")
         return None, None
@@ -69,11 +80,14 @@ async def _call_vertex_ai_generate(
     if not token or not project:
         return None
 
+    # Normalise model name for Vertex AI publisher models
+    vertex_model = model if model in ("gemini-2.5-flash", "gemini-2.5-pro") else "gemini-2.5-flash"
     try:
         url = (
             f"https://us-central1-aiplatform.googleapis.com/v1/projects/{project}"
-            f"/locations/us-central1/publishers/google/models/{model}:generateContent"
+            f"/locations/us-central1/publishers/google/models/{vertex_model}:generateContent"
         )
+
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -213,80 +227,14 @@ async def _chat_completion(
 # ─── 2. Streaming AI Generator ─────────────────────────────────────────
 
 
-async def stream_ai_request(
-    message: str,
-    model_mode: str = "chat",
-    history: list[dict[str, str]] | None = None,
-) -> AsyncGenerator[dict[str, Any]]:
-    """Yield token-by-token streaming chunks for chat/web/policy prompts."""
-    prompt = message.strip()
-    token, project = get_gcp_access_token()
-
-    # If Vertex AI is available, stream live SSE chunks directly
-    if token and project and model_mode in ("chat", "web", "policy"):
-        try:
-            url = (
-                f"https://us-central1-aiplatform.googleapis.com/v1/projects/{project}"
-                f"/locations/us-central1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
-            )
-            headers = {
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-            }
-            contents = []
-            if history:
-                for h in history[-6:]:
-                    role = "user" if h.get("role") == "user" else "model"
-                    contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
-            contents.append({"role": "user", "parts": [{"text": prompt}]})
-
-            async with (
-                httpx.AsyncClient(timeout=45.0) as client,
-                client.stream("POST", url, headers=headers, json={"contents": contents}) as resp,
-            ):
-                if resp.status_code == 200:
-                    async for line in resp.aiter_lines():
-                        if line.startswith("data: "):
-                            try:
-                                chunk_json = json.loads(line[6:])
-                                cands = chunk_json.get("candidates", [])
-                                if cands and cands[0].get("content", {}).get("parts"):
-                                    part_text = cands[0]["content"]["parts"][0].get("text", "")
-                                    if part_text:
-                                        yield {"chunk": part_text, "done": False}
-                            except Exception:
-                                pass
-                    yield {"chunk": "", "done": True, "model": "Gemini 3.6 Flash (Vertex AI)"}
-                    return
-        except Exception as e:
-            logger.warning(f"Vertex AI live streaming failed: {e}")
-
-    # Fallback to simulated smooth token streaming from complete response
-    complete_reply = _generate_local_chat_reply(prompt)
-    words = complete_reply.split(" ")
-    accumulated = ""
-    for i in range(0, len(words), 3):
-        chunk = " ".join(words[i : i + 3]) + " "
-        accumulated += chunk
-        yield {"chunk": chunk, "done": False}
-        await asyncio.sleep(0.03)
-
-    yield {"chunk": "", "done": True, "model": "Gemini 3.6 Flash (Workplace Assistant)"}
-
-
-# ─── 3. Web Search Agent (Grounding + Citations) ──────────────────────
-
-
-async def _chat_with_web_search(
-    prompt: str, history: list[dict[str, str]] | None = None
-) -> dict[str, Any]:
-    """Perform live web search grounding and return cited sources with synthesized markdown."""
+async def _perform_web_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
+    """Perform live web search scraping via DuckDuckGo and return search context with citation sources."""
     query_clean = re.sub(
         r"^(search for|look up|what is|who is|find information on)\s+",
         "",
         prompt,
         flags=re.IGNORECASE,
-    )
+    ).strip()
 
     sources: list[dict[str, str]] = []
     search_context = ""
@@ -296,7 +244,7 @@ async def _chat_with_web_search(
         search_url = f"https://html.duckduckgo.com/html/?q={encoded}"
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             res = await client.get(search_url, headers=headers)
             if res.status_code == 200:
                 html = res.text
@@ -354,7 +302,156 @@ async def _chat_with_web_search(
             }
         ]
 
-    # Synthesize grounded answer via Vertex AI
+    return search_context, sources
+
+
+async def stream_ai_request(
+    message: str,
+    model_mode: str = "chat",
+    history: list[dict[str, str]] | None = None,
+    db: AsyncSession | None = None,
+) -> AsyncGenerator[dict[str, Any]]:
+    """Yield token-by-token streaming chunks for chat/latest/gemini-2.5/web/policy prompts."""
+    prompt = message.strip()
+    mode = (model_mode or "chat").lower()
+
+    # Determine display model name
+    if "latest" in mode:
+        display_model = "Gemini Flash Latest"
+    elif "2.5" in mode:
+        display_model = "Gemini 2.5 Flash"
+    elif "web" in mode:
+        display_model = "Google Search Grounding"
+    elif "policy" in mode:
+        display_model = "Policy Workplace RAG"
+    else:
+        display_model = "Gemini 3.6 Flash"
+
+    prompt_to_stream = prompt
+
+    # 1. Handle Web Mode: Scrape web and emit sources immediately
+    if mode == "web":
+        search_context, sources = await _perform_web_search(prompt)
+        if sources:
+            yield {"chunk": "", "done": False, "sources": sources}
+        if search_context:
+            prompt_to_stream = (
+                f"You are a web-connected assistant for MarKom Workplace. Synthesize a concise, structured markdown report "
+                f"for the user's query using these live web search excerpts:\n\n{search_context}\n\nUser Query: {prompt}"
+            )
+
+    # 2. Handle Policy Mode: Query DB for published policies and inject grounding
+    elif mode == "policy" and db is not None:
+        try:
+            res = await db.execute(select(Policy).where(Policy.published == 1))
+            policies = res.scalars().all()
+            if policies:
+                p_matched = policies[0]
+                best_score = 0
+                q_words = set(prompt.lower().split())
+                for p in policies:
+                    t_words = set((p.title or "").lower().split()) | set(
+                        (p.slug or "").lower().replace("-", " ").split()
+                    )
+                    overlap = len(q_words & t_words)
+                    if overlap > best_score:
+                        best_score = overlap
+                        p_matched = p
+                display_model = f"Policy Agent: {p_matched.title}"
+                prompt_to_stream = (
+                    f"You are the official Workplace HR & Policy Assistant for MarKom Workplace.\n"
+                    f"Answer the employee's query accurately and professionally based strictly on the following official company policy document:\n\n"
+                    f"--- POLICY: {p_matched.title} ({p_matched.slug}) ---\n"
+                    f"{p_matched.body}\n\n"
+                    f"Employee Question: {prompt}\n\n"
+                    f"Guidelines: Be clear, polite, and structure your answer with headings or bullet points citing the policy provisions."
+                )
+        except Exception as p_err:
+            logger.warning(f"Error querying policies in stream: {p_err}")
+
+    # 3. Stream from Vertex AI (gemini-2.5-flash)
+    token, project = get_gcp_access_token()
+    stream_successful = False
+
+    if token and project:
+        try:
+            url = (
+                f"https://us-central1-aiplatform.googleapis.com/v1/projects/{project}"
+                f"/locations/us-central1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+            )
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            }
+            contents = []
+            if history:
+                for h in history[-6:]:
+                    role = "user" if h.get("role") == "user" else "model"
+                    contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
+            contents.append({"role": "user", "parts": [{"text": prompt_to_stream}]})
+
+            async with (
+                httpx.AsyncClient(timeout=50.0) as client,
+                client.stream("POST", url, headers=headers, json={"contents": contents}) as resp,
+            ):
+                if resp.status_code == 200:
+                    async for line in resp.aiter_lines():
+                        if line.startswith("data: "):
+                            try:
+                                chunk_json = json.loads(line[6:])
+                                cands = chunk_json.get("candidates", [])
+                                if cands and cands[0].get("content", {}).get("parts"):
+                                    part_text = cands[0]["content"]["parts"][0].get("text", "")
+                                    if part_text:
+                                        stream_successful = True
+                                        yield {"chunk": part_text, "done": False}
+                            except Exception:
+                                pass
+                    if stream_successful:
+                        yield {"chunk": "", "done": True, "model": display_model}
+                        return
+                else:
+                    logger.warning(f"Vertex AI stream returned status {resp.status_code}")
+        except Exception as e:
+            logger.warning(f"Vertex AI live streaming failed: {e}")
+
+    # 4. Fallback to Vertex AI non-streaming generateContent
+    if not stream_successful and token and project:
+        try:
+            non_stream_text = await _call_vertex_ai_generate(
+                prompt_to_stream, history, model="gemini-2.5-flash"
+            )
+            if non_stream_text:
+                words = non_stream_text.split(" ")
+                for i in range(0, len(words), 3):
+                    chunk = " ".join(words[i : i + 3]) + " "
+                    yield {"chunk": chunk, "done": False}
+                    await asyncio.sleep(0.02)
+                yield {"chunk": "", "done": True, "model": display_model}
+                return
+        except Exception as fb_err:
+            logger.warning(f"Vertex AI fallback generate failed: {fb_err}")
+
+    # 5. Local intelligent fallback if offline
+    complete_reply = _generate_local_chat_reply(prompt)
+    words = complete_reply.split(" ")
+    for i in range(0, len(words), 3):
+        chunk = " ".join(words[i : i + 3]) + " "
+        yield {"chunk": chunk, "done": False}
+        await asyncio.sleep(0.03)
+
+    yield {"chunk": "", "done": True, "model": "Gemini 3.6 Flash (Workplace Assistant)"}
+
+
+# ─── 3. Web Search Agent (Grounding + Citations) ──────────────────────
+
+
+async def _chat_with_web_search(
+    prompt: str, history: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
+    """Perform live web search grounding and return cited sources with synthesized markdown."""
+    search_context, sources = await _perform_web_search(prompt)
+
     vertex_summary = None
     if search_context:
         prompt_with_context = (
@@ -366,6 +463,12 @@ async def _chat_with_web_search(
         )
 
     if not vertex_summary:
+        query_clean = re.sub(
+            r"^(search for|look up|what is|who is|find information on)\s+",
+            "",
+            prompt,
+            flags=re.IGNORECASE,
+        ).strip()
         vertex_summary = (
             f"### Research Summary for: {query_clean}\n\n"
             f"Based on live web sources, here are the latest findings:\n\n{search_context}\n\n"
@@ -375,7 +478,7 @@ async def _chat_with_web_search(
 
     return {
         "mode": "web",
-        "model": "Gemini 3.6 Flash (Web Grounded)",
+        "model": "Google Search Grounding",
         "text": vertex_summary,
         "sources": sources,
     }
@@ -433,7 +536,7 @@ async def _generate_image(
                     )
                     local_dir.mkdir(parents=True, exist_ok=True)
                     (local_dir / f"{file_id}.png").write_bytes(img_data)
-                    final_url = f"/media/files/ai-generated/{file_id}.png"
+                    final_url = f"/api/storage/workplace-files/content?path={urllib.parse.quote(rel_path, safe='')}"
                     stored_in_bucket = True
 
                 # Record in workplace_files table so it appears in Files view
