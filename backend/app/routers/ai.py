@@ -165,6 +165,125 @@ async def list_models():
     return AVAILABLE_MODELS
 
 
+class SaveSessionRequest(BaseModel):
+    id: str
+    title: str
+    history_json: str
+
+@router.get("/sessions")
+async def get_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    user_id, _ = _audit_identity(user)
+    from app.models.workplace import AISession
+    result = await db.execute(select(AISession).where(AISession.user_id == user_id).order_by(desc(AISession.updated_at)))
+    return result.scalars().all()
+
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi.responses import StreamingResponse
+
+# ... (down below) ...
+
+async def _extract_memory_background(user_id: str, history_json: str):
+    """Run an LLM extraction to pull key facts from the conversation history."""
+    try:
+        from app.db.session import async_session_maker
+        from app.models.workplace import AIUserMemory
+        import json
+        from sqlalchemy import select
+        
+        history = json.loads(history_json)
+        if not history or len(history) < 2:
+            return  # not enough context
+
+        prompt = (
+            "Analyze the following conversation and extract ONLY the most important "
+            "personal facts, preferences, or details about the user (e.g., 'color: blue', 'role: manager'). "
+            "Return a clean JSON object of key-value pairs. DO NOT return markdown formatting or backticks, just the raw JSON object {}. "
+            "If nothing new is worth saving, return {}.\n\n"
+            f"Conversation:\n{json.dumps(history[-4:])}"
+        )
+
+        from app.services.ai_studio import _call_gemini_api_generate
+        res = await _call_gemini_api_generate(
+            prompt=prompt,
+            model="gemini-3.6-flash",
+            system_instruction="You are a strict JSON memory extractor."
+        )
+        if not res:
+            return
+
+        # clean backticks if any
+        res = res.strip()
+        if res.startswith("```json"):
+            res = res[7:-3].strip()
+        elif res.startswith("```"):
+            res = res[3:-3].strip()
+
+        new_mem = json.loads(res)
+        if not new_mem or not isinstance(new_mem, dict):
+            return
+
+        async with async_session_maker() as db:
+            result = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
+            mem_row = result.scalars().first()
+            if mem_row:
+                curr_mem = json.loads(mem_row.memory_json)
+                curr_mem.update(new_mem)
+                mem_row.memory_json = json.dumps(curr_mem)
+            else:
+                mem_row = AIUserMemory(user_id=user_id, memory_json=json.dumps(new_mem))
+                db.add(mem_row)
+            await db.commit()
+    except Exception as e:
+        import logging
+        logging.getLogger("markom").warning(f"Memory extraction failed: {e}")
+
+@router.post("/sessions")
+async def save_session(
+    payload: SaveSessionRequest, 
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db), 
+    user=Depends(get_current_user)
+):
+    user_id, _ = _audit_identity(user)
+    from app.models.workplace import AISession
+    
+    result = await db.execute(select(AISession).where(AISession.id == payload.id, AISession.user_id == user_id))
+    session = result.scalars().first()
+    
+    if session:
+        session.title = payload.title
+        session.history_json = payload.history_json
+        session.updated_at = now_ist()
+    else:
+        session = AISession(
+            id=payload.id,
+            user_id=user_id,
+            title=payload.title,
+            history_json=payload.history_json,
+            created_at=now_ist(),
+            updated_at=now_ist()
+        )
+        db.add(session)
+        
+    await db.commit()
+    
+    # Extract memory in background
+    background_tasks.add_task(_extract_memory_background, user_id, payload.history_json)
+    
+    return {"status": "ok"}
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(session_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    user_id, _ = _audit_identity(user)
+    from app.models.workplace import AISession
+    result = await db.execute(select(AISession).where(AISession.id == session_id, AISession.user_id == user_id))
+    session = result.scalars().first()
+    if session:
+        await db.delete(session)
+        await db.commit()
+    return {"status": "ok"}
+
+
 def _audit_identity(user) -> tuple[str | None, str | None]:
     """Return (user_id, user_email) for AI cost-audit rows."""
     if isinstance(user, dict):

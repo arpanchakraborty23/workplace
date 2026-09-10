@@ -298,35 +298,60 @@ export default function AIStudio() {
 
   // Persistent Chat Sessions (stored videos are always real per-prompt
   // generations — no sample/fallback clips are ever substituted here).
-  const [sessions, setSessions] = useState<ChatSession[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [];
-  });
-
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed: ChatSession[] = JSON.parse(saved);
-        return parsed.length > 0 ? parsed[0].id : null;
-      }
-    } catch {}
-    return null;
-  });
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Sync sessions to localStorage
+  const { session } = useAuth();
+  const apiHost = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
+
+  // Load sessions from DB on mount
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
-    } catch {}
-  }, [sessions]);
+    if (!session?.access_token) return;
+    fetch(`${apiHost}/api/ai/sessions`, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data)) {
+          const parsed = data.map((d: any) => ({
+            id: d.id,
+            title: d.title,
+            mode: "chat", // Defaulting mode, can parse from messages if needed
+            messages: JSON.parse(d.history_json || "[]"),
+            updatedAt: d.updated_at || new Date().toISOString(),
+          }));
+          setSessions(parsed);
+          if (parsed.length > 0 && !activeSessionId) {
+            setActiveSessionId(parsed[0].id);
+          }
+        }
+      })
+      .catch(console.error);
+  }, [session?.access_token]);
+
+  // Sync active session changes to DB
+  useEffect(() => {
+    if (!session?.access_token || !activeSessionId) return;
+    const active = sessions.find((s) => s.id === activeSessionId);
+    if (!active || active.messages.length === 0) return;
+
+    fetch(`${apiHost}/api/ai/sessions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        id: active.id,
+        title: active.title,
+        history_json: JSON.stringify(active.messages),
+      }),
+    }).catch(console.error);
+  }, [sessions, activeSessionId, session?.access_token]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || null,
@@ -381,6 +406,12 @@ export default function AIStudio() {
     e.stopPropagation();
     setSessions((prev) => prev.filter((s) => s.id !== id));
     if (activeSessionId === id) setActiveSessionId(null);
+    if (session?.access_token) {
+      fetch(`${apiHost}/api/ai/sessions/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      }).catch(console.error);
+    }
     toast({ title: "Conversation deleted" });
   };
 

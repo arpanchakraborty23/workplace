@@ -267,3 +267,35 @@ nav:hover, .aside-scroll:hover {
 .dark nav:hover, .dark .aside-scroll:hover {
   scrollbar-color: hsl(240 4% 35%) transparent;
 }
+
+/* ── Bottom-right event toasts (sonner) ───────────────────────
+   Layout-only polish — colors still come from theme tokens. */
+.toaster [data-sonner-toast] {
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  padding: 12px;
+  gap: 10px;
+  border-radius: 12px;
+  backdrop-filter: blur(8px);
+}
+.toaster [data-sonner-toast] [data-icon] {
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+.toaster [data-sonner-toast] [data-content] {
+  gap: 2px;
+}
+.toaster [data-sonner-toast] [data-title] {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.toaster [data-sonner-toast] [data-description] {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.toaster [data-sonner-toast] [data-close-button] {
+  top: 8px;
+  right: 8px;
+}

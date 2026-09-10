@@ -556,6 +556,14 @@ async def execute_ai_request(
             "docs": [], "files_saved": False,
         }
 
+    # ── Inject User Memory ───────────────────────────────────────────────────
+    if user_id:
+        from app.models.workplace import AIUserMemory
+        res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
+        mem = res_mem.scalars().first()
+        if mem and mem.memory_json and mem.memory_json != "{}" and mem.memory_json != "[]":
+            prompt = f"{prompt}\n\n[System Note - User Memory Context: {mem.memory_json}]"
+
     # ── Cache-aside: L1 + L2 Redis (TTL 1 h) ─────────────────────────────────
     cache_key = _make_cache_key(mode, prompt)
     if not files:
@@ -967,6 +975,7 @@ async def stream_ai_request(
     history: list[dict[str, str]] | None = None,
     db: AsyncSession | None = None,
     files: list[Any] | None = None,
+    user_id: str | None = None,
 ) -> AsyncGenerator[dict[str, Any]]:
     """Yield token-by-token streaming chunks for chat/latest/gemini-2.5/web/policy prompts."""
     prompt = message.strip()
@@ -985,6 +994,13 @@ async def stream_ai_request(
         display_model = "Gemini 3.6 Flash"
 
     prompt_to_stream = prompt
+
+    if user_id and db is not None:
+        from app.models.workplace import AIUserMemory
+        res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
+        mem = res_mem.scalars().first()
+        if mem and mem.memory_json and mem.memory_json != "{}" and mem.memory_json != "[]":
+            prompt_to_stream = f"{prompt_to_stream}\n\n[System Note - User Memory Context: {mem.memory_json}]"
 
     # 1. Handle Web Mode: Scrape web and emit sources immediately
     if mode == "web":
