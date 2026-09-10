@@ -1161,7 +1161,7 @@ async def stream_ai_request(
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             }
-            contents = []
+            contents: list[dict[str, Any]] = []
             if history:
                 for h in history[-16:]:
                     c_text = (h.get("content") or "").strip()
@@ -1169,7 +1169,9 @@ async def stream_ai_request(
                         continue
                     role = "user" if h.get("role") == "user" else "model"
                     if contents and contents[-1]["role"] == role:
-                        contents[-1]["parts"].append({"text": c_text})
+                        parts = contents[-1].get("parts")
+                        if isinstance(parts, list):
+                            parts.append({"text": c_text})
                     else:
                         contents.append({"role": role, "parts": [{"text": c_text}]})
             user_parts: list[dict[str, Any]] = []
@@ -1193,7 +1195,11 @@ async def stream_ai_request(
                             pass
             user_parts.append({"text": prompt_to_stream})
             if contents and contents[-1]["role"] == "user":
-                contents[-1]["parts"].extend(user_parts)
+                parts = contents[-1].get("parts")
+                if isinstance(parts, list):
+                    parts.extend(user_parts)
+                else:
+                    contents[-1]["parts"] = user_parts
             else:
                 contents.append({"role": "user", "parts": user_parts})
 

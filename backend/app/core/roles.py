@@ -65,7 +65,7 @@ DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
     "hr": {
         "home": True,
         "analytics": True,
-        "ai_studio": False,  # Admin-only by default; grant via Settings → Access Control
+        "ai_studio": True,  # HR has full access to AI Studio & Policy AI
         "tasks": True,
         "worksheet": True,
         "calendar": True,

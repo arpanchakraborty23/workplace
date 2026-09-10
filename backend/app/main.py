@@ -65,7 +65,6 @@ async def seed_default_data() -> None:
         from app.models.hr import LeaveBalance as _LB
         from app.models.user import Profile as _Profile
 
-
         year = datetime.utcnow().year
         async with async_session() as s:
             types = (await s.execute(_select(LeaveType))).scalars().all()

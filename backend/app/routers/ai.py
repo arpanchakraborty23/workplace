@@ -298,12 +298,10 @@ async def save_session(
         )
         await db.execute(stmt)
         await db.commit()
-    except Exception as e:
+    except Exception:
         await db.rollback()
         # Fallback to select-and-update in case of non-PG dialect or concurrent race
-        result = await db.execute(
-            select(AISession).where(AISession.id == payload.id)
-        )
+        result = await db.execute(select(AISession).where(AISession.id == payload.id))
         session = result.scalars().first()
         if session:
             if session.user_id == user_id:
@@ -365,7 +363,7 @@ async def _require_ai_studio_access(db: AsyncSession, user) -> dict:
     """
     roles = user.get("roles") if isinstance(user, dict) else getattr(user, "roles", [])
     user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", "")
-    if "admin" in (roles or []):
+    if "admin" in (roles or []) or "hr" in (roles or []):
         return user
     rp = (await db.execute(select(RolePermission))).scalars().all()
     up = (await db.execute(select(UserPermission))).scalars().all()
