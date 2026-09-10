@@ -181,6 +181,23 @@ async def get_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_curr
     return result.scalars().all()
 
 
+@router.get("/sessions/{session_id}")
+async def get_session(
+    session_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+):
+    """Retrieve full conversation history for a specific thread."""
+    user_id, _ = _audit_identity(user)
+    from app.models.workplace import AISession
+
+    result = await db.execute(
+        select(AISession).where(AISession.id == session_id, AISession.user_id == user_id)
+    )
+    session = result.scalars().first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Session thread not found")
+    return session
+
+
 from fastapi import APIRouter, BackgroundTasks, Depends
 
 # ... (down below) ...
@@ -256,27 +273,55 @@ async def save_session(
     user_id, _ = _audit_identity(user)
     from app.models.workplace import AISession
 
-    result = await db.execute(
-        select(AISession).where(AISession.id == payload.id, AISession.user_id == user_id)
-    )
-    session = result.scalars().first()
+    now = now_ist()
+    try:
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    if session:
-        session.title = payload.title
-        session.history_json = payload.history_json
-        session.updated_at = now_ist()
-    else:
-        session = AISession(
-            id=payload.id,
-            user_id=user_id,
-            title=payload.title,
-            history_json=payload.history_json,
-            created_at=now_ist(),
-            updated_at=now_ist(),
+        stmt = (
+            pg_insert(AISession)
+            .values(
+                id=payload.id,
+                user_id=user_id,
+                title=payload.title,
+                history_json=payload.history_json,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_update(
+                index_elements=[AISession.id],
+                set_={
+                    "title": payload.title,
+                    "history_json": payload.history_json,
+                    "updated_at": now,
+                },
+            )
         )
-        db.add(session)
-
-    await db.commit()
+        await db.execute(stmt)
+        await db.commit()
+    except Exception as e:
+        await db.rollback()
+        # Fallback to select-and-update in case of non-PG dialect or concurrent race
+        result = await db.execute(
+            select(AISession).where(AISession.id == payload.id)
+        )
+        session = result.scalars().first()
+        if session:
+            if session.user_id == user_id:
+                session.title = payload.title
+                session.history_json = payload.history_json
+                session.updated_at = now
+                await db.commit()
+        else:
+            session = AISession(
+                id=payload.id,
+                user_id=user_id,
+                title=payload.title,
+                history_json=payload.history_json,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(session)
+            await db.commit()
 
     # Extract memory in background
     if user_id:
