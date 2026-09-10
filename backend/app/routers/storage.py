@@ -520,7 +520,7 @@ async def get_content(
     backend, _, mode = _get_gcs_bucket(bucket)
     prefix = _prefix(bucket)
     full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
-    
+
     # MIME type detection
     mt = mimetypes.guess_type(full_path)[0] or mimetypes.guess_type(path)[0]
     if not mt:
@@ -558,7 +558,11 @@ async def get_content(
     range_header = request.headers.get("range")
 
     # Fast local disk check (instantaneous delivery without GCS network latency)
-    for candidate in [LOCAL_FALLBACK / full_path, LOCAL_FALLBACK / path, LOCAL_FALLBACK / path.replace("files/", "").replace("recordings/", "")]:
+    for candidate in [
+        LOCAL_FALLBACK / full_path,
+        LOCAL_FALLBACK / path,
+        LOCAL_FALLBACK / path.replace("files/", "").replace("recordings/", ""),
+    ]:
         if candidate.exists() and candidate.is_file():
             total_size = candidate.stat().st_size
             if range_header and not as_text and total_size > 0:

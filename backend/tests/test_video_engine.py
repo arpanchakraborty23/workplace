@@ -47,8 +47,18 @@ def test_duration_bounded_5_to_8():
 
 def test_veo_prompt_has_director_structure():
     text = ve.build_plan("A businessman walking in Kolkata during rain").veo_prompt
-    for section in ("SUBJECT:", "ENVIRONMENT:", "ACTION", "CAMERA:", "LIGHTING:",
-                    "PHYSICS:", "TIMELINE:", "AUDIO:", "STYLE:", "CONSTRAINTS:"):
+    for section in (
+        "SUBJECT:",
+        "ENVIRONMENT:",
+        "ACTION",
+        "CAMERA:",
+        "LIGHTING:",
+        "PHYSICS:",
+        "TIMELINE:",
+        "AUDIO:",
+        "STYLE:",
+        "CONSTRAINTS:",
+    ):
         assert section in text, f"missing {section}"
     assert "Markom" in text  # watermark instruction stays in the prompt
 

@@ -219,7 +219,9 @@ class AIUsageLog(Base):
         String, default="chat", index=True
     )  # chat, web, image, video, policy
     model: Mapped[str] = mapped_column(String, default="gemini-3.6-flash")
-    prompt_preview: Mapped[str | None] = mapped_column(Text, nullable=True)  # first ~500 chars of input
+    prompt_preview: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )  # first ~500 chars of input
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -243,6 +245,7 @@ class AISession(Base):
 
 class AIUserMemory(Base):
     """Stores extracted user facts and preferences for AI Studio."""
+
     __tablename__ = "ai_user_memories"
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     memory_json: Mapped[str] = mapped_column(Text, default="{}")
