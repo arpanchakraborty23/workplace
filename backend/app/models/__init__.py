@@ -40,6 +40,7 @@ from app.models.workplace import (
     MeetingKnock,
     Message,
     Policy,
+    UserStorageQuota,
     WorkplaceFile,
 )
 
@@ -81,5 +82,6 @@ __all__ = [
     "UserPermission",
     "UserRole",
     "UserSettings",
+    "UserStorageQuota",
     "WorkplaceFile",
 ]

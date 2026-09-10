@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiDelete, apiUpload, apiStorageRemove, buildQuery, openSignedFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -7,12 +7,13 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Eye, Upload, Search, Trash2, FileText, Loader2, X, CloudUpload,
-  Image, FileCode, FileSpreadsheet, File, Share2, Video,
+  Image, FileCode, FileSpreadsheet, File, Share2, Video, Pencil, Brain
 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
 import { ShareFileDialog } from "@/components/ShareFileDialog";
+import { RenameFileDialog } from "@/components/RenameFileDialog";
 
 type FileRow = Tables<"workplace_files">;
 type StagedFile = { id: number; file: File };
@@ -25,6 +26,7 @@ const VIDEO_EXTS = [".mp4",".webm",".mov",".avi",".mkv",".m4a"];
 
 const TYPE_TABS = [
   { key: "all", label: "All" },
+  { key: "ai", label: "AI Generated" },
   { key: "docs", label: "Documents" },
   { key: "images", label: "Images" },
   { key: "videos", label: "Videos" },
@@ -35,6 +37,7 @@ const TYPE_TABS = [
 
 function matchType(f: FileRow, tab: string): boolean {
   if (tab === "all") return true;
+  if (tab === "ai") return (f as any).source === "ai";
   const n = (f.file_name || "").toLowerCase();
   const p = (f.file_path || "").toLowerCase();
   const m = (f.mime_type || "").toLowerCase();
@@ -82,6 +85,8 @@ export default function Files() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [shareFile, setShareFile] = useState<FileRow | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [renameFile, setRenameFile] = useState<FileRow | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
 
   const { data: files = [], refetch } = useQuery<FileRow[]>({
     queryKey: ["workplace_files", user?.id],
@@ -193,6 +198,7 @@ export default function Files() {
 
   const counts: Record<string, number> = {
     all: files.length,
+    ai: files.filter((f) => (f as any).source === "ai").length,
     docs: files.filter((f) => matchType(f, "docs")).length,
     images: files.filter((f) => matchType(f, "images")).length,
     videos: files.filter((f) => matchType(f, "videos")).length,
@@ -234,6 +240,7 @@ export default function Files() {
               {t.key === "sheets" && <FileSpreadsheet className="h-3 w-3" />}
               {t.key === "docs" && <FileText className="h-3 w-3" />}
               {t.key === "all" && <File className="h-3 w-3" />}
+              {t.key === "ai" && <Brain className="h-3 w-3 text-teal-400" />}
               {t.label}
               <span className="text-[9px] opacity-50">{counts[t.key]}</span>
             </button>
@@ -278,7 +285,14 @@ export default function Files() {
               <div key={f.id} className="group flex items-center gap-3 rounded px-2 py-2 hover:bg-muted transition-colors">
                 {fileIcon(f)}
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12px] truncate font-medium">{f.file_name}</div>
+                  <div className="text-[12px] font-medium flex items-center gap-2">
+                    <span className="truncate">{f.file_name}</span>
+                    {(f as any).source === "ai" && (
+                      <span className="px-1.5 py-0.5 text-[9px] bg-teal-500/15 text-teal-400 rounded border border-teal-500/20 font-semibold uppercase shrink-0 flex items-center gap-1">
+                        <Brain className="h-2.5 w-2.5" /> AI
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[10px] text-muted-foreground flex gap-2">
                     <span>{fmtSize(f.file_size)}</span>
                     <span>&middot;</span>
@@ -292,6 +306,9 @@ export default function Files() {
                   </button>
                   <button onClick={() => { setPreviewFile(f); setPreviewOpen(true); }} className="text-muted-foreground hover:text-primary" title="Preview">
                     <Eye className="h-3.5 w-3.5" />
+                  </button>
+                  <button onClick={() => { setRenameFile(f); setRenameOpen(true); }} className="text-muted-foreground hover:text-primary" title="Rename">
+                    <Pencil className="h-3.5 w-3.5" />
                   </button>
                   <button onClick={() => { setShareFile(f); setShareOpen(true); }} className="text-muted-foreground hover:text-primary" title="Share to project or chat">
                     <Share2 className="h-3.5 w-3.5" />
@@ -310,6 +327,14 @@ export default function Files() {
 
       <FilePreview file={previewFile} open={previewOpen} onOpenChange={setPreviewOpen} />
       <ShareFileDialog file={shareFile} open={shareOpen} onOpenChange={setShareOpen} />
+      <RenameFileDialog
+        file={renameFile}
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        onRenamed={() => {
+          queryClient.invalidateQueries({ queryKey: ["workplace_files"] });
+        }}
+      />
     </PageShell>
   );
 }

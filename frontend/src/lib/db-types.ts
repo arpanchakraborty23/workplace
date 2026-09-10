@@ -1331,6 +1331,8 @@ export type Database = {
           uploaded_by: string
           version: number
           visibility: string
+          source: string
+          category: string
         }
         Insert: {
           client_id?: string | null
@@ -1346,6 +1348,8 @@ export type Database = {
           uploaded_by: string
           version?: number
           visibility?: string
+          source?: string
+          category?: string
         }
         Update: {
           client_id?: string | null
@@ -1361,6 +1365,8 @@ export type Database = {
           uploaded_by?: string
           version?: number
           visibility?: string
+          source?: string
+          category?: string
         }
         Relationships: [
           {

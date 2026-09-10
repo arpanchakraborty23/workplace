@@ -9,7 +9,7 @@ import { useDirectory } from "@/hooks/use-workplace";
 import { apiGet, apiPut } from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
 import { PAGE_LABELS, ROLE_LABELS, DEFAULT_PERMISSIONS, type PageKey } from "@/lib/permissions";
-import { Loader2, Lock, RotateCcw, ShieldCheck, UserRound } from "lucide-react";
+import { Loader2, Lock, RotateCcw, ShieldCheck, UserRound, TrendingUp } from "lucide-react";
 
 // ─── Data shapes (mirrors backend/app/routers/profiles.py) ─────────
 
@@ -23,10 +23,10 @@ type Matrix = {
 type Tri = "inherit" | "allow" | "deny";
 
 const PAGE_GROUPS: { label: string; keys: PageKey[] }[] = [
-  { label: "Workspace", keys: ["home", "analytics", "tasks", "worksheet", "calendar"] },
+  { label: "Workspace", keys: ["home", "analytics", "ai_studio", "tasks", "worksheet", "calendar"] },
   { label: "Projects", keys: ["projects", "clients"] },
   { label: "Collaboration", keys: ["chat", "meetings", "files"] },
-  { label: "People", keys: ["team", "attendance", "leaves"] },
+  { label: "People & HR", keys: ["team", "attendance", "leaves", "performance"] },
   { label: "System", keys: ["settings"] },
 ];
 
@@ -180,6 +180,134 @@ export function PermissionsAdminTab() {
 
   return (
     <div className="divide-y divide-border">
+      {/* ── Spotlight: HR Analysis & Performance Access Control ── */}
+      <div className="px-4 md:px-6 py-4 bg-muted/15 border-b border-border">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-md bg-primary/10 text-primary shrink-0 mt-0.5">
+              <TrendingUp className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-[13px] font-semibold text-foreground">HR Analysis &amp; Performance Access</h3>
+                <Badge variant="outline" className="text-[9px] uppercase font-mono tracking-wider text-primary border-primary/30">
+                  Admin Controlled
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Admin decides who can view organizational performance scores, quarterly/monthly reviews, and team member drilldowns.
+              </p>
+            </div>
+          </div>
+          {dirtyRoles.size > 0 && (
+            <Button onClick={saveRole} disabled={savingRole} size="sm" className="h-7 text-[11px] shrink-0 gap-1.5">
+              {savingRole && <Loader2 className="h-3 w-3 animate-spin" />} Save Changes
+            </Button>
+          )}
+        </div>
+
+        {/* Quick Role Status Toggles */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-1">
+          {roles.map((r) => {
+            const locked = isRoleLocked(r);
+            const on = roleDraft?.[r]?.["performance"] ?? false;
+            return (
+              <div
+                key={r}
+                className={`flex items-center justify-between p-2 rounded-md border text-[11px] transition-colors ${
+                  on
+                    ? "bg-primary/5 border-primary/20 text-foreground"
+                    : "bg-muted/30 border-border text-muted-foreground"
+                }`}
+              >
+                <div className="min-w-0 pr-1">
+                  <div className="font-medium truncate">{ROLE_LABELS[r] || r}</div>
+                  <div className="text-[9px] text-muted-foreground">
+                    {locked ? "Always allowed" : on ? "Access granted" : "Access blocked"}
+                  </div>
+                </div>
+                {locked ? (
+                  <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                ) : (
+                  <Switch
+                    checked={on}
+                    onCheckedChange={() => toggleRole(r, "performance")}
+                    disabled={loading || savingRole}
+                    className="scale-75"
+                    aria-label={`${ROLE_LABELS[r]} HR Analysis Access`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ── Spotlight: AI Studio Access Control (admin-only by default) ── */}
+      <div className="px-4 md:px-6 py-4 border-b border-border">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-md bg-violet-500/10 text-violet-500 shrink-0 mt-0.5">
+              <ShieldCheck className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-[13px] font-semibold text-foreground">AI Studio Access</h3>
+                <Badge variant="outline" className="text-[9px] uppercase font-mono tracking-wider text-violet-500 border-violet-500/30">
+                  Admin Only by Default
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Only admins can open AI Studio (chat, image & video generation) unless you grant
+                access below — per role or per person. Image/video outputs always carry the
+                Markom Production watermark.
+              </p>
+            </div>
+          </div>
+          {dirtyRoles.size > 0 && (
+            <Button onClick={saveRole} disabled={savingRole} size="sm" className="h-7 text-[11px] shrink-0 gap-1.5">
+              {savingRole && <Loader2 className="h-3 w-3 animate-spin" />} Save Changes
+            </Button>
+          )}
+        </div>
+
+        {/* Quick Role Status Toggles */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-1">
+          {roles.map((r) => {
+            const locked = isRoleLocked(r);
+            const on = roleDraft?.[r]?.["ai_studio"] ?? false;
+            return (
+              <div
+                key={r}
+                className={`flex items-center justify-between p-2 rounded-md border text-[11px] transition-colors ${
+                  on
+                    ? "bg-violet-500/5 border-violet-500/20 text-foreground"
+                    : "bg-muted/30 border-border text-muted-foreground"
+                }`}
+              >
+                <div className="min-w-0 pr-1">
+                  <div className="font-medium truncate">{ROLE_LABELS[r] || r}</div>
+                  <div className="text-[9px] text-muted-foreground">
+                    {locked ? "Always allowed" : on ? "Access granted" : "Access blocked"}
+                  </div>
+                </div>
+                {locked ? (
+                  <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                ) : (
+                  <Switch
+                    checked={on}
+                    onCheckedChange={() => toggleRole(r, "ai_studio")}
+                    disabled={loading || savingRole}
+                    className="scale-75"
+                    aria-label={`${ROLE_LABELS[r]} AI Studio Access`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* ── Role permissions ── */}
       <div className="px-4 md:px-6 py-4">
         <div className="flex items-center gap-3 mb-1">
@@ -221,7 +349,19 @@ export function PermissionsAdminTab() {
                     <TableGroupRow key={g.label} label={g.label} colSpan={roles.length + 1}>
                       {g.keys.map((pk) => (
                         <tr key={pk} className="border-b border-border last:border-0 hover:bg-muted/30">
-                          <td className="px-2.5 py-1.5 text-[12px]">{PAGE_LABELS[pk] || pk}</td>
+                          <td className="px-2.5 py-1.5 text-[12px]">
+                            <div className="font-medium">{PAGE_LABELS[pk] || pk}</div>
+                            {pk === "performance" && (
+                              <div className="text-[10px] text-muted-foreground font-normal">
+                                Team performance scoring, reviews &amp; employee drilldowns
+                              </div>
+                            )}
+                            {pk === "ai_studio" && (
+                              <div className="text-[10px] text-muted-foreground font-normal">
+                                AI chat, image & video generation (admin-only by default)
+                              </div>
+                            )}
+                          </td>
                           {roles.map((r) => {
                             const locked = isRoleLocked(r);
                             const on = roleDraft?.[r]?.[pk] ?? false;
@@ -323,9 +463,34 @@ export function PermissionsAdminTab() {
                     const on = userDraft[pk] !== undefined ? effectiveUser(pk) : roleDefault(selectedUserId, pk);
                     const tri = userDraft[pk] || "inherit";
                     return (
-                      <div key={pk} className="flex items-center gap-3 px-2.5 py-1.5 border-t border-border first-of-type:border-t-0">
-                        <span className="flex-1 text-[12px]">{PAGE_LABELS[pk] || pk}</span>
-                        <span className={`text-[11px] w-9 text-right ${on ? "text-success" : "text-destructive"}`}>
+                      <div
+                        key={pk}
+                        className={`flex items-center gap-3 px-2.5 py-1.5 border-t border-border first-of-type:border-t-0 ${
+                          pk === "performance" ? "bg-primary/5 border-l-2 border-l-primary" : ""
+                        }`}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5 text-[12px]">
+                            <span className={pk === "performance" ? "font-medium text-foreground" : ""}>
+                              {PAGE_LABELS[pk] || pk}
+                            </span>
+                            {pk === "performance" && (
+                              <Badge variant="outline" className="text-[9px] py-0 px-1 border-primary/30 text-primary">
+                                HR Analytics
+                              </Badge>
+                            )}
+                          </div>
+                          {pk === "performance" && (
+                            <div className="text-[10px] text-muted-foreground font-normal">
+                              Controls whether this member can access /performance and view team evaluations
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[11px] w-12 text-right font-medium ${
+                            on ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
                           {on ? "Allowed" : "Denied"}
                         </span>
                         <Select value={tri} onValueChange={(v) => setTri(pk, v as Tri)}>
@@ -333,9 +498,15 @@ export function PermissionsAdminTab() {
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="inherit" className="text-[11px]">Inherit</SelectItem>
-                            <SelectItem value="allow" className="text-[11px]">Allow</SelectItem>
-                            <SelectItem value="deny" className="text-[11px]">Deny</SelectItem>
+                            <SelectItem value="inherit" className="text-[11px]">
+                              Inherit
+                            </SelectItem>
+                            <SelectItem value="allow" className="text-[11px]">
+                              Allow
+                            </SelectItem>
+                            <SelectItem value="deny" className="text-[11px]">
+                              Deny
+                            </SelectItem>
                           </SelectContent>
                         </Select>
                       </div>

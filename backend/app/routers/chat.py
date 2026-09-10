@@ -1,14 +1,19 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.workplace import Channel, ChannelMember, Message
+from app.models.project import Project, ProjectMember
+from app.models.workplace import Channel, ChannelMember, Message, WorkplaceFile
 from app.services.cache import CacheKeys, cache
+
+logger = logging.getLogger("markom.chat")
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -177,6 +182,9 @@ async def send_message(
     db.add(msg)
     await db.commit()
     await db.refresh(msg)
+    logger.info(
+        f"[CHAT] Message sent: channel={payload.channel_id} sender={user['user_id']} id={msg.id} has_file={bool(payload.file_id)} file_id={payload.file_id}"
+    )
     await event_bus.broadcast(
         "messages", "insert", str(msg.id) or "", {"channel_id": payload.channel_id}
     )
@@ -238,3 +246,70 @@ async def list_channel_members(
         .all()
     )
     return rows
+
+
+@router.get("/files")
+async def list_chat_files(
+    q: str | None = None,
+    channel_id: str | None = None,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Search and list workplace files accessible to the current user.
+    Used by the chat file picker ('file from app').
+    Supports fuzzy/case-insensitive substring search on file_name and mime_type.
+    """
+    uid = user["user_id"]
+    roles = user.get("roles", [])
+    is_admin_or_manager = any(r in ("admin", "manager") for r in roles)
+
+    stmt = select(WorkplaceFile)
+
+    # Permission check: admins/managers can see all files;
+    # regular users see files uploaded by themselves, public files, or files attached to their projects.
+    if not is_admin_or_manager:
+        proj_stmt = (
+            select(Project.id)
+            .where(or_(Project.lead_id == uid, Project.created_by == uid))
+            .union(select(ProjectMember.project_id).where(ProjectMember.user_id == uid))
+        )
+        user_proj_ids = set((await db.execute(proj_stmt)).scalars().all())
+
+        conditions = [
+            WorkplaceFile.uploaded_by == uid,
+            WorkplaceFile.visibility.in_(["public", "company", "shared"]),
+        ]
+        if user_proj_ids:
+            conditions.append(WorkplaceFile.project_id.in_(list(user_proj_ids)))
+        stmt = stmt.where(or_(*conditions))
+
+    # Search filter: case-insensitive match on file_name or mime_type
+    if q and q.strip():
+        search_pattern = f"%{q.strip().lower()}%"
+        stmt = stmt.where(
+            or_(
+                func.lower(WorkplaceFile.file_name).like(search_pattern),
+                func.lower(WorkplaceFile.mime_type).like(search_pattern),
+            )
+        )
+
+    stmt = stmt.order_by(desc(WorkplaceFile.created_at)).limit(limit)
+    rows = (await db.execute(stmt)).scalars().all()
+    logger.info(
+        f"[CHAT] Files searched: user={uid} query='{q or ''}' channel_id={channel_id} found={len(rows)}"
+    )
+
+    return [
+        {
+            "id": f.id,
+            "file_name": f.file_name,
+            "file_path": f.file_path,
+            "file_size": f.file_size,
+            "mime_type": f.mime_type,
+            "uploaded_by": f.uploaded_by,
+            "project_id": f.project_id,
+            "created_at": f.created_at.isoformat() if f.created_at else None,
+        }
+        for f in rows
+    ]

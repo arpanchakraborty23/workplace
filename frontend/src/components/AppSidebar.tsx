@@ -15,6 +15,7 @@ import {
   FileText,
   Video,
   Sparkles,
+  TrendingUp,
   ChevronRight,
   ChevronLeft,
 } from "lucide-react";
@@ -46,7 +47,7 @@ export const navGroups: NavGroup[] = [
     label: "Workspace",
     items: [
       { icon: Home, label: "Home", path: "/home", permission: "home" },
-      { icon: Sparkles, label: "AI Studio", path: "/ai", permission: "home" },
+      { icon: Sparkles, label: "AI Studio", path: "/ai", permission: "ai_studio" },
       { icon: BarChart3, label: "Analytics", path: "/analytics", permission: "analytics" },
       { icon: CheckSquare, label: "My Tasks", path: "/tasks", permission: "tasks" },
       { icon: NotebookPen, label: "Worksheet", path: "/logs", permission: "worksheet" },
@@ -72,6 +73,7 @@ export const navGroups: NavGroup[] = [
     label: "People",
     items: [
       { icon: Users, label: "Employees", path: "/team", permission: "team" },
+      { icon: TrendingUp, label: "Performance", path: "/performance", permission: "performance" },
       { icon: CalendarCheck, label: "Attendance", path: "/attendance", permission: "attendance" },
       { icon: CalendarDays, label: "Leave & WFH", path: "/leaves", permission: "leaves" },
     ],

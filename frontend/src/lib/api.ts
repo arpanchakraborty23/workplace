@@ -55,8 +55,9 @@ export async function apiCreate(table: string, payload: any) {
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error((await res.json()).detail || "Create failed");
-  return (await res.json()).data;
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.detail || `Create failed (${res.status})`);
+  return json?.data ?? json;
 }
 
 export async function apiUpdate(table: string, query: string, payload: any) {
@@ -65,8 +66,9 @@ export async function apiUpdate(table: string, query: string, payload: any) {
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error((await res.json()).detail || "Update failed");
-  return res.json();
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.detail || `Update failed (${res.status})`);
+  return json?.data ?? json;
 }
 
 export async function apiDelete(table: string, query: string) {
@@ -74,8 +76,9 @@ export async function apiDelete(table: string, query: string) {
     method: "DELETE",
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error((await res.json()).detail || "Delete failed");
-  return res.json();
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.detail || `Delete failed (${res.status})`);
+  return json?.data ?? json;
 }
 
 export async function apiUpload(bucket: string, file: File, path?: string) {
@@ -92,23 +95,86 @@ export async function apiUpload(bucket: string, file: File, path?: string) {
 }
 
 export async function apiSignedUrl(bucket: string, path: string, expires = 60) {
+  const token = localStorage.getItem("mk_token");
+  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
   const res = await fetch(
     `${API}/api/storage/${bucket}/signed-url?path=${encodeURIComponent(path)}&expires=${expires}`,
     { headers: authHeaders() }
   );
+  const fallback = `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}${tokenParam}`;
   if (!res.ok) {
-    const fallback = `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}`;
     return { signedUrl: fallback, publicUrl: fallback, fallback: true };
   }
-  const data = await res.json();
-  if (data?.signedUrl) return data;
-  const fallback = `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}`;
+  const data = await res.json().catch(() => null);
+  if (data?.signedUrl) {
+    let signedUrl = data.signedUrl;
+    if (signedUrl.startsWith("/api/storage/") || signedUrl.includes("/api/storage/")) {
+      const glue = signedUrl.includes("?") ? "&" : "?";
+      if (token && !signedUrl.includes("token=")) {
+        signedUrl = `${signedUrl}${glue}token=${encodeURIComponent(token)}`;
+      }
+    }
+    if (signedUrl.startsWith("/")) {
+      signedUrl = `${API}${signedUrl}`;
+    }
+    return { ...data, signedUrl, publicUrl: signedUrl };
+  }
   return { signedUrl: fallback, publicUrl: fallback, fallback: true };
 }
 
-export async function apiFileContent(bucket: string, path: string, asText = false): Promise<string> {
+export function getFileContentUrl(bucket: string, path: string): string {
+  if (!path) return "";
+  if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("blob:") || path.startsWith("data:")) {
+    return path;
+  }
+  if (path.startsWith("/")) {
+    return `${API}${path}`;
+  }
+  const token = localStorage.getItem("mk_token");
+  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
+  return `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}${tokenParam}`;
+}
+
+export async function apiFileBlob(bucket: string, path: string): Promise<Blob> {
+  if (path.startsWith("blob:") || path.startsWith("data:")) {
+    const res = await fetch(path);
+    return res.blob();
+  }
+  if (path.startsWith("http://") || path.startsWith("https://")) {
+    const res = await fetch(path);
+    if (!res.ok) throw new Error("Failed to fetch file content");
+    return res.blob();
+  }
+  if (path.startsWith("/")) {
+    const res = await fetch(`${API}${path}`, { headers: authHeaders() });
+    if (!res.ok) throw new Error("Failed to fetch file content");
+    return res.blob();
+  }
+  const token = localStorage.getItem("mk_token");
+  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
   const res = await fetch(
-    `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}${asText ? "&as_text=true" : ""}`,
+    `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}${tokenParam}`,
+    { headers: authHeaders() }
+  );
+  if (!res.ok) throw new Error("Failed to fetch file content");
+  return res.blob();
+}
+
+export async function apiFileContent(bucket: string, path: string, asText = false): Promise<string> {
+  if (path.startsWith("http://") || path.startsWith("https://")) {
+    const res = await fetch(path);
+    if (!res.ok) throw new Error("Failed to fetch file content");
+    return res.text();
+  }
+  if (path.startsWith("/")) {
+    const res = await fetch(`${API}${path}`, { headers: authHeaders() });
+    if (!res.ok) throw new Error("Failed to fetch file content");
+    return res.text();
+  }
+  const token = localStorage.getItem("mk_token");
+  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
+  const res = await fetch(
+    `${API}/api/storage/${bucket}/content?path=${encodeURIComponent(path)}${asText ? "&as_text=true" : ""}${tokenParam}`,
     { headers: authHeaders() }
   );
   if (!res.ok) throw new Error("Failed to fetch file content");

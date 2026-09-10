@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getToken, apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -10,17 +11,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Network, Users, Save, Shield, LayoutGrid, Pencil } from "lucide-react";
+import { Search, Network, Users, Save, Shield, LayoutGrid, Pencil, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 
-const ROLES = [{ value: "employee", label: "Employee" }, { value: "team_lead", label: "Team Lead" }, { value: "manager", label: "Manager" }, { value: "admin", label: "Admin" }];
+const ROLES = [
+  { value: "employee", label: "Employee" },
+  { value: "team_lead", label: "Team Lead" },
+  { value: "manager", label: "Manager" },
+  { value: "hr", label: "HR" },
+  { value: "admin", label: "Admin" },
+];
 
 type ProfileEdit = Partial<Profile> & { __role?: string };
 
 export default function Team() {
-  const { user, isAdmin, isManager } = useAuth();
-  const isEmployeeView = !isAdmin && !isManager;
+  const navigate = useNavigate();
+  const { user, isAdmin, isManager, isHr } = useAuth();
+  const isEmployeeView = !isAdmin && !isManager && !isHr;
   const { people, byId, nameOf, reload } = useDirectory();
   const queryClient = useQueryClient();
   const [q, setQ] = useState("");
@@ -81,7 +89,7 @@ export default function Team() {
       reload();
       return;
     } catch (e: any) {
-      if (!isAdmin) return toast.error("Only admins can change roles");
+      if (!isAdmin && !isHr) return toast.error("Only admins and HR can change roles");
       try {
         await apiUpdate("user_roles", `eq__user_id=${uid}`, { role: next as any });
       } catch (err: any) {
@@ -121,11 +129,11 @@ export default function Team() {
         phone: edit.phone,
         email: edit.email,
       };
-      if (isAdmin) {
+      if (isAdmin || isHr) {
         payload.manager_id = edit.manager_id;
         if (edit.__role) payload.role = edit.__role;
       }
-      if (isSelf && !isAdmin) {
+      if (isSelf && !isAdmin && !isHr) {
         delete payload.email;
         delete payload.manager_id;
       }
@@ -167,8 +175,8 @@ export default function Team() {
     }
   };
 
-  // Allow users to edit their own profile while keeping admin-only changes for org management.
-  const canEdit = (p: Profile) => isAdmin || (user?.id && p.user_id === user.id);
+  // Allow users to edit their own profile while keeping admin/HR changes for org management.
+  const canEdit = (p: Profile) => isAdmin || isHr || (user?.id && p.user_id === user.id);
 
   const empNumber = (userId: string, empNo?: string | null) => empNo || `EMP-${userId.replace(/-/g, "").slice(-4).toUpperCase()}`;
 
@@ -197,7 +205,16 @@ export default function Team() {
             <button onClick={() => setView("grid")} className={`h-7 px-2 ${view === "grid" ? "bg-muted" : ""}`} title="Cards"><LayoutGrid className="h-3.5 w-3.5" /></button>
             <button onClick={() => setView("org")} className={`h-7 px-2 ${view === "org" ? "bg-muted" : ""}`} title="Org chart"><Network className="h-3.5 w-3.5" /></button>
           </div>
-          {isAdmin && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => navigate("/performance")}
+            className="h-7 text-[12px] gap-1.5 text-primary hover:text-primary"
+          >
+            <TrendingUp className="h-3.5 w-3.5" />
+            <span>Performance</span>
+          </Button>
+          {(isAdmin || isHr) && (
             <Button size="sm" variant="outline" className="h-7 text-[12px] gap-1">
               <Shield className="h-3.5 w-3.5" />
               <span className="text-[10px]">Role &amp; manager in profile</span>
@@ -366,7 +383,7 @@ export default function Team() {
                             <SelectItem value="intern">Intern</SelectItem>
                           </SelectContent>
                         </Select></div>
-                      {isAdmin && (
+                      {(isAdmin || isHr) && (
                         <div><Label className="text-[11px]">Role</Label>
                           <Select value={edit.__role ?? roles[active.user_id] ?? "employee"} onValueChange={(v) => setEdit({ ...edit, __role: v })}>
                             <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>

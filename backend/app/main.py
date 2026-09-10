@@ -31,6 +31,7 @@ from app.routers import (
     leaves,
     livekit,
     meetings,
+    performance,
     policies,
     profiles,
     projects,
@@ -59,11 +60,11 @@ async def seed_default_data() -> None:
                 await s.commit()
                 logger.info("background: seeded default leave types")
 
-        # Auto-provision LeaveBalance rows for all users x all types for current year
         from datetime import datetime
 
         from app.models.hr import LeaveBalance as _LB
         from app.models.user import Profile as _Profile
+
 
         year = datetime.utcnow().year
         async with async_session() as s:
@@ -97,16 +98,37 @@ async def seed_default_data() -> None:
         logger.warning("background: leave type seed skipped", exc_info=True)
 
     try:
+        from sqlalchemy import text
+
+        async with async_session() as s:
+            await s.execute(
+                text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recorded_by VARCHAR;")
+            )
+            await s.execute(
+                text(
+                    "ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recording_shared_with TEXT DEFAULT '';"
+                )
+            )
+            await s.commit()
+            logger.info("meetings: ensured recorded_by and recording_shared_with columns exist")
+    except Exception as e:
+        logger.warning("meetings: alter table columns skipped: %s", e)
+
+    try:
         from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
         from app.core.roles import PAGE_KEYS as _PAGE_KEYS
         from app.core.roles import ROLES as _ROLES
         from app.models.user import RolePermission as _RolePermission
 
         async with async_session() as s:
-            n = (await s.execute(_select(_func.count()).select_from(_RolePermission))).scalar() or 0
-            if n == 0:
-                for role in _ROLES:
-                    for pk in _PAGE_KEYS:
+            existing_rps = (
+                await s.execute(_select(_RolePermission.role, _RolePermission.page_key))
+            ).all()
+            existing_set = {(r[0], r[1]) for r in existing_rps}
+            added_rp = 0
+            for role in _ROLES:
+                for pk in _PAGE_KEYS:
+                    if (role, pk) not in existing_set:
                         s.add(
                             _RolePermission(
                                 role=role,
@@ -114,12 +136,10 @@ async def seed_default_data() -> None:
                                 granted=_DEFAULTS[role].get(pk, False),
                             )
                         )
+                        added_rp += 1
+            if added_rp:
                 await s.commit()
-                logger.info(
-                    "background: seeded role_permissions (%d roles x %d pages)",
-                    len(_ROLES),
-                    len(_PAGE_KEYS),
-                )
+                logger.info("background: seeded %d missing role_permissions", added_rp)
 
         async with async_session() as s:
             n = (
@@ -154,11 +174,25 @@ async def lifespan(app: FastAPI):
     if settings.startup_db_init:
         try:
             logger.info("startup: connecting to database...")
-            async with engine.begin() as conn:
-                logger.info("startup: database connection established")
-                await conn.run_sync(Base.metadata.create_all)
-                logger.info("startup: create_all completed")
+            # Phase 1a: create_all is idempotent but can race / already-exists on re-start
+            # when tables were created manually (CREATE TABLE IF NOT EXISTS) on a prior boot.
+            # Run it in its own transaction so a DuplicateTableError does not abort
+            # the subsequent ALTER TABLE migrations.
+            try:
+                async with engine.begin() as conn:
+                    logger.info("startup: database connection established")
+                    await conn.run_sync(
+                        lambda sync_conn: Base.metadata.create_all(sync_conn, checkfirst=True)
+                    )
+                    logger.info("startup: create_all completed")
+            except Exception as e:
+                if "already exists" in str(e).lower():
+                    logger.warning(f"startup: create_all skipped (table already exists): {e}")
+                else:
+                    raise
 
+            # Phase 1b: incremental migrations (idempotent IF NOT EXISTS)
+            async with engine.begin() as conn:
                 from sqlalchemy import text
 
                 await conn.execute(
@@ -222,7 +256,32 @@ async def lifespan(app: FastAPI):
                     )
                 )
                 await conn.execute(
+                    text(
+                        "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS default_storage_quota_mb INTEGER NOT NULL DEFAULT 2048"
+                    )
+                )
+                # AI cost-audit columns (who asked what, at what INR cost)
+                await conn.execute(
+                    text("ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS user_email VARCHAR")
+                )
+                await conn.execute(
+                    text("ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS prompt_preview TEXT")
+                )
+                await conn.execute(
                     text("ALTER TABLE company_settings ALTER COLUMN user_id DROP NOT NULL")
+                )
+                await conn.execute(
+                    text(
+                        """
+                        CREATE TABLE IF NOT EXISTS user_storage_quotas (
+                            user_id VARCHAR PRIMARY KEY,
+                            quota_bytes BIGINT NOT NULL DEFAULT 2147483648,
+                            is_unlimited BOOLEAN NOT NULL DEFAULT FALSE,
+                            created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+                            updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
+                        )
+                        """
+                    )
                 )
             logger.info("startup: database initialization completed")
         except Exception:
@@ -341,6 +400,7 @@ root_router.include_router(policies.router)
 root_router.include_router(events.router)
 root_router.include_router(user_settings.router)
 root_router.include_router(ai.router)
+root_router.include_router(performance.router)
 
 app.include_router(root_router)
 

@@ -1,11 +1,24 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.ist import now_ist
 from app.db.base import Base
+
+
+class UserStorageQuota(Base):
+    """Per-user storage quota override or unlimited flag."""
+
+    __tablename__ = "user_storage_quotas"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    # Stored in bytes: 2 * 1024 * 1024 * 1024 = 2147483648 (2GB default)
+    quota_bytes: Mapped[int] = mapped_column(BigInteger, default=2147483648)
+    is_unlimited: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
 
 class WorkplaceFile(Base):
@@ -22,6 +35,10 @@ class WorkplaceFile(Base):
     log_entry_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     visibility: Mapped[str] = mapped_column(String, default="private")
+    # AI generation metadata — "upload" for user uploads, "ai" for AI-generated assets
+    source: Mapped[str] = mapped_column(String, default="upload", server_default="upload")
+    # "image" | "video" | "document" | "report" | None for uploads
+    category: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 
@@ -135,6 +152,8 @@ class Meeting(Base):
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30)
     meeting_link: Mapped[str] = mapped_column(String, default="")
     recording_url: Mapped[str] = mapped_column(String, default="")
+    recorded_by: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    recording_shared_with: Mapped[str | None] = mapped_column(Text, default="", nullable=True)
     guest_emails: Mapped[str] = mapped_column(
         Text, default=""
     )  # comma-separated external guests (no accounts)
@@ -190,19 +209,44 @@ class CalendarEvent(Base):
 
 
 class AIUsageLog(Base):
-    """Tracks token consumption, latency, modality, and costs for enterprise AI requests."""
+    """Tracks who asked what, token consumption, latency, modality, and INR cost."""
 
     __tablename__ = "ai_usage_logs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    user_email: Mapped[str | None] = mapped_column(String, nullable=True)
     mode: Mapped[str] = mapped_column(
         String, default="chat", index=True
     )  # chat, web, image, video, policy
-    model: Mapped[str] = mapped_column(String, default="gemini-2.5-flash")
+    model: Mapped[str] = mapped_column(String, default="gemini-3.6-flash")
+    prompt_preview: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )  # first ~500 chars of input
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
-    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_inr: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String, default="success")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, index=True)
+
+
+class AISession(Base):
+    """Stores AI Studio chat sessions persistently per user."""
+
+    __tablename__ = "ai_sessions"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    title: Mapped[str] = mapped_column(String, default="New Chat")
+    history_json: Mapped[str] = mapped_column(Text, default="[]")  # JSON string of messages
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
+
+
+class AIUserMemory(Base):
+    """Stores extracted user facts and preferences for AI Studio."""
+
+    __tablename__ = "ai_user_memories"
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    memory_json: Mapped[str] = mapped_column(Text, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)

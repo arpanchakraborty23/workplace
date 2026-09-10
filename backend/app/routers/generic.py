@@ -19,6 +19,7 @@ from app.core.exceptions import CustomException
 from app.core.roles import (
     ADMIN_ONLY_WRITE_TABLES,
     EMPLOYEE_BLOCKED_TABLES,
+    HR_BLOCKED_TABLES,
     TEAM_LEAD_BLOCKED_TABLES,
     normalize_role,
 )
@@ -147,7 +148,8 @@ def _coerce(colattr, v):
 
 def _apply_filters(stmt, model, params: dict):
     # Canonical forms: `col=val` (eq) or `op__col=val` where op in
-    # eq/neq/gt/gte/lt/lte/in. `in` values are comma-separated.
+    # eq/neq/gt/gte/lt/lte/in/ilike. `in` values are comma-separated.
+    # `ilike` does case-insensitive pattern match (%val%).
     for k, v in params.items():
         if k in ("order", "limit", "offset", "single", "select"):
             continue
@@ -174,6 +176,8 @@ def _apply_filters(stmt, model, params: dict):
             stmt = stmt.where(colattr < _coerce(colattr, v))
         elif op == "lte":
             stmt = stmt.where(colattr <= _coerce(colattr, v))
+        elif op == "ilike":
+            stmt = stmt.where(colattr.ilike(f"%{v}%"))
     return stmt
 
 
@@ -206,6 +210,7 @@ async def generic_list(
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
         employee = normalize_role(user.get("role")) == "employee"
         team_lead = normalize_role(user.get("role")) == "team_lead"
+        is_hr = normalize_role(user.get("role")) == "hr" or "hr" in user.get("roles", [])
 
         # Employees cannot read projects/clients at all
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
@@ -218,6 +223,10 @@ async def generic_list(
             raise HTTPException(
                 status_code=403, detail="Forbidden: team leads cannot access clients"
             )
+
+        # HR cannot read clients (unless explicitly granted admin or manager)
+        if table in HR_BLOCKED_TABLES and is_hr and not is_manager:
+            raise HTTPException(status_code=403, detail="Forbidden: HR cannot access clients")
 
         # Non-managers (team leads and employees) only see projects they are
         # connected to: lead, creator, project member, or assigned via task_assignees.
@@ -297,6 +306,8 @@ async def generic_list(
                 or_(
                     model.type.in_(["company", "policy"]),
                     model.id.in_(allowed_ids),
+                    model.id.like(f"dm:{uid}:%"),
+                    model.id.like(f"dm:%:{uid}"),
                 )
             )
         elif table == "channel_members":
@@ -389,6 +400,32 @@ async def generic_list(
             except (TypeError, ValueError):
                 pass
 
+        if table == "messages":
+            res = await db.execute(stmt)
+            rows = res.scalars().all()
+            db_msgs: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for row in rows:
+                serialized = _serialize_row(row, model)
+                serialized["_source"] = "db"
+                serialized["_status"] = "committed"
+                db_msgs.append(serialized)
+                seen_ids.add(str(serialized.get("id", "")))
+
+            # Fetch pending in-flight messages from Redis Stream buffer
+            cid = q.get("eq__channel_id") or q.get("channel_id")
+            if cid:
+                from app.services.chat_stream import get_pending_messages
+
+                pending = await get_pending_messages(str(cid))
+                for pmsg in pending:
+                    pid = str(pmsg.get("id", ""))
+                    if pid and pid not in seen_ids:
+                        db_msgs.append(pmsg)
+                        seen_ids.add(pid)
+
+            return db_msgs
+
         cached = await cache.get(cache_key)
         if cached is not None:
             return cached
@@ -433,9 +470,13 @@ async def generic_insert(
         employee = normalize_role(user.get("role")) == "employee"
         team_lead = normalize_role(user.get("role")) == "team_lead"
 
-        # Admin-only write tables (leave_types, company_holidays): everyone reads, admin writes
-        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
-            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
+        # Admin/HR write tables (leave_types, company_holidays, company_settings): everyone reads, admin/hr writes
+        if table in ADMIN_ONLY_WRITE_TABLES and not any(
+            r in ("admin", "hr") for r in user.get("roles", [])
+        ):
+            raise HTTPException(
+                status_code=403, detail="Forbidden: only admin or HR can modify this"
+            )
 
         # Employees cannot create projects/clients
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
@@ -448,6 +489,11 @@ async def generic_insert(
             raise HTTPException(
                 status_code=403, detail="Forbidden: team leads cannot create clients"
             )
+
+        # HR cannot create clients
+        is_hr = normalize_role(user.get("role")) == "hr" or "hr" in user.get("roles", [])
+        if table in HR_BLOCKED_TABLES and is_hr and not is_manager:
+            raise HTTPException(status_code=403, detail="Forbidden: HR cannot create clients")
 
         # Only managers and admins can create projects (team leads/employees may still view/update their own)
         if table == "projects" and not is_manager:
@@ -497,6 +543,36 @@ async def generic_insert(
                         detail="You have already checked in for today. Multiple check-ins are not allowed.",
                     )
 
+        # Idempotent Channel Creation: if channel already exists, don't crash with unique violation!
+        if table == "channels" and clean.get("id"):
+            existing_ch = (
+                await db.execute(select(Channel).where(Channel.id == clean["id"]))
+            ).scalar_one_or_none()
+            if existing_ch:
+                # If it's a DM, ensure both users are in channel_members
+                if existing_ch.type == "dm" and clean["id"].startswith("dm:"):
+                    parts = clean["id"].replace("dm:", "").split(":")
+                    for part_uid in parts:
+                        if part_uid:
+                            m_exists = await db.scalar(
+                                select(ChannelMember.id).where(
+                                    ChannelMember.channel_id == existing_ch.id,
+                                    ChannelMember.user_id == part_uid,
+                                )
+                            )
+                            if not m_exists:
+                                import uuid as _m_uuid
+
+                                db.add(
+                                    ChannelMember(
+                                        id=str(_m_uuid.uuid4()),
+                                        channel_id=existing_ch.id,
+                                        user_id=part_uid,
+                                    )
+                                )
+                    await db.commit()
+                return {"data": _serialize_row(existing_ch, Channel), "existing": True}
+
         # ── Redis Stream write-behind: check connection first, enqueue if available ──
         # Gives <30ms 202 for bursty inserts; worker does DB + broadcast + invalidate.
         # Falls back to direct DB if Redis unavailable or table not queued.
@@ -525,6 +601,27 @@ async def generic_insert(
                     _aio.create_task(cache.set(f"queued:{clean.get('id')}", queued_row, ttl=10))
                 except Exception:
                     pass
+
+                # Chat real-time buffer: store in Redis with 120s TTL and broadcast immediately (<15ms)
+                if table == "messages" and clean.get("channel_id"):
+                    from app.core.ist import now_ist
+                    from app.services.chat_stream import add_pending_message
+
+                    msg_preview = {**clean}
+                    if "created_at" not in msg_preview:
+                        msg_preview["created_at"] = now_ist().isoformat()
+                    await add_pending_message(clean["channel_id"], msg_preview, ttl=120)
+                    await event_bus.broadcast(
+                        "messages",
+                        "pending",
+                        clean["id"],
+                        {
+                            "channel_id": clean["channel_id"],
+                            "message": msg_preview,
+                            "status": "stream",
+                        },
+                    )
+
                 ok, entry_id = await enqueue_write(
                     table,
                     "insert",
@@ -651,8 +748,12 @@ async def generic_update(
                 payload = {k: v for k, v in payload.items() if k not in protected_fields}
         # Backend enforcement: role-gated table access
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
-        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
-            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
+        if table in ADMIN_ONLY_WRITE_TABLES and not any(
+            r in ("admin", "hr") for r in user.get("roles", [])
+        ):
+            raise HTTPException(
+                status_code=403, detail="Forbidden: only admin or HR can modify this"
+            )
         if table in ("projects", "clients") and not is_manager:
             raise HTTPException(
                 status_code=403,
@@ -792,8 +893,12 @@ async def generic_delete(
             raise HTTPException(status_code=403, detail="Cannot delete audit_logs")
         # Backend enforcement: role-gated table access
         is_manager = any(r in ("admin", "manager") for r in user.get("roles", []))
-        if table in ADMIN_ONLY_WRITE_TABLES and "admin" not in user.get("roles", []):
-            raise HTTPException(status_code=403, detail="Forbidden: only admin can modify this")
+        if table in ADMIN_ONLY_WRITE_TABLES and not any(
+            r in ("admin", "hr") for r in user.get("roles", [])
+        ):
+            raise HTTPException(
+                status_code=403, detail="Forbidden: only admin or HR can modify this"
+            )
         if table in ("projects", "clients") and not is_manager:
             raise HTTPException(
                 status_code=403,

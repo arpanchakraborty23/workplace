@@ -117,6 +117,20 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
             # also handle @ai / policy messages if needed (messages table)
             if table == "messages":
                 channel_id = str(getattr(obj, "channel_id", "") or "")
+                # Remove from Redis pending chat buffer now that it's committed to DB
+                try:
+                    from app.services.chat_stream import remove_pending_message
+
+                    await remove_pending_message(channel_id, rid)
+                    await event_bus.broadcast(
+                        "messages",
+                        "db_committed",
+                        rid,
+                        {"channel_id": channel_id, "id": rid, "status": "db"},
+                    )
+                except Exception as cse:
+                    logger.debug("chat_stream remove_pending failed: %s", cse)
+
                 sender_id = str(getattr(obj, "sender_id", "") or "")
                 content = str(getattr(obj, "content", "") or "").strip()
                 if not sender_id.startswith("agent:") and (

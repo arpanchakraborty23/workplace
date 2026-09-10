@@ -51,7 +51,10 @@ interface UsageSummary {
   total_requests: number;
   total_tokens: number;
   avg_latency_ms: number;
-  estimated_cost_usd: number;
+  estimated_cost_inr: number;
+  currency?: string;
+  currency_symbol?: string;
+  pricing_version?: string;
   images_generated: number;
   videos_rendered: number;
   active_provider: string;
@@ -64,11 +67,21 @@ interface UsageSummary {
   most_used_model_pct?: number;
 }
 
+interface PricingRow {
+  model: string;
+  input_per_1m_inr: number;
+  output_per_1m_inr: number;
+  per_call_inr: number;
+  unit: string;
+  notes: string;
+  currency: string;
+}
+
 interface MostUsedModel {
   name: string;
   requests: number;
   tokens: number;
-  cost_usd: number;
+  cost_inr: number;
   percentage: number;
   fill: string;
   description: string;
@@ -80,7 +93,7 @@ interface ModelDistributionItem {
   value: number;
   requests: number;
   tokens: number;
-  cost_usd: number;
+  cost_inr: number;
   percentage: number;
   fill: string;
 }
@@ -94,7 +107,7 @@ interface EmployeeUsageItem {
   avatar_url: string | null;
   requests: number;
   tokens: number;
-  cost_usd: number;
+  cost_inr: number;
   top_model: string;
   top_model_color: string;
   last_active: string;
@@ -112,19 +125,23 @@ interface DailyTrend {
   date: string;
   requests: number;
   tokens: number;
-  cost_usd?: number;
+  cost_inr?: number;
 }
 
 interface AIUsageRecord {
   id: string;
   user_id?: string;
   employee_name?: string;
+  user_email?: string;
   department?: string;
   mode: string;
   model: string;
+  prompt_preview?: string;
+  prompt_tokens?: number;
+  completion_tokens?: number;
   total_tokens: number;
   latency_ms: number;
-  cost_usd: number;
+  cost_inr: number;
   status: string;
   created_at: string;
 }
@@ -137,6 +154,18 @@ interface UsageDashboardData {
   by_mode: ModeStat[];
   daily_trend: DailyTrend[];
   recent_logs: AIUsageRecord[];
+  pricing?: PricingRow[];
+  pricing_version?: string;
+  currency?: string;
+  currency_symbol?: string;
+  budget_max_per_request_inr?: number;
+}
+
+// INR formatter: paise-level precision for tiny per-request costs,
+// 2 decimals once the amount reaches ₹1.
+function fmtINR(n: number): string {
+  const v = Number(n) || 0;
+  return `₹${v >= 1 ? v.toFixed(2) : v.toFixed(4)}`;
 }
 
 export function AIUsageTab() {
@@ -182,7 +211,7 @@ export function AIUsageTab() {
 
     list.sort((a, b) => {
       if (empSortBy === "tokens") return b.tokens - a.tokens;
-      if (empSortBy === "cost") return b.cost_usd - a.cost_usd;
+      if (empSortBy === "cost") return b.cost_inr - a.cost_inr;
       return b.requests - a.requests;
     });
 
@@ -273,7 +302,7 @@ export function AIUsageTab() {
             </Badge>
           </div>
           <p className="text-[12px] text-muted-foreground mt-0.5">
-            Real-time employee consumption, model share breakdown, token metrics, and Google Cloud Storage bucket persistence.
+            Live per-request cost tracing in Indian Rupees (₹) — who asked what, on which model, at what cost — plus model share, token metrics, and storage persistence.
           </p>
         </div>
 
@@ -374,13 +403,67 @@ export function AIUsageTab() {
             <DollarSign className="h-4 w-4 text-emerald-500" />
           </div>
           <div className="text-[22px] font-bold text-foreground">
-            {isLoading ? "..." : `$${(summary?.estimated_cost_usd ?? 0).toFixed(4)}`}
+            {isLoading ? "..." : fmtINR(summary?.estimated_cost_inr ?? 0)}
           </div>
           <p className="text-[10px] text-muted-foreground mt-1">
-            Based on Vertex AI pricing
+            Live INR rate card · per-request tracing
           </p>
         </Card>
       </div>
+
+      {/* Model Rate Card — static INR pricing behind every traced request */}
+      {(data?.pricing?.length ?? 0) > 0 && (
+        <Card className="border-border/80 bg-card/70 overflow-hidden">
+          <CardHeader className="p-4 pb-2 border-b border-border/60">
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle className="text-[14px] font-semibold text-foreground flex items-center gap-2">
+                  <DollarSign className="h-4 w-4 text-emerald-500" />
+                  Model Pricing — Indian Rupees (₹)
+                </CardTitle>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Static rate card applied to every request. Token models bill per 1M tokens;
+                  image & video bill a flat fee per generation. Single request capped at{" "}
+                  ₹{data?.budget_max_per_request_inr ?? 20}/request.
+                </p>
+              </div>
+              <Badge variant="outline" className="text-[10px] font-mono">
+                {data?.pricing_version || summary?.pricing_version || "rate-card"}
+              </Badge>
+            </div>
+          </CardHeader>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11px] border-collapse">
+              <thead>
+                <tr className="border-b border-border/60 bg-muted/30 text-muted-foreground">
+                  <th className="py-2 px-3 font-medium">Model</th>
+                  <th className="py-2 px-3 font-medium text-right">Input / 1M</th>
+                  <th className="py-2 px-3 font-medium text-right">Output / 1M</th>
+                  <th className="py-2 px-3 font-medium text-right">Per-call fee</th>
+                  <th className="py-2 px-3 font-medium">Billing unit</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data?.pricing || []).map((row) => (
+                  <tr key={row.model} className="border-b border-border/30 hover:bg-muted/20 transition-colors">
+                    <td className="py-2 px-3 font-semibold text-foreground whitespace-nowrap">{row.model}</td>
+                    <td className="py-2 px-3 text-right font-mono text-muted-foreground">
+                      {row.input_per_1m_inr > 0 ? `₹${row.input_per_1m_inr.toFixed(2)}` : "—"}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono text-muted-foreground">
+                      {row.output_per_1m_inr > 0 ? `₹${row.output_per_1m_inr.toFixed(2)}` : "—"}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono text-emerald-400 font-medium">
+                      {row.per_call_inr > 0 ? `₹${row.per_call_inr.toFixed(2)}` : "—"}
+                    </td>
+                    <td className="py-2 px-3 text-muted-foreground">{row.unit}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {/* Model Distribution & Most Used Model Showcase (Pie Chart Section) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -600,6 +683,12 @@ export function AIUsageTab() {
                               {item?.payload?.tokens?.toLocaleString() ?? 0}
                             </span>
                           </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-muted-foreground">Cost:</span>
+                            <span className="font-mono text-emerald-400">
+                              {fmtINR(item?.payload?.cost_inr ?? 0)}
+                            </span>
+                          </div>
                         </div>
                       )}
                     />
@@ -760,9 +849,9 @@ export function AIUsageTab() {
                         {emp.tokens.toLocaleString()}
                       </td>
 
-                      {/* Est Cost */}
+                      {/* Est Cost (INR) */}
                       <td className="py-2.5 px-3 text-right font-mono text-emerald-400 font-medium">
-                        ${emp.cost_usd.toFixed(4)}
+                        {fmtINR(emp.cost_inr)}
                       </td>
 
                       {/* Top Model */}
@@ -804,7 +893,7 @@ export function AIUsageTab() {
               <Activity className="h-3.5 w-3.5 text-primary" /> Recent AI Audit Logs
             </h3>
             <Badge variant="outline" className="text-[10px]">
-              Last {filteredLogs.length} events
+              Last {filteredLogs.length} traced requests
             </Badge>
           </div>
 
@@ -831,16 +920,17 @@ export function AIUsageTab() {
                 <th className="py-2 px-3 font-medium">Employee</th>
                 <th className="py-2 px-3 font-medium">Modality</th>
                 <th className="py-2 px-3 font-medium">Model</th>
+                <th className="py-2 px-3 font-medium">Input (prompt)</th>
                 <th className="py-2 px-3 font-medium">Tokens</th>
                 <th className="py-2 px-3 font-medium">Latency</th>
-                <th className="py-2 px-3 font-medium">Cost</th>
+                <th className="py-2 px-3 font-medium">Cost (₹)</th>
                 <th className="py-2 px-3 font-medium text-right">Status</th>
               </tr>
             </thead>
             <tbody>
               {filteredLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-6 text-center text-muted-foreground">
+                  <td colSpan={9} className="py-6 text-center text-muted-foreground">
                     No requests logged yet. Start a conversation in AI Studio to populate records.
                   </td>
                 </tr>
@@ -860,7 +950,10 @@ export function AIUsageTab() {
                         : "—"}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap font-medium text-foreground">
-                      {log.employee_name || "Employee"}
+                      <div>{log.employee_name || "Employee"}</div>
+                      {log.user_email && (
+                        <div className="text-[10px] text-muted-foreground font-normal">{log.user_email}</div>
+                      )}
                     </td>
                     <td className="py-2 px-3">
                       <span
@@ -875,6 +968,11 @@ export function AIUsageTab() {
                     <td className="py-2 px-3 font-medium text-foreground whitespace-nowrap">
                       {log.model}
                     </td>
+                    <td className="py-2 px-3 text-muted-foreground max-w-[220px]">
+                      <span className="line-clamp-2 block" title={log.prompt_preview || ""}>
+                        {log.prompt_preview || "—"}
+                      </span>
+                    </td>
                     <td className="py-2 px-3 font-mono text-foreground">
                       {log.total_tokens.toLocaleString()}
                     </td>
@@ -882,7 +980,7 @@ export function AIUsageTab() {
                       {log.latency_ms} ms
                     </td>
                     <td className="py-2 px-3 font-mono text-emerald-400">
-                      ${log.cost_usd.toFixed(5)}
+                      {fmtINR(log.cost_inr)}
                     </td>
                     <td className="py-2 px-3 text-right">
                       <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">

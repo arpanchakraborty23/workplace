@@ -79,6 +79,7 @@ class CompanySettings(Base):
     late_threshold: Mapped[str] = mapped_column(String, default="10:00")
     required_hours: Mapped[float] = mapped_column(Float, default=8.0)
     auto_checkout_time: Mapped[str] = mapped_column(String, default="21:00")
+    default_storage_quota_mb: Mapped[int] = mapped_column(Integer, default=2048)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 
