@@ -259,6 +259,7 @@ async def _call_vertex_ai_generate(
     history: list[dict[str, str]] | None = None,
     model: str = "gemini-2.5-flash",
     system_instruction: str | None = None,
+    files: list[Any] | None = None,
 ) -> str | None:
     """Call Google Vertex AI generateContent endpoint using authenticated service account token."""
     token, project = get_gcp_access_token()
@@ -283,9 +284,27 @@ async def _call_vertex_ai_generate(
             for h in history[-6:]:
                 role = "user" if h.get("role") == "user" else "model"
                 contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
-        contents.append({"role": "user", "parts": [{"text": prompt}]})
+        user_parts = []
+        if files:
+            for f in files:
+                mime_type = f.get("mime_type", "")
+                data_b64 = f.get("data", "")
+                if mime_type.startswith("image/"):
+                    user_parts.append({"inlineData": {"mimeType": mime_type, "data": data_b64}})
+                else:
+                    try:
+                        import base64
+                        text_content = base64.b64decode(data_b64).decode("utf-8")
+                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                    except Exception:
+                        pass
+        user_parts.append({"text": prompt})
+        contents.append({"role": "user", "parts": user_parts})
 
-        payload: dict[str, Any] = {"contents": contents}
+        payload: dict[str, Any] = {
+            "contents": contents,
+            "tools": [{"googleSearch": {}}]
+        }
         if system_instruction:
             payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
@@ -308,6 +327,7 @@ async def _call_gemini_api_generate(
     history: list[dict[str, str]] | None = None,
     model: str = "gemini-3.6-flash",
     system_instruction: str | None = None,
+    files: list[Any] | None = None,
 ) -> str | None:
     """Call Google AI Studio Gemini API with api_key."""
     gemini_key = getattr(settings, "gemini_api_key", None) or os.getenv("GEMINI_API_KEY")
@@ -325,11 +345,27 @@ async def _call_gemini_api_generate(
             for h in history[-8:]:
                 role = "user" if h.get("role") == "user" else "model"
                 contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
-        contents.append({"role": "user", "parts": [{"text": prompt}]})
+        user_parts = []
+        if files:
+            for f in files:
+                mime_type = f.get("mime_type", "")
+                data_b64 = f.get("data", "")
+                if mime_type.startswith("image/"):
+                    user_parts.append({"inlineData": {"mimeType": mime_type, "data": data_b64}})
+                else:
+                    try:
+                        import base64
+                        text_content = base64.b64decode(data_b64).decode("utf-8")
+                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                    except Exception:
+                        pass
+        user_parts.append({"text": prompt})
+        contents.append({"role": "user", "parts": user_parts})
 
         payload: dict[str, Any] = {
             "contents": contents,
             "generationConfig": {"temperature": 0.7, "maxOutputTokens": max_out_tokens},
+            "tools": [{"googleSearch": {}}]
         }
         if system_instruction:
             payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
@@ -356,33 +392,43 @@ async def execute_ai_request(
     history: list[dict[str, str]] | None = None,
     user_id: str | None = None,
     aspect_ratio: str = "1:1",
+    files: list[Any] | None = None,
 ) -> dict[str, Any]:
     """Route AI prompt to the corresponding modality engine with cache-aside, doc export, and file saving."""
     mode = (model_mode or "chat").lower()
     prompt = message.strip()
     low_prompt = prompt.lower()
-
+    # ── Media prompt expansion (for files) ───────────────────────────────────
+    if files and (mode in ("image", "video") or "generate image" in low_prompt or "generate video" in low_prompt):
+        # Extract visual prompt from uploaded context files
+        context_prompt = await _call_gemini_api_generate(
+            f"Based on these attached files and the user's request: '{prompt}', write a highly detailed visual description suitable for an AI image/video generator. Do not include conversational text, just the prompt.",
+            files=files
+        )
+        if context_prompt:
+            prompt = context_prompt
+            low_prompt = prompt.lower()
     # ── Image generation — save record to Files ──────────────────────────────
     if mode == "image":
         result = await _generate_image(db, prompt, user_id, aspect_ratio=aspect_ratio)
         # Register image URL in workplace_files so it appears in Files page
         img_name = re.sub(r"[^a-zA-Z0-9_-]", "_", prompt[:40]).strip("_") or "ai_image"
-        asyncio.ensure_future(_save_ai_file_record(
+        await _save_ai_file_record(
             db, f"{img_name}.png",
             result.get("media", {}).get("url", ""),
             "image/png", user_id, category="image",
-        ))
+        )
         return result
 
     # ── Video generation — save record to Files ──────────────────────────────
     elif mode == "video":
         result = await _generate_video(prompt)
         vid_name = re.sub(r"[^a-zA-Z0-9_-]", "_", prompt[:40]).strip("_") or "ai_video"
-        asyncio.ensure_future(_save_ai_file_record(
+        await _save_ai_file_record(
             db, f"{vid_name}.mp4",
             result.get("media", {}).get("url", ""),
             "video/mp4", user_id, category="video",
-        ))
+        )
         return result
 
     # ── Keyword-triggered media in chat mode ─────────────────────────────────
@@ -402,11 +448,11 @@ async def execute_ai_request(
         ):
             result = await _generate_image(db, prompt, user_id, aspect_ratio=aspect_ratio)
             img_name = re.sub(r"[^a-zA-Z0-9_-]", "_", prompt[:40]).strip("_") or "ai_image"
-            asyncio.ensure_future(_save_ai_file_record(
+            await _save_ai_file_record(
                 db, f"{img_name}.png",
                 result.get("media", {}).get("url", ""),
                 "image/png", user_id, category="image",
-            ))
+            )
             return result
         if (
             any(low_prompt.startswith(kw) for kw in vid_keywords)
@@ -415,11 +461,11 @@ async def execute_ai_request(
         ):
             result = await _generate_video(prompt)
             vid_name = re.sub(r"[^a-zA-Z0-9_-]", "_", prompt[:40]).strip("_") or "ai_video"
-            asyncio.ensure_future(_save_ai_file_record(
+            await _save_ai_file_record(
                 db, f"{vid_name}.mp4",
                 result.get("media", {}).get("url", ""),
                 "video/mp4", user_id, category="video",
-            ))
+            )
             return result
 
     # ── Fast-path: instant reply — skip cache + API entirely ─────────────────
@@ -433,10 +479,11 @@ async def execute_ai_request(
 
     # ── Cache-aside: L1 + L2 Redis (TTL 1 h) ─────────────────────────────────
     cache_key = _make_cache_key(mode, prompt)
-    cached = await cache.get(cache_key)
-    if cached:
-        logger.debug("AI cache hit: key=%s mode=%s", cache_key, mode)
-        return {**cached, "cache_hit": True}
+    if not files:
+        cached = await cache.get(cache_key)
+        if cached:
+            logger.debug("AI cache hit: key=%s mode=%s", cache_key, mode)
+            return {**cached, "cache_hit": True}
 
     # ── Cache miss → call AI engine ──────────────────────────────────────────
     if mode == "research":
@@ -446,7 +493,7 @@ async def execute_ai_request(
     elif mode == "policy":
         result = await _chat_with_policy_rag(db, prompt)
     else:
-        result = await _chat_completion(prompt, history, model_preference=mode)
+        result = await _chat_completion(prompt, history, model_preference=mode, files=files)
 
     # ── Generate + save DOCX/XLSX/PPTX/TXT for all text responses ────────────
     text_content = result.get("text", "")
@@ -454,7 +501,9 @@ async def execute_ai_request(
     doc_title = prompt[:80] if len(prompt) <= 80 else f"{prompt[:77]}..."
 
     exported_docs: list[dict] = []
-    if text_content and len(text_content) > 50:
+    wants_docs = bool(re.search(r'(?i)\b(generate|create|make|export|download)\b.*\b(doc|document|word|excel|xlsx|ppt|powerpoint|pdf|file|report|presentation)\b', prompt))
+    
+    if wants_docs and text_content and len(text_content) > 50:
         try:
             exported_docs = await _save_docs_to_storage(db, doc_title, text_content, sources, user_id)
         except Exception as de:
@@ -475,6 +524,7 @@ async def _chat_completion(
     prompt: str,
     history: list[dict[str, str]] | None = None,
     model_preference: str = "chat",
+    files: list[Any] | None = None,
 ) -> dict[str, Any]:
     """Chat reasoning using Gemini 3.6 Flash / latest model with automatic Vertex AI & local fallback."""
     # Target model names
@@ -486,7 +536,7 @@ async def _chat_completion(
 
     # 1. Try Gemini Developer API with requested model
     text = await _call_gemini_api_generate(
-        prompt, history, model=requested_model, system_instruction=BASE_COT_SYSTEM_PROMPT
+        prompt, history, model=requested_model, system_instruction=BASE_COT_SYSTEM_PROMPT, files=files
     )
     if text:
         display_name = (
@@ -502,7 +552,7 @@ async def _chat_completion(
 
     # 2. Try Vertex AI Enterprise Endpoint (gemini-2.5-flash is live & verified on project credentials)
     text = await _call_vertex_ai_generate(
-        prompt, history, model="gemini-2.5-flash", system_instruction=BASE_COT_SYSTEM_PROMPT
+        prompt, history, model="gemini-2.5-flash", system_instruction=BASE_COT_SYSTEM_PROMPT, files=files
     )
     if text:
         return {
@@ -837,6 +887,7 @@ async def stream_ai_request(
     model_mode: str = "chat",
     history: list[dict[str, str]] | None = None,
     db: AsyncSession | None = None,
+    files: list[Any] | None = None,
 ) -> AsyncGenerator[dict[str, Any]]:
     """Yield token-by-token streaming chunks for chat/latest/gemini-2.5/web/policy prompts."""
     prompt = message.strip()
@@ -915,7 +966,22 @@ async def stream_ai_request(
                 for h in history[-6:]:
                     role = "user" if h.get("role") == "user" else "model"
                     contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
-            contents.append({"role": "user", "parts": [{"text": prompt_to_stream}]})
+            user_parts = []
+            if files:
+                for f in files:
+                    mime_type = f.get("mime_type", "")
+                    data_b64 = f.get("data", "")
+                    if mime_type.startswith("image/"):
+                        user_parts.append({"inlineData": {"mimeType": mime_type, "data": data_b64}})
+                    else:
+                        try:
+                            import base64
+                            text_content = base64.b64decode(data_b64).decode("utf-8")
+                            user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                        except Exception:
+                            pass
+            user_parts.append({"text": prompt_to_stream})
+            contents.append({"role": "user", "parts": user_parts})
 
             async with (
                 httpx.AsyncClient(timeout=50.0) as client,
@@ -926,6 +992,7 @@ async def stream_ai_request(
                     json={
                         "contents": contents,
                         "systemInstruction": {"parts": [{"text": BASE_COT_SYSTEM_PROMPT}]},
+                        "tools": [{"googleSearch": {}}],
                     },
                 ) as resp,
             ):
@@ -1175,11 +1242,11 @@ async def _generate_video(prompt: str) -> dict[str, Any]:
         (["water", "river", "lake", "waterfall", "stream", "pond"], "https://vjs.zencdn.net/v/oceans.mp4"),
         # Urban / Sci-Fi
         (["city", "urban", "street", "skyscraper", "building", "downtown", "skyline"], "https://vjs.zencdn.net/v/oceans.mp4"),
-        (["cyber", "neon", "futuristic", "sci-fi", "robot", "drone", "space", "galaxy", "star"], "https://media.w3.org/2010/05/sintel/trailer.mp4"),
-        (["tech", "digital", "data", "neural", "ai", "circuit", "hologram"], "https://media.w3.org/2010/05/sintel/trailer.mp4"),
-        (["car", "drive", "highway", "road", "race", "speed", "vehicle"], "https://media.w3.org/2010/05/sintel/trailer.mp4"),
+        (["cyber", "neon", "futuristic", "sci-fi", "robot", "drone", "space", "galaxy", "star"], ),
+        (["tech", "digital", "data", "neural", "ai", "circuit", "hologram"] ),
+        (["car", "drive", "highway", "road", "race", "speed", "vehicle"]),
         # Cinema / Animation
-        (["movie", "film", "cinematic", "animation", "cartoon", "render"], "https://media.w3.org/2010/05/sintel/trailer.mp4"),
+        (["movie", "film", "cinematic", "animation", "cartoon", "render"])
     ]
 
     selected_video = "/videos/sample_flower.mp4"  # default — reliable local asset
@@ -1189,12 +1256,7 @@ async def _generate_video(prompt: str) -> dict[str, Any]:
             break
 
     # Full fallback chain — all reliable public MP4s with range-request support
-    fallback_urls = [
-        "/videos/sample_flower.mp4",
-        "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-        "https://vjs.zencdn.net/v/oceans.mp4",
-        "https://media.w3.org/2010/05/sintel/trailer.mp4",
-    ]
+    fallback_urls = []
     # Remove selected from fallbacks so it's not duplicated, then prepend it
     fallback_urls = [selected_video] + [u for u in fallback_urls if u != selected_video]
 

@@ -42,6 +42,7 @@ import {
   Paperclip,
   X,
   Brain,
+  FolderOpen,
   Play,
   Eye,
   History,
@@ -82,23 +83,31 @@ export interface AttachedFile {
   url: string;
 }
 
+export interface DocExport {
+  format: "docx" | "xlsx" | "pptx" | "txt";
+  url: string;
+  file_name: string;
+  file_id: string;
+}
+
 interface AIMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  mode?: "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy";
+  mode?: "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy" | "research";
   modelName?: string;
   media?: MediaPayload;
   chain_of_thought?: Record<string, string>;
   attachments?: AttachedFile[];
   sources?: WebSource[];
+  docs?: DocExport[];
   createdAt: string;
 }
 
 interface ChatSession {
   id: string;
   title: string;
-  mode: "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy";
+  mode: "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy" | "research";
   messages: AIMessage[];
   updatedAt: string;
 }
@@ -136,6 +145,17 @@ const MODES = [
     bgColor: "bg-amber-500/10 border-amber-500/20",
     placeholder: "Chat with enterprise stable Gemini 2.5...",
     description: "High-throughput enterprise AI backed by Vertex AI",
+  },
+  {
+    id: "research" as const,
+    label: "Research Agent",
+    shortLabel: "Research",
+    badge: "🔬 Deep Analysis",
+    icon: Brain,
+    color: "text-teal-400",
+    bgColor: "bg-teal-400/10 border-teal-400/20",
+    placeholder: "Enter a topic for comprehensive deep research analysis...",
+    description: "Deep multi-source research with structured reports",
   },
   {
     id: "web" as const,
@@ -209,6 +229,12 @@ const PROMPT_SUGGESTIONS: Record<ModeId, { title: string; prompt: string }[]> = 
     { title: "Today's Tech Headlines", prompt: "Search for today's top headlines in enterprise cloud computing and AI." },
     { title: "HRMS Software Market", prompt: "Research growth trends and user expectations in modern workplace HRMS platforms." },
     { title: "React 19 Features", prompt: "What are the key new features and hooks introduced in React 19?" },
+  ],
+  research: [
+    { title: "AI Code Generation Impact", prompt: "Deep research on the impact of agentic AI coding assistants on software developer productivity." },
+    { title: "Next-Gen UI Paradigms", prompt: "Comprehensive analysis of generative UI and dynamic interfaces in modern web apps." },
+    { title: "Zero Trust Security", prompt: "Detailed report on implementing Zero Trust Architecture in enterprise environments." },
+    { title: "Green Software Eng", prompt: "Research the latest trends and practices in Green Software Engineering to reduce carbon footprints." },
   ],
   policy: [
     { title: "Working Hours", prompt: "What are the standard daily working hours and attendance check-in timings?" },
@@ -445,7 +471,7 @@ export default function AIStudio() {
 
     const apiHost = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
-    // ── Image or Video Generation (via POST /api/ai/chat) ──
+    // ── Smart Routing (Intent Detection) ──
     const isImageIntent =
       mode === "image" ||
       /^(generate|create|make|draw)\s+(an?\s+)?(image|picture|photo|artwork)/i.test(textToSend) ||
@@ -454,10 +480,21 @@ export default function AIStudio() {
       mode === "video" ||
       /^(generate|create|make|render)\s+(an?\s+)?(video|animation|clip)/i.test(textToSend) ||
       /(video|clip)\s+of\s+/i.test(textToSend);
+    const isResearchIntent = 
+      mode === "research" || 
+      /^(research|deep dive|comprehensive analysis|deeply analyze)\s+/i.test(textToSend);
+    const isLatestIntent = 
+      mode === "latest" || 
+      /(latest|recent|news|today|current events|search the web for)\b/i.test(textToSend);
 
-    const effectiveMode = isImageIntent ? "image" : isVideoIntent ? "video" : mode;
+    let effectiveMode = mode;
+    if (isImageIntent) effectiveMode = "image";
+    else if (isVideoIntent) effectiveMode = "video";
+    else if (isResearchIntent) effectiveMode = "research";
+    else if (isLatestIntent && mode !== "web") effectiveMode = "latest";
 
-    if (effectiveMode === "image" || effectiveMode === "video") {
+    // Use non-streaming endpoint for media and deep research
+    if (effectiveMode === "image" || effectiveMode === "video" || effectiveMode === "research") {
       try {
         const res = await fetch(`${apiHost}/api/ai/chat`, {
           method: "POST",
@@ -470,6 +507,11 @@ export default function AIStudio() {
             model_mode: effectiveMode,
             session_id: targetSessionId,
             history: messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+            files: currentAttachments.map(a => ({
+              file_name: a.name,
+              mime_type: a.type,
+              data: a.url.split(",")[1] || ""
+            }))
           }),
         });
 
@@ -499,6 +541,7 @@ export default function AIStudio() {
           media: resolvedMedia,
           chain_of_thought: data.chain_of_thought,
           sources: data.sources,
+          docs: data.docs,
           createdAt: new Date().toISOString(),
         };
 
@@ -564,9 +607,14 @@ export default function AIStudio() {
         signal: abortController.signal,
         body: JSON.stringify({
           message: textToSend,
-          model_mode: mode,
+          model_mode: effectiveMode,
           session_id: targetSessionId,
           history: messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+          files: currentAttachments.map(a => ({
+            file_name: a.name,
+            mime_type: a.type,
+            data: a.url.split(",")[1] || ""
+          }))
         }),
       });
 
@@ -577,9 +625,14 @@ export default function AIStudio() {
           headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify({
             message: textToSend,
-            model_mode: mode,
+            model_mode: effectiveMode,
             session_id: targetSessionId,
             history: messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+            files: currentAttachments.map(a => ({
+              file_name: a.name,
+              mime_type: a.type,
+              data: a.url.split(",")[1] || ""
+            }))
           }),
         });
         const fallbackData = await fallbackRes.json();
@@ -610,6 +663,7 @@ export default function AIStudio() {
       let accumulatedText = "";
       let finalModel = currentModeConfig.label;
       let streamedSources: WebSource[] | undefined = undefined;
+      let streamedDocs: DocExport[] | undefined = undefined;
       let buffer = "";
 
       while (true) {
@@ -638,6 +692,9 @@ export default function AIStudio() {
                       : s
                   )
                 );
+              }
+              if (payload.docs && Array.isArray(payload.docs)) {
+                streamedDocs = payload.docs;
               }
               if (payload.error) {
                 accumulatedText += `\n⚠️ ${payload.error}`;
@@ -677,7 +734,7 @@ export default function AIStudio() {
         }
       }
 
-      // Finalize message with model name and citations
+      // Finalize message with model name, citations, and docs
       setSessions((prev) =>
         prev.map((s) =>
           s.id === targetSessionId
@@ -689,6 +746,7 @@ export default function AIStudio() {
                         ...m,
                         modelName: finalModel,
                         sources: streamedSources || m.sources,
+                        docs: streamedDocs || m.docs,
                       }
                     : m
                 ),
@@ -1260,6 +1318,38 @@ export default function AIStudio() {
                               {m.modelName || currentModeConfig.label}
                             </span>
                           </div>
+                        )}
+
+                        {/* Doc Export & Saved to Files Bar */}
+                        {!isUser && (
+                          <>
+                            {m.docs && m.docs.length > 0 && (
+                              <div className="mt-2.5 flex flex-wrap gap-1.5 items-center">
+                                {m.docs.map((d) => (
+                                  <a
+                                    key={d.format}
+                                    href={d.url}
+                                    download={d.file_name}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border/70 bg-muted/40 hover:bg-muted text-[11px] font-medium transition-colors text-muted-foreground hover:text-foreground"
+                                  >
+                                    <Download className="h-3 w-3" /> {d.format.toUpperCase()}
+                                  </a>
+                                ))}
+                                <a href="/files" className="ml-2 text-[11px] text-teal-500 hover:text-teal-400 font-medium hover:underline flex items-center gap-1.5 transition-colors">
+                                  <FolderOpen className="h-3.5 w-3.5" /> Saved to Files ✓
+                                </a>
+                              </div>
+                            )}
+                            
+                            {/* For Images & Videos, just show the Saved link */}
+                            {m.media && (!m.docs || m.docs.length === 0) && (
+                              <div className="mt-2.5 flex items-center">
+                                <a href="/files" className="inline-flex text-[11px] text-teal-500 hover:text-teal-400 font-medium hover:underline items-center gap-1.5 transition-colors">
+                                  <FolderOpen className="h-3.5 w-3.5" /> Saved to Files ✓
+                                </a>
+                              </div>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>

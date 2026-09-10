@@ -12,6 +12,7 @@ import json
 import logging
 import time
 import uuid
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -43,6 +44,11 @@ class ChatMessage(BaseModel):
     content: str
 
 
+class FileAttachment(BaseModel):
+    file_name: str
+    mime_type: str
+    data: str  # base64 encoded
+
 class AIChatRequest(BaseModel):
     message: str = Field(min_length=1)
     model_mode: str = (
@@ -52,6 +58,7 @@ class AIChatRequest(BaseModel):
     history: list[ChatMessage] | None = None
     policy_id: str | None = None
     aspect_ratio: str | None = "1:1"
+    files: list[FileAttachment] | None = None
 
 
 class SaveMarkdownPayload(BaseModel):
@@ -518,6 +525,7 @@ async def ai_chat(
             history=history_list,
             user_id=user_id,
             aspect_ratio=payload.aspect_ratio or "1:1",
+            files=[f.dict() for f in payload.files] if payload.files else None,
         )
 
         elapsed_ms = int((time.time() - t0) * 1000)
@@ -608,6 +616,8 @@ async def ai_stream_endpoint(
             cached_model: str = cached.get("model", "Gemini 3.6 Flash")
             cached_sources = cached.get("sources")
 
+            cached_docs = cached.get("docs")
+
             async def _cached_stream():
                 if cached_sources:
                     yield f"data: {json.dumps({'chunk': '', 'done': False, 'sources': cached_sources})}\n\n"
@@ -616,20 +626,65 @@ async def ai_stream_endpoint(
                     chunk = " ".join(words[i: i + 4]) + " "
                     yield f"data: {json.dumps({'chunk': chunk, 'done': False})}\n\n"
                     await _asyncio.sleep(0.015)
-                yield f"data: {json.dumps({'chunk': '', 'done': True, 'model': cached_model})}\n\n"
+                
+                final_payload = {'chunk': '', 'done': True, 'model': cached_model}
+                if cached_docs:
+                    final_payload['docs'] = cached_docs
+                yield f"data: {json.dumps(final_payload)}\n\n"
 
             return StreamingResponse(_cached_stream(), media_type="text/event-stream")
 
     # ── 3. Cache miss — real stream from AI backend ──────────────────────────
     async def event_generator():
+        accumulated_text = ""
+        final_model = "Gemini 3.6 Flash"
+        sources = None
+        user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", None)
         try:
             async for item in stream_ai_request(
                 message=prompt,
                 model_mode=payload.model_mode,
                 history=history_list,
                 db=db,
+                files=[f.dict() for f in payload.files] if payload.files else None,
             ):
-                yield f"data: {json.dumps(item)}\n\n"
+                if item.get("chunk"):
+                    accumulated_text += item["chunk"]
+                if item.get("model"):
+                    final_model = item["model"]
+                if item.get("sources"):
+                    sources = item["sources"]
+                
+                # If we are done, trigger doc gen and cache save before yielding final chunk
+                if item.get("done"):
+                    docs = []
+                    wants_docs = bool(re.search(r'(?i)\b(generate|create|make|export|download)\b.*\b(doc|document|word|excel|xlsx|ppt|powerpoint|pdf|file|report|presentation)\b', prompt))
+                    
+                    if wants_docs and len(accumulated_text) > 50:
+                        from app.services.ai_studio import _save_docs_to_storage
+                        doc_title = prompt[:80] if len(prompt) <= 80 else f"{prompt[:77]}..."
+                        try:
+                            docs = await _save_docs_to_storage(db, doc_title, accumulated_text, sources, user_id)
+                        except Exception as e:
+                            logger.warning(f"Background doc export failed: {e}")
+                    
+                    # Update cache
+                    cache_key = _make_cache_key(mode, prompt)
+                    result_dict = {
+                        "mode": mode,
+                        "model": final_model,
+                        "text": accumulated_text,
+                        "sources": sources,
+                        "docs": docs,
+                    }
+                    await cache.set(cache_key, result_dict, ttl=settings.cache_ttl_ai_chat)
+                    
+                    # Emit docs in the final payload
+                    item["docs"] = docs
+                    yield f"data: {json.dumps(item)}\n\n"
+                    break
+                else:
+                    yield f"data: {json.dumps(item)}\n\n"
         except Exception as err:
             logger.warning(f"Streaming error: {err}")
             yield f"data: {json.dumps({'chunk': '', 'done': True, 'error': str(err)})}\n\n"
