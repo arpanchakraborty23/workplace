@@ -61,8 +61,10 @@ async def seed_default_data() -> None:
                 logger.info("background: seeded default leave types")
 
         from datetime import datetime
+
         from app.models.hr import LeaveBalance as _LB
         from app.models.user import Profile as _Profile
+
 
         year = datetime.utcnow().year
         async with async_session() as s:
@@ -97,9 +99,16 @@ async def seed_default_data() -> None:
 
     try:
         from sqlalchemy import text
+
         async with async_session() as s:
-            await s.execute(text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recorded_by VARCHAR;"))
-            await s.execute(text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recording_shared_with TEXT DEFAULT '';"))
+            await s.execute(
+                text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recorded_by VARCHAR;")
+            )
+            await s.execute(
+                text(
+                    "ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recording_shared_with TEXT DEFAULT '';"
+                )
+            )
             await s.commit()
             logger.info("meetings: ensured recorded_by and recording_shared_with columns exist")
     except Exception as e:
@@ -172,7 +181,9 @@ async def lifespan(app: FastAPI):
             try:
                 async with engine.begin() as conn:
                     logger.info("startup: database connection established")
-                    await conn.run_sync(lambda sync_conn: Base.metadata.create_all(sync_conn, checkfirst=True))
+                    await conn.run_sync(
+                        lambda sync_conn: Base.metadata.create_all(sync_conn, checkfirst=True)
+                    )
                     logger.info("startup: create_all completed")
             except Exception as e:
                 if "already exists" in str(e).lower():
