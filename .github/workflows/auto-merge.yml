@@ -2,6 +2,7 @@ name: Auto-merge PR
 
 on:
   pull_request:
+    branches: [dev]          # only feature -> dev PRs; dev -> main is merged manually
     types:
       - opened
       - synchronize

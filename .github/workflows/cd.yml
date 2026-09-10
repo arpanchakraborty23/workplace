@@ -198,6 +198,31 @@ jobs:
             --format="value(status.url)")
           echo "url=$SERVICE_URL" >> "$GITHUB_OUTPUT"
 
+      - name: Clean up old registry images
+        if: success()
+        run: |
+          KEEP=3
+          REPO="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}"
+          echo "Cleaning up old images in $REPO (keeping newest $KEEP)..."
+
+          DIGESTS=$(gcloud artifacts docker images list "$REPO" \
+            --sort-by="~CREATE_TIME" \
+            --format="value(version)" 2>/dev/null || true)
+
+          COUNT=0
+          while IFS= read -r DIGEST; do
+            [ -z "$DIGEST" ] && continue
+            COUNT=$((COUNT + 1))
+            if [ "$COUNT" -le "$KEEP" ]; then
+              echo "Keeping ($COUNT/$KEEP): $DIGEST"
+              continue
+            fi
+            echo "Deleting old image ($COUNT): $REPO@$DIGEST"
+            gcloud artifacts docker images delete "$REPO@$DIGEST" --delete-tags --quiet || true
+          done <<< "$DIGESTS"
+
+          echo "Registry cleanup completed. Preserved newest $KEEP images."
+
       - name: Summary
         if: always()
         run: |
