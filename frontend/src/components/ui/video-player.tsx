@@ -267,10 +267,6 @@ export function VideoPlayer({
         )}
       >
         <div className="flex items-center gap-2 pointer-events-auto">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 backdrop-blur-md">
-            <Sparkles className="h-3 w-3 text-rose-400" />
-            Veo 2 • 60 FPS
-          </span>
           {title && (
             <span className="text-[12px] font-medium text-white/90 truncate max-w-[260px] drop-shadow-sm">
               {title}

@@ -365,12 +365,12 @@ export default function MeetingRoom({
   const [dataSaver, setDataSaver] = useState<boolean>(() => loadSavedDataSaver());
   const [presentationFit, setPresentationFit] = useState<"contain" | "cover">("contain");
 
-  // Apply saved audio DSP settings (Noise Cancellation, echo, AGC) when connected to room
+  // Apply saved audio DSP settings (Noise Cancellation, echo, AGC) when connected to room or when mic toggles
   useEffect(() => {
-    if (room) {
+    if (room && isMicrophoneEnabled) {
       void applyAudioSettingsToRoom(room, loadSavedAudioSettings());
     }
-  }, [room]);
+  }, [room, isMicrophoneEnabled]);
 
   // Sync Data Saver from backend (service-isolated) with localStorage fallback
   useEffect(() => {

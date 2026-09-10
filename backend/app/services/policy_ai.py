@@ -100,7 +100,7 @@ async def generate_policy_answer(policy: Policy, query: str) -> str:
             f"=== ATTACHMENT ===\n{policy.file_name or 'None'}\n\n"
             f"=== EMPLOYEE QUERY ===\n{clean_query}"
         )
-        answer = await _call_vertex_ai_generate(prompt, model="gemini-2.5-flash")
+        answer = await _call_vertex_ai_generate(prompt, model="gemini-3.6-flash")
         if answer:
             return answer + "\n\n✨ *Answered by Gemini Policy Assistant (Vertex AI)*"
     except Exception as e:

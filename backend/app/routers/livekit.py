@@ -208,11 +208,14 @@ async def start_recording(
             db.add(mt)
             await db.commit()
         else:
+            current_urls = str(mt.recording_url).split(",") if mt.recording_url else []
+            urls = [u.strip() for u in current_urls if u.strip()]
+            urls.append(f"egress:{info.egress_id}")
             await db.execute(
                 sa_update(Meeting)
                 .where(Meeting.meeting_link == room)
                 .values(
-                    recording_url=f"egress:{info.egress_id}",
+                    recording_url=",".join(urls),
                     recorded_by=user["user_id"],
                     recording_shared_with="",  # private by default until shared
                 )
@@ -263,16 +266,24 @@ async def stop_recording(
                     url = src  # fall back to the egress-hosted URL if move fails
     # Persist final recording url on any meeting row pointing at this egress
     try:
+        from sqlalchemy import select as sa_select
         from sqlalchemy import update as sa_update
-
         from app.models.workplace import Meeting
 
-        result = await db.execute(
-            sa_update(Meeting)
-            .where(Meeting.recording_url == f"egress:{payload.egress_id}")
-            .values(recording_url=url)
+        mt = (
+            (await db.execute(sa_select(Meeting).where(Meeting.recording_url.like(f"%egress:{payload.egress_id}%"))))
+            .scalars()
+            .first()
         )
-        await db.commit()
+        if mt and mt.recording_url:
+            urls = str(mt.recording_url).split(",")
+            new_urls = [url if u.strip() == f"egress:{payload.egress_id}" else u.strip() for u in urls]
+            await db.execute(
+                sa_update(Meeting)
+                .where(Meeting.id == mt.id)
+                .values(recording_url=",".join(new_urls))
+            )
+            await db.commit()
     except Exception:
         result = None
         await db.rollback()

@@ -329,7 +329,7 @@ async def _save_docs_to_storage(
 async def _call_vertex_ai_generate(
     prompt: str,
     history: list[dict[str, str]] | None = None,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.6-flash",
     system_instruction: str | None = None,
     files: list[Any] | None = None,
 ) -> str | None:
@@ -339,7 +339,7 @@ async def _call_vertex_ai_generate(
         return None
 
     # Normalise model name for Vertex AI publisher models
-    vertex_model = model if model in ("gemini-2.5-flash", "gemini-2.5-pro") else "gemini-2.5-flash"
+    vertex_model = model if model in ("gemini-3.6-flash", "gemini-2.5-pro") else "gemini-3.6-flash"
     try:
         url = (
             f"https://us-central1-aiplatform.googleapis.com/v1/projects/{project}"
@@ -361,15 +361,33 @@ async def _call_vertex_ai_generate(
             for f in files:
                 mime_type = f.get("mime_type", "")
                 data_b64 = f.get("data", "")
-                if mime_type.startswith("image/"):
+                if mime_type.startswith("image/") or mime_type == "application/pdf":
                     user_parts.append({"inlineData": {"mimeType": mime_type, "data": data_b64}})
                 else:
+                    text_content = None
                     try:
                         import base64
-                        text_content = base64.b64decode(data_b64).decode("utf-8")
-                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                        import io
+                        raw_bytes = base64.b64decode(data_b64)
+                        if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+                            import docx
+                            doc = docx.Document(io.BytesIO(raw_bytes))
+                            text_content = "\n".join([p.text for p in doc.paragraphs])
+                        elif mime_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+                            import openpyxl
+                            wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
+                            rows = []
+                            for sheet in wb.worksheets:
+                                for row in sheet.iter_rows(values_only=True):
+                                    rows.append("\t".join([str(c) if c is not None else "" for c in row]))
+                            text_content = "\n".join(rows)
+                        else:
+                            text_content = raw_bytes.decode("utf-8")
                     except Exception:
                         pass
+
+                    if text_content:
+                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
         user_parts.append({"text": prompt})
         contents.append({"role": "user", "parts": user_parts})
 
@@ -422,15 +440,33 @@ async def _call_gemini_api_generate(
             for f in files:
                 mime_type = f.get("mime_type", "")
                 data_b64 = f.get("data", "")
-                if mime_type.startswith("image/"):
+                if mime_type.startswith("image/") or mime_type == "application/pdf":
                     user_parts.append({"inlineData": {"mimeType": mime_type, "data": data_b64}})
                 else:
+                    text_content = None
                     try:
                         import base64
-                        text_content = base64.b64decode(data_b64).decode("utf-8")
-                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                        import io
+                        raw_bytes = base64.b64decode(data_b64)
+                        if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+                            import docx
+                            doc = docx.Document(io.BytesIO(raw_bytes))
+                            text_content = "\n".join([p.text for p in doc.paragraphs])
+                        elif mime_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+                            import openpyxl
+                            wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
+                            rows = []
+                            for sheet in wb.worksheets:
+                                for row in sheet.iter_rows(values_only=True):
+                                    rows.append("\t".join([str(c) if c is not None else "" for c in row]))
+                            text_content = "\n".join(rows)
+                        else:
+                            text_content = raw_bytes.decode("utf-8")
                     except Exception:
                         pass
+
+                    if text_content:
+                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
         user_parts.append({"text": prompt})
         contents.append({"role": "user", "parts": user_parts})
 
@@ -575,7 +611,7 @@ async def _chat_completion(
     if "latest" in model_preference:
         requested_model = "gemini-flash-latest"
     elif "2.5" in model_preference:
-        requested_model = "gemini-2.5-flash"
+        requested_model = "gemini-3.6-flash"
 
     # 1. Try Gemini Developer API with requested model
     text = await _call_gemini_api_generate(
@@ -593,9 +629,9 @@ async def _chat_completion(
         )
         return {"mode": "chat", "model": display_name, "text": text}
 
-    # 2. Try Vertex AI Enterprise Endpoint (gemini-2.5-flash is live & verified on project credentials)
+    # 2. Try Vertex AI Enterprise Endpoint (gemini-3.6-flash is live & verified on project credentials)
     text = await _call_vertex_ai_generate(
-        prompt, history, model="gemini-2.5-flash", system_instruction=BASE_COT_SYSTEM_PROMPT, files=files
+        prompt, history, model="gemini-3.6-flash", system_instruction=BASE_COT_SYSTEM_PROMPT, files=files
     )
     if text:
         return {
@@ -631,7 +667,7 @@ async def _gemini_search_grounded(
     try:
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.5-flash:generateContent?key={gemini_key}"
+            f"gemini-3.6-flash:generateContent?key={gemini_key}"
         )
         payload: dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -990,7 +1026,7 @@ async def stream_ai_request(
         except Exception as p_err:
             logger.warning(f"Error querying policies in stream: {p_err}")
 
-    # 3. Stream from Vertex AI (gemini-2.5-flash)
+    # 3. Stream from Vertex AI (gemini-3.6-flash)
     token, project = get_gcp_access_token()
     stream_successful = False
 
@@ -998,7 +1034,7 @@ async def stream_ai_request(
         try:
             url = (
                 f"https://us-central1-aiplatform.googleapis.com/v1/projects/{project}"
-                f"/locations/us-central1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+                f"/locations/us-central1/publishers/google/models/gemini-3.6-flash:streamGenerateContent?alt=sse"
             )
             headers = {
                 "Authorization": f"Bearer {token}",
@@ -1064,7 +1100,7 @@ async def stream_ai_request(
     if not stream_successful and token and project:
         try:
             non_stream_text = await _call_vertex_ai_generate(
-                prompt_to_stream, history, model="gemini-2.5-flash", system_instruction=BASE_COT_SYSTEM_PROMPT
+                prompt_to_stream, history, model="gemini-3.6-flash", system_instruction=BASE_COT_SYSTEM_PROMPT
             )
             if non_stream_text:
                 words = non_stream_text.split(" ")
@@ -1104,7 +1140,7 @@ async def _chat_with_web_search(
             f"using these live web excerpts:\n\n{search_context}\n\nUser Query: {prompt}"
         )
         vertex_summary = await _call_vertex_ai_generate(
-            prompt_with_context, model="gemini-2.5-flash"
+            prompt_with_context, model="gemini-3.6-flash"
         )
 
     if not vertex_summary:
@@ -1236,7 +1272,7 @@ async def _generate_image(
 
     seed = (abs(hash(clean_prompt)) % 999999) + 1
     # Use flux model + enhance=true for maximum image quality on Pollinations
-    encoded = urllib.parse.quote(master_prompt[:350])
+    encoded = urllib.parse.quote(master_prompt[:350], safe="")
     source_url = (
         f"https://image.pollinations.ai/prompt/{encoded}"
         f"?width={width}&height={height}&nologo=true&enhance=true&model=flux&seed={seed}"
@@ -1331,7 +1367,7 @@ async def _generate_video(
     stamp = uuid.uuid4().hex[:8]
 
     # 2. Poster frame for the optimized prompt: render, download, watermark, persist.
-    encoded = urllib.parse.quote(plan.veo_prompt[:350])
+    encoded = urllib.parse.quote(plan.veo_prompt[:350], safe="")
     poster_seed = (abs(hash(clean_prompt)) % 999999) + 1
     poster_remote = (
         f"https://image.pollinations.ai/prompt/{encoded}"

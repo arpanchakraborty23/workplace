@@ -72,11 +72,14 @@ export default function Meetings() {
   const openRecording = (m: any) => {
     const raw = m.recording_url;
     if (!raw) return void toast.error("No recording for this meeting");
+    const urls = raw.split(",").filter((u: string) => !u.startsWith("egress:")).map((u: string) => u.trim());
+    if (urls.length === 0) return void toast.error("Recording is still processing...");
+    const urlToPlay = urls[urls.length - 1]; // Pick the most recent one
     setPreviewFile({
-      file_path: raw,
+      file_path: urlToPlay,
       file_name: `${m.title || "Meeting Recording"}.mp4`,
       mime_type: "video/mp4",
-      bucket: raw.startsWith("recordings/") ? "recordings" : "workplace-files",
+      bucket: urlToPlay.startsWith("recordings/") ? "recordings" : "workplace-files",
     });
     setPreviewOpen(true);
   };
@@ -167,7 +170,7 @@ export default function Meetings() {
   });
 
   // Unique recordings from the new fetch or fallback to derived if backend fails
-  const derivedRecordings = ([...meetings, ...history] as any[]).filter((m) => m.recording_url && !String(m.recording_url).startsWith("egress:"));
+  const derivedRecordings = ([...meetings, ...history] as any[]).filter((m) => m.recording_url && String(m.recording_url).split(",").some((u) => !u.trim().startsWith("egress:")));
   const allRecordings = fetchRecordings.length > 0 ? fetchRecordings : derivedRecordings;
   const uniqueRecordings = Array.from(new Map(allRecordings.map((m: any) => [m.id, m])).values());
 
@@ -450,7 +453,7 @@ export default function Meetings() {
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0 justify-end">
                       <Users className="h-3.5 w-3.5 text-muted-foreground hidden sm:inline-block" />
                       <span className="text-[11px] text-muted-foreground hidden sm:inline-block mr-1">{m.created_by === user?.id ? "Host" : "Attendee"}</span>
-                      {m.recording_url && !m.recording_url.startsWith("egress:") ? (
+                      {m.recording_url && String(m.recording_url).split(",").some((u: string) => !u.trim().startsWith("egress:")) ? (
                         <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => openRecording(m)}><Eye className="h-3 w-3" /> Recording</Button>
                       ) : (
                         <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1 whitespace-nowrap" onClick={() => toast(m.recording_url ? "Recording is still processing…" : "No recording for this meeting")}><Eye className="h-3 w-3" /> Recap</Button>

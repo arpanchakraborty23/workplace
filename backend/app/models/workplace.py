@@ -218,7 +218,7 @@ class AIUsageLog(Base):
     mode: Mapped[str] = mapped_column(
         String, default="chat", index=True
     )  # chat, web, image, video, policy
-    model: Mapped[str] = mapped_column(String, default="gemini-2.5-flash")
+    model: Mapped[str] = mapped_column(String, default="gemini-3.6-flash")
     prompt_preview: Mapped[str | None] = mapped_column(Text, nullable=True)  # first ~500 chars of input
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
