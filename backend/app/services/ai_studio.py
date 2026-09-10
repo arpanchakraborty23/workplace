@@ -1161,11 +1161,19 @@ async def stream_ai_request(
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             }
-            contents = []
+            contents: list[dict[str, Any]] = []
             if history:
-                for h in history[-6:]:
+                for h in history[-16:]:
+                    c_text = (h.get("content") or "").strip()
+                    if not c_text:
+                        continue
                     role = "user" if h.get("role") == "user" else "model"
-                    contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
+                    if contents and contents[-1]["role"] == role:
+                        parts = contents[-1].get("parts")
+                        if isinstance(parts, list):
+                            parts.append({"text": c_text})
+                    else:
+                        contents.append({"role": role, "parts": [{"text": c_text}]})
             user_parts: list[dict[str, Any]] = []
             if files:
                 for f in files:
@@ -1186,7 +1194,14 @@ async def stream_ai_request(
                         except Exception:
                             pass
             user_parts.append({"text": prompt_to_stream})
-            contents.append({"role": "user", "parts": user_parts})
+            if contents and contents[-1]["role"] == "user":
+                parts = contents[-1].get("parts")
+                if isinstance(parts, list):
+                    parts.extend(user_parts)
+                else:
+                    contents[-1]["parts"] = user_parts
+            else:
+                contents.append({"role": "user", "parts": user_parts})
 
             async with (
                 httpx.AsyncClient(timeout=50.0) as client,

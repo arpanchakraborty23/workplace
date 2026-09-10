@@ -24,6 +24,10 @@ import {
   UserCheck,
   Building2,
   CalendarRange,
+  FolderOpen,
+  Eye,
+  Download,
+  HardDrive,
 } from "lucide-react";
 import { PageShell, KpiStrip, StatCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -36,7 +40,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { BarChart, Bar, LineChart, Line, PieChart as RePieChart, Pie, Cell, XAxis, YAxis, CartesianGrid } from "recharts";
-import { getToken, apiList } from "@/lib/api";
+import { getToken, apiList, openSignedFile } from "@/lib/api";
+import { FilePreview } from "@/components/FilePreview";
 import { useAuth } from "@/contexts/AuthContext";
 import { initials } from "@/hooks/use-workplace";
 
@@ -272,7 +277,9 @@ export default function Performance() {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [drillPeriodType, setDrillPeriodType] = useState<"yearly" | "quarterly" | "monthly">("yearly");
   const [drillPeriod, setDrillPeriod] = useState<string>("Q1");
-  const [drillTab, setDrillTab] = useState<"overview" | "tasks" | "attendance" | "worksheet" | "insights">("overview");
+  const [drillTab, setDrillTab] = useState<"overview" | "tasks" | "attendance" | "worksheet" | "files" | "insights">("overview");
+  const [previewFile, setPreviewFile] = useState<any>(null);
+  const [fileSearch, setFileSearch] = useState("");
 
   // Keep drill period synced when first opening
   const openDrilldown = (userId: string) => {
@@ -280,7 +287,27 @@ export default function Performance() {
     setDrillPeriodType(periodType);
     setDrillPeriod(period);
     setDrillTab("overview");
+    setFileSearch("");
   };
+
+  // Fetch deliverables & uploaded workplace files for the selected employee
+  const { data: employeeFiles = [], isLoading: filesLoading } = useQuery<any[]>({
+    queryKey: ["performance", "employee-files", selectedUserId],
+    enabled: !!selectedUserId,
+    queryFn: async () => {
+      if (!selectedUserId) return [];
+      try {
+        const rows = await apiList<any>(
+          "workplace_files",
+          `eq__user_id=${selectedUserId}&order=created_at.desc&limit=100`
+        );
+        return rows || [];
+      } catch (err) {
+        console.error("Failed to load employee files:", err);
+        return [];
+      }
+    },
+  });
 
   // 1. Fetch team summary from backend (with local fallback)
   const { data: teamData, isLoading: teamLoading } = useQuery<TeamSummaryResponse>({
@@ -1274,6 +1301,9 @@ export default function Performance() {
                     <TabsTrigger value="worksheet" className="h-7 text-[11px] px-3 gap-1.5">
                       <FileText className="h-3.5 w-3.5" /> Worksheet Log
                     </TabsTrigger>
+                    <TabsTrigger value="files" className="h-7 text-[11px] px-3 gap-1.5">
+                      <FolderOpen className="h-3.5 w-3.5 text-primary" /> Deliverables & Files ({employeeFiles.length})
+                    </TabsTrigger>
                   </TabsList>
 
                   {/* AI OBSERVATIONS & ACTIONABLE RECOMMENDATIONS */}
@@ -1461,12 +1491,133 @@ export default function Performance() {
                       ))
                     )}
                   </TabsContent>
+
+                  {/* DELIVERABLES & FILES TAB */}
+                  <TabsContent value="files" className="mt-0 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-border bg-muted/20 text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-foreground">
+                          {employeeFiles.length} Deliverables & Work Files
+                        </span>
+                        <span className="text-muted-foreground">•</span>
+                        <span className="text-muted-foreground font-mono text-[10px]">
+                          {(employeeFiles.reduce((acc: number, f: any) => acc + (f.file_size || 0), 0) / (1024 * 1024)).toFixed(2)} MB storage
+                        </span>
+                      </div>
+                      <div className="relative w-48">
+                        <Search className="h-3 w-3 absolute left-2.5 top-2 text-muted-foreground" />
+                        <Input
+                          placeholder="Search files..."
+                          value={fileSearch}
+                          onChange={(e) => setFileSearch(e.target.value)}
+                          className="h-7 text-[11px] pl-7"
+                        />
+                      </div>
+                    </div>
+
+                    {filesLoading ? (
+                      <div className="py-12 text-center text-[12px] text-muted-foreground">
+                        Loading employee deliverables...
+                      </div>
+                    ) : employeeFiles.length === 0 ? (
+                      <div className="rounded-md border border-border p-8 text-center space-y-2">
+                        <FolderOpen className="h-8 w-8 text-muted-foreground/40 mx-auto" />
+                        <p className="text-[12px] font-medium text-foreground">No files uploaded yet</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Files uploaded to tasks, worksheets, and project workspaces by this employee will appear here.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="rounded-md border border-border overflow-hidden">
+                        <table className="w-full text-left text-[11px]">
+                          <thead className="bg-muted/50 text-[10px] uppercase text-muted-foreground border-b border-border">
+                            <tr>
+                              <th className="px-3 py-2 font-medium">Deliverable / File Name</th>
+                              <th className="px-3 py-2 font-medium">Category</th>
+                              <th className="px-3 py-2 font-medium">Size</th>
+                              <th className="px-3 py-2 font-medium">Uploaded At</th>
+                              <th className="px-3 py-2 font-medium text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {employeeFiles
+                              .filter((f: any) =>
+                                !fileSearch.trim() ||
+                                (f.file_name || "").toLowerCase().includes(fileSearch.toLowerCase()) ||
+                                (f.category || "").toLowerCase().includes(fileSearch.toLowerCase())
+                              )
+                              .map((f: any) => {
+                                const ext = (f.file_name || "").split(".").pop()?.toUpperCase() || "FILE";
+                                const sizeStr =
+                                  f.file_size > 1024 * 1024
+                                    ? (f.file_size / (1024 * 1024)).toFixed(1) + " MB"
+                                    : Math.max(1, Math.round((f.file_size || 0) / 1024)) + " KB";
+                                return (
+                                  <tr key={f.id} className="hover:bg-muted/30 transition-colors">
+                                    <td className="px-3 py-2 font-medium text-foreground">
+                                      <div className="flex items-center gap-2 max-w-[280px]">
+                                        <Badge variant="outline" className="h-5 px-1 text-[9px] font-mono shrink-0">
+                                          {ext}
+                                        </Badge>
+                                        <span className="truncate" title={f.file_name}>
+                                          {f.file_name}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2">
+                                      <Badge variant="secondary" className="text-[9px] capitalize">
+                                        {f.category || f.source || "Workplace"}
+                                      </Badge>
+                                    </td>
+                                    <td className="px-3 py-2 font-mono text-[10px] text-muted-foreground">
+                                      {sizeStr}
+                                    </td>
+                                    <td className="px-3 py-2 text-muted-foreground text-[10px]">
+                                      {f.created_at ? new Date(f.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—"}
+                                    </td>
+                                    <td className="px-3 py-2 text-right">
+                                      <div className="inline-flex items-center gap-1">
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-6 px-2 text-[10px] gap-1 hover:text-primary cursor-pointer"
+                                          onClick={() => setPreviewFile({ name: f.file_name, path: f.file_path, type: f.mime_type || "" })}
+                                        >
+                                          <Eye className="h-3 w-3" /> Preview
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-6 px-2 text-[10px] gap-1 hover:text-foreground cursor-pointer"
+                                          onClick={() => openSignedFile({ file_path: f.file_path, file_name: f.file_name })}
+                                        >
+                                          <Download className="h-3 w-3" /> Download
+                                        </Button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </TabsContent>
                 </Tabs>
               </div>
             </div>
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Interactive In-Browser File Preview Modal */}
+      {previewFile && (
+        <FilePreview
+          file={previewFile}
+          open={!!previewFile}
+          onOpenChange={(o) => !o && setPreviewFile(null)}
+        />
+      )}
     </PageShell>
   );
 }

@@ -53,7 +53,7 @@ const allTrue = Object.fromEntries(PAGE_KEYS.map((k) => [k, true])) as Record<Pa
 export const DEFAULT_PERMISSIONS: Record<string, Record<PageKey, boolean>> = {
   admin: allTrue,
   hr: {
-    home: true, analytics: true, ai_studio: false, tasks: true, worksheet: true, calendar: true,
+    home: true, analytics: true, ai_studio: true, tasks: true, worksheet: true, calendar: true,
     projects: true, clients: false, // HR has no access to clients; projects are scoped to involved ones
     chat: true, meetings: true, files: true,
     team: true, attendance: true, leaves: true,
