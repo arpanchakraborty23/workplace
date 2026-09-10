@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { AppLayout } from "@/components/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -297,9 +297,9 @@ export default function AIStudio() {
   };
 
   // Persistent Chat Sessions (stored videos are always real per-prompt
-  // generations — no sample/fallback clips are ever substituted here).
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -308,7 +308,7 @@ export default function AIStudio() {
   const { session } = useAuth();
   const apiHost = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
-  // Load sessions from DB on mount
+  // Load sessions from DB on mount and restore active thread
   useEffect(() => {
     if (!session?.access_token) return;
     fetch(`${apiHost}/api/ai/sessions`, {
@@ -325,33 +325,44 @@ export default function AIStudio() {
             updatedAt: d.updated_at || new Date().toISOString(),
           }));
           setSessions(parsed);
-          if (parsed.length > 0 && !activeSessionId) {
+
+          const paramId = searchParams.get("session");
+          if (paramId && parsed.some((s) => s.id === paramId)) {
+            setActiveSessionId(paramId);
+            const found = parsed.find((s) => s.id === paramId);
+            if (found?.mode) setMode(found.mode);
+          } else if (parsed.length > 0 && !activeSessionId) {
             setActiveSessionId(parsed[0].id);
+            if (parsed[0]?.mode) setMode(parsed[0].mode);
           }
         }
       })
       .catch(console.error);
   }, [session?.access_token]);
 
-  // Sync active session changes to DB
+  // Sync active session changes to DB (debounced to avoid spamming during streaming chunks)
   useEffect(() => {
     if (!session?.access_token || !activeSessionId) return;
     const active = sessions.find((s) => s.id === activeSessionId);
     if (!active || active.messages.length === 0) return;
 
-    fetch(`${apiHost}/api/ai/sessions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify({
-        id: active.id,
-        title: active.title,
-        history_json: JSON.stringify(active.messages),
-      }),
-    }).catch(console.error);
-  }, [sessions, activeSessionId, session?.access_token]);
+    const timer = setTimeout(() => {
+      fetch(`${apiHost}/api/ai/sessions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          id: active.id,
+          title: active.title,
+          history_json: JSON.stringify(active.messages),
+        }),
+      }).catch(console.error);
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [sessions, activeSessionId, session?.access_token, apiHost]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || null,
@@ -396,16 +407,27 @@ export default function AIStudio() {
     }
   }, [activeSessionId]);
 
+  const selectSession = (s: ChatSession) => {
+    setActiveSessionId(s.id);
+    if (s.mode) setMode(s.mode);
+    setSearchParams({ session: s.id });
+    setHistoryOpen(false);
+  };
+
   const startNewChat = () => {
     setActiveSessionId(null);
     setPrompt("");
+    setSearchParams({});
     textareaRef.current?.focus();
   };
 
   const deleteSession = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     setSessions((prev) => prev.filter((s) => s.id !== id));
-    if (activeSessionId === id) setActiveSessionId(null);
+    if (activeSessionId === id) {
+      setActiveSessionId(null);
+      setSearchParams({});
+    }
     if (session?.access_token) {
       fetch(`${apiHost}/api/ai/sessions/${id}`, {
         method: "DELETE",
@@ -468,6 +490,7 @@ export default function AIStudio() {
       };
       setSessions((prev) => [newSession, ...prev]);
       setActiveSessionId(targetSessionId);
+      setSearchParams({ session: targetSessionId });
     } else {
       setSessions((prev) =>
         prev.map((s) =>
@@ -618,7 +641,7 @@ export default function AIStudio() {
           message: textToSend,
           model_mode: effectiveMode,
           session_id: targetSessionId,
-          history: messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+          history: messages.slice(-16).map((m) => ({ role: m.role, content: m.content })),
           files: currentAttachments.map(a => ({
             file_name: a.name,
             mime_type: a.type,
@@ -636,7 +659,7 @@ export default function AIStudio() {
             message: textToSend,
             model_mode: effectiveMode,
             session_id: targetSessionId,
-            history: messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+            history: messages.slice(-16).map((m) => ({ role: m.role, content: m.content })),
             files: currentAttachments.map(a => ({
               file_name: a.name,
               mime_type: a.type,
@@ -848,10 +871,7 @@ export default function AIStudio() {
                   return (
                     <div
                       key={s.id}
-                      onClick={() => {
-                        setActiveSessionId(s.id);
-                        setHistoryOpen(false);
-                      }}
+                      onClick={() => selectSession(s)}
                       className={cn(
                         "group flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-[12px] cursor-pointer transition-colors",
                         isActive
