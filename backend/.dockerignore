@@ -1,4 +1,4 @@
-﻿# Python cache
+# Python cache
 __pycache__/
 *.py[cod]
 .mypy_cache/
@@ -39,4 +39,5 @@ Thumbs.db
 .idea/
 
 # Docs
-README.md
+# README.md is intentionally NOT ignored — the Dockerfile COPYs it
+# and uv requires it (referenced as readme in pyproject.toml)
