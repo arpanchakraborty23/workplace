@@ -268,16 +268,25 @@ async def stop_recording(
     try:
         from sqlalchemy import select as sa_select
         from sqlalchemy import update as sa_update
+
         from app.models.workplace import Meeting
 
         mt = (
-            (await db.execute(sa_select(Meeting).where(Meeting.recording_url.like(f"%egress:{payload.egress_id}%"))))
+            (
+                await db.execute(
+                    sa_select(Meeting).where(
+                        Meeting.recording_url.like(f"%egress:{payload.egress_id}%")
+                    )
+                )
+            )
             .scalars()
             .first()
         )
         if mt and mt.recording_url:
             urls = str(mt.recording_url).split(",")
-            new_urls = [url if u.strip() == f"egress:{payload.egress_id}" else u.strip() for u in urls]
+            new_urls = [
+                url if u.strip() == f"egress:{payload.egress_id}" else u.strip() for u in urls
+            ]
             await db.execute(
                 sa_update(Meeting)
                 .where(Meeting.id == mt.id)

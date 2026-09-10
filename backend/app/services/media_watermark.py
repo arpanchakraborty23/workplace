@@ -80,7 +80,7 @@ def apply_image_watermark(image_bytes: bytes) -> bytes:
                 scale = target_h / logo.size[1]
                 logo = logo.resize(
                     (max(1, int(logo.size[0] * scale)), target_h),
-                    Image.LANCZOS,
+                    Image.Resampling.LANCZOS,
                 )
                 pad = max(12, w // 80)
                 overlay.alpha_composite(logo, (pad, pad))
@@ -155,7 +155,7 @@ def synthesize_video_from_image(
     scale = max(width / poster.size[0], height / poster.size[1])
     cover = poster.resize(
         (int(poster.size[0] * scale) + 1, int(poster.size[1] * scale) + 1),
-        Image.LANCZOS,
+        Image.Resampling.LANCZOS,
     )
 
     import tempfile
@@ -170,17 +170,28 @@ def synthesize_video_from_image(
     cmd = [
         exe,
         "-y",
-        "-loglevel", "error",  # keep stderr tiny so the pipe never deadlocks
-        "-f", "rawvideo",
-        "-pix_fmt", "rgb24",
-        "-s", f"{width}x{height}",
-        "-framerate", str(fps),
-        "-i", "-",
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-crf", "20",
-        "-preset", "veryfast",
-        "-movflags", "+faststart",
+        "-loglevel",
+        "error",  # keep stderr tiny so the pipe never deadlocks
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{width}x{height}",
+        "-framerate",
+        str(fps),
+        "-i",
+        "-",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        "20",
+        "-preset",
+        "veryfast",
+        "-movflags",
+        "+faststart",
         tmp_path,
     ]
     proc = subprocess.Popen(
@@ -193,7 +204,7 @@ def synthesize_video_from_image(
             zoom = zoom_from + (zoom_to - zoom_from) * t
             cw, ch = int(width * zoom), int(height * zoom)
             # Slight upward drift while zooming for a cinematic feel
-            frame = cover.resize((cw, ch), Image.LANCZOS)
+            frame = cover.resize((cw, ch), Image.Resampling.LANCZOS)
             left = (cw - width) // 2
             top = int((ch - height) * (0.55 - 0.10 * t))
             top = max(0, min(ch - height, top))
@@ -212,7 +223,9 @@ def synthesize_video_from_image(
                 radius=10,
                 fill=(0, 0, 0, 110),
             )
-            draw.text((width - tw - m * 1.5, height - th - m + 2), text, font=font, fill=(255, 255, 255))
+            draw.text(
+                (width - tw - m * 1.5, height - th - m + 2), text, font=font, fill=(255, 255, 255)
+            )
             proc.stdin.write(frame.tobytes())
         proc.stdin.close()
         proc.wait(timeout=180)

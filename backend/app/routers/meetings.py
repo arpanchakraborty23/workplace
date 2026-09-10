@@ -323,7 +323,7 @@ async def list_meetings(
             and_(
                 Meeting.recording_url != None,
                 Meeting.recording_url != "",
-                ~Meeting.recording_url.startswith("egress:")
+                ~Meeting.recording_url.startswith("egress:"),
             )
         )
     else:
@@ -348,26 +348,28 @@ async def list_meetings(
         allowed = can_access_recording(r)
         rec_by = getattr(r, "recorded_by", None) or r.created_by
         is_rec = (rec_by == uid) or (user.get("role") == "admin")
-        result.append({
-            "id": r.id,
-            "created_by": r.created_by,
-            "title": r.title,
-            "agenda": r.agenda,
-            "project_id": r.project_id,
-            "client_id": r.client_id,
-            "kind": r.kind,
-            "status": r.status,
-            "scheduled_at": r.scheduled_at,
-            "duration_minutes": r.duration_minutes,
-            "meeting_link": r.meeting_link,
-            "recording_url": r.recording_url if allowed else "",
-            "recorded_by": getattr(r, "recorded_by", None),
-            "recording_shared_with": getattr(r, "recording_shared_with", "") or "",
-            "is_recorder": is_rec,
-            "guest_emails": r.guest_emails,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
-        })
+        result.append(
+            {
+                "id": r.id,
+                "created_by": r.created_by,
+                "title": r.title,
+                "agenda": r.agenda,
+                "project_id": r.project_id,
+                "client_id": r.client_id,
+                "kind": r.kind,
+                "status": r.status,
+                "scheduled_at": r.scheduled_at,
+                "duration_minutes": r.duration_minutes,
+                "meeting_link": r.meeting_link,
+                "recording_url": r.recording_url if allowed else "",
+                "recorded_by": getattr(r, "recorded_by", None),
+                "recording_shared_with": getattr(r, "recording_shared_with", "") or "",
+                "is_recorder": is_rec,
+                "guest_emails": r.guest_emails,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            }
+        )
     return result
 
 
@@ -431,7 +433,11 @@ async def get_recording_share(
     shared = getattr(mt, "recording_shared_with", "") or ""
 
     att_rows = (
-        (await db.execute(select(MeetingAttendee.user_id).where(MeetingAttendee.meeting_id == meeting_id)))
+        (
+            await db.execute(
+                select(MeetingAttendee.user_id).where(MeetingAttendee.meeting_id == meeting_id)
+            )
+        )
         .scalars()
         .all()
     )
@@ -960,6 +966,3 @@ async def delete_meeting(
     await event_bus.broadcast("meetings", "delete", str(meeting_id) or "")
     await invalidate_table("meetings", uid, str(meeting_id))
     return {"ok": True}
-
-
-from typing import Any

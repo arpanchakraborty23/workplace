@@ -207,8 +207,8 @@ async def _persist_ai_bytes(
         if creds_path and os.path.exists(creds_path):
             from google.oauth2 import service_account
 
-            client_kwargs["credentials"] = (
-                service_account.Credentials.from_service_account_file(creds_path)
+            client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
+                creds_path
             )
         gcs = storage.Client(**client_kwargs)
         gcs.bucket(settings.gcp_bucket_files or "markom-workplace").blob(
@@ -218,12 +218,15 @@ async def _persist_ai_bytes(
         logger.debug("GCS AI mirror skipped: %s", e)
 
     rec = await _save_ai_file_record(
-        db, file_name, storage_path, mime_type, user_id,
-        category=category, file_size=len(data),
+        db,
+        file_name,
+        storage_path,
+        mime_type,
+        user_id,
+        category=category,
+        file_size=len(data),
     )
-    proxy_url = (
-        f"/api/storage/workplace-files/content?path={_quote(storage_path, safe='')}"
-    )
+    proxy_url = f"/api/storage/workplace-files/content?path={_quote(storage_path, safe='')}"
     return storage_path, proxy_url, rec
 
 
@@ -293,7 +296,7 @@ async def _save_docs_to_storage(
         return []
 
     MIME_MAP = {
-        "txt":  "text/plain",
+        "txt": "text/plain",
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -315,11 +318,17 @@ async def _save_docs_to_storage(
         # Storage path (relative, matches how the storage router serves files)
         storage_path = f"ai_generated/{file_name}"
         rec = await _save_ai_file_record(
-            db, file_name, storage_path, MIME_MAP[ext], user_id,
-            category="document", file_size=len(data),
+            db,
+            file_name,
+            storage_path,
+            MIME_MAP[ext],
+            user_id,
+            category="document",
+            file_size=len(data),
         )
         # Build a content proxy URL that the frontend can download from
         from urllib.parse import quote as _quote
+
         url = f"/api/storage/workplace-files/content?path={_quote(storage_path, safe='')}"
         exported.append({"format": ext, "file_name": file_name, "url": url, "file_id": rec.id})
 
@@ -356,7 +365,7 @@ async def _call_vertex_ai_generate(
             for h in history[-6:]:
                 role = "user" if h.get("role") == "user" else "model"
                 contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
-        user_parts = []
+        user_parts: list[dict[str, Any]] = []
         if files:
             for f in files:
                 mime_type = f.get("mime_type", "")
@@ -368,18 +377,29 @@ async def _call_vertex_ai_generate(
                     try:
                         import base64
                         import io
+
                         raw_bytes = base64.b64decode(data_b64)
-                        if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+                        if (
+                            mime_type
+                            == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        ):
                             import docx
+
                             doc = docx.Document(io.BytesIO(raw_bytes))
                             text_content = "\n".join([p.text for p in doc.paragraphs])
-                        elif mime_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+                        elif (
+                            mime_type
+                            == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        ):
                             import openpyxl
+
                             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
                             rows = []
                             for sheet in wb.worksheets:
                                 for row in sheet.iter_rows(values_only=True):
-                                    rows.append("\t".join([str(c) if c is not None else "" for c in row]))
+                                    rows.append(
+                                        "\t".join([str(c) if c is not None else "" for c in row])
+                                    )
                             text_content = "\n".join(rows)
                         else:
                             text_content = raw_bytes.decode("utf-8")
@@ -387,14 +407,15 @@ async def _call_vertex_ai_generate(
                         pass
 
                     if text_content:
-                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                        user_parts.append(
+                            {
+                                "text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"
+                            }
+                        )
         user_parts.append({"text": prompt})
         contents.append({"role": "user", "parts": user_parts})
 
-        payload: dict[str, Any] = {
-            "contents": contents,
-            "tools": [{"googleSearch": {}}]
-        }
+        payload: dict[str, Any] = {"contents": contents, "tools": [{"googleSearch": {}}]}
         if system_instruction:
             payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
@@ -435,7 +456,7 @@ async def _call_gemini_api_generate(
             for h in history[-8:]:
                 role = "user" if h.get("role") == "user" else "model"
                 contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
-        user_parts = []
+        user_parts: list[dict[str, Any]] = []
         if files:
             for f in files:
                 mime_type = f.get("mime_type", "")
@@ -447,18 +468,29 @@ async def _call_gemini_api_generate(
                     try:
                         import base64
                         import io
+
                         raw_bytes = base64.b64decode(data_b64)
-                        if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+                        if (
+                            mime_type
+                            == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        ):
                             import docx
+
                             doc = docx.Document(io.BytesIO(raw_bytes))
                             text_content = "\n".join([p.text for p in doc.paragraphs])
-                        elif mime_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+                        elif (
+                            mime_type
+                            == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        ):
                             import openpyxl
+
                             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
                             rows = []
                             for sheet in wb.worksheets:
                                 for row in sheet.iter_rows(values_only=True):
-                                    rows.append("\t".join([str(c) if c is not None else "" for c in row]))
+                                    rows.append(
+                                        "\t".join([str(c) if c is not None else "" for c in row])
+                                    )
                             text_content = "\n".join(rows)
                         else:
                             text_content = raw_bytes.decode("utf-8")
@@ -466,14 +498,18 @@ async def _call_gemini_api_generate(
                         pass
 
                     if text_content:
-                        user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                        user_parts.append(
+                            {
+                                "text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"
+                            }
+                        )
         user_parts.append({"text": prompt})
         contents.append({"role": "user", "parts": user_parts})
 
         payload: dict[str, Any] = {
             "contents": contents,
             "generationConfig": {"temperature": 0.7, "maxOutputTokens": max_out_tokens},
-            "tools": [{"googleSearch": {}}]
+            "tools": [{"googleSearch": {}}],
         }
         if system_instruction:
             payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
@@ -507,11 +543,15 @@ async def execute_ai_request(
     prompt = message.strip()
     low_prompt = prompt.lower()
     # ── Media prompt expansion (for files) ───────────────────────────────────
-    if files and (mode in ("image", "video") or "generate image" in low_prompt or "generate video" in low_prompt):
+    if files and (
+        mode in ("image", "video")
+        or "generate image" in low_prompt
+        or "generate video" in low_prompt
+    ):
         # Extract visual prompt from uploaded context files
         context_prompt = await _call_gemini_api_generate(
             f"Based on these attached files and the user's request: '{prompt}', write a highly detailed visual description suitable for an AI image/video generator. Do not include conversational text, just the prompt.",
-            files=files
+            files=files,
         )
         if context_prompt:
             prompt = context_prompt
@@ -527,12 +567,23 @@ async def execute_ai_request(
     # ── Keyword-triggered media in chat mode ─────────────────────────────────
     if mode not in ("web", "policy", "research"):
         img_keywords = (
-            "generate image", "create image", "generate an image", "make an image",
-            "draw an image", "draw image", "generate picture", "create picture",
+            "generate image",
+            "create image",
+            "generate an image",
+            "make an image",
+            "draw an image",
+            "draw image",
+            "generate picture",
+            "create picture",
         )
         vid_keywords = (
-            "generate video", "create video", "generate a video", "make a video",
-            "render video", "render a video", "create animation",
+            "generate video",
+            "create video",
+            "generate a video",
+            "make a video",
+            "render video",
+            "render a video",
+            "create animation",
         )
         if (
             any(low_prompt.startswith(kw) for kw in img_keywords)
@@ -551,14 +602,18 @@ async def execute_ai_request(
     instant = _check_instant_reply(prompt)
     if instant:
         return {
-            "mode": mode, "model": "Gemini 3.6 Flash",
-            "text": instant, "cache_hit": "instant",
-            "docs": [], "files_saved": False,
+            "mode": mode,
+            "model": "Gemini 3.6 Flash",
+            "text": instant,
+            "cache_hit": "instant",
+            "docs": [],
+            "files_saved": False,
         }
 
     # ── Inject User Memory ───────────────────────────────────────────────────
     if user_id:
         from app.models.workplace import AIUserMemory
+
         res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
         mem = res_mem.scalars().first()
         if mem and mem.memory_json and mem.memory_json != "{}" and mem.memory_json != "[]":
@@ -568,7 +623,7 @@ async def execute_ai_request(
     cache_key = _make_cache_key(mode, prompt)
     if not files:
         cached = await cache.get(cache_key)
-        if cached:
+        if isinstance(cached, dict):
             logger.debug("AI cache hit: key=%s mode=%s", cache_key, mode)
             return {**cached, "cache_hit": True}
 
@@ -588,11 +643,18 @@ async def execute_ai_request(
     doc_title = prompt[:80] if len(prompt) <= 80 else f"{prompt[:77]}..."
 
     exported_docs: list[dict] = []
-    wants_docs = bool(re.search(r'(?i)\b(generate|create|make|export|download)\b.*\b(doc|document|word|excel|xlsx|ppt|powerpoint|pdf|file|report|presentation)\b', prompt))
-    
+    wants_docs = bool(
+        re.search(
+            r"(?i)\b(generate|create|make|export|download)\b.*\b(doc|document|word|excel|xlsx|ppt|powerpoint|pdf|file|report|presentation)\b",
+            prompt,
+        )
+    )
+
     if wants_docs and text_content and len(text_content) > 50:
         try:
-            exported_docs = await _save_docs_to_storage(db, doc_title, text_content, sources, user_id)
+            exported_docs = await _save_docs_to_storage(
+                db, doc_title, text_content, sources, user_id
+            )
         except Exception as de:
             logger.warning("Doc export error: %s", de)
 
@@ -623,7 +685,11 @@ async def _chat_completion(
 
     # 1. Try Gemini Developer API with requested model
     text = await _call_gemini_api_generate(
-        prompt, history, model=requested_model, system_instruction=BASE_COT_SYSTEM_PROMPT, files=files
+        prompt,
+        history,
+        model=requested_model,
+        system_instruction=BASE_COT_SYSTEM_PROMPT,
+        files=files,
     )
     if text:
         display_name = (
@@ -639,7 +705,11 @@ async def _chat_completion(
 
     # 2. Try Vertex AI Enterprise Endpoint (gemini-3.6-flash is live & verified on project credentials)
     text = await _call_vertex_ai_generate(
-        prompt, history, model="gemini-3.6-flash", system_instruction=BASE_COT_SYSTEM_PROMPT, files=files
+        prompt,
+        history,
+        model="gemini-3.6-flash",
+        system_instruction=BASE_COT_SYSTEM_PROMPT,
+        files=files,
     )
     if text:
         return {
@@ -715,25 +785,29 @@ async def _gemini_search_grounded(
             title = web.get("title", "")
             if uri:
                 domain = uri.split("/")[2] if "://" in uri else uri
-                sources.append({
-                    "title": title or f"Source from {domain}",
-                    "url": uri,
-                    "snippet": "",
-                    "domain": domain,
-                    "provider": "google",
-                })
+                sources.append(
+                    {
+                        "title": title or f"Source from {domain}",
+                        "url": uri,
+                        "snippet": "",
+                        "domain": domain,
+                        "provider": "google",
+                    }
+                )
 
         # Also pull searchEntryPoint for the rendered query link
         entry = grounding_meta.get("searchEntryPoint", {})
         rendered_url = entry.get("renderedContent", "")
         if rendered_url and not any(s.get("domain") == "google.com" for s in sources):
-            sources.append({
-                "title": "Google Search",
-                "url": f"https://www.google.com/search?q={urllib.parse.quote(prompt)}",
-                "snippet": "Live Google Search results",
-                "domain": "google.com",
-                "provider": "google",
-            })
+            sources.append(
+                {
+                    "title": "Google Search",
+                    "url": f"https://www.google.com/search?q={urllib.parse.quote(prompt)}",
+                    "snippet": "Live Google Search results",
+                    "domain": "google.com",
+                    "provider": "google",
+                }
+            )
 
         logger.info("Gemini Search grounding: %d sources for '%s'", len(sources), prompt[:50])
         return grounded_text.strip(), sources
@@ -766,11 +840,13 @@ async def _duckduckgo_search(query: str) -> tuple[str, list[dict[str, str]]]:
                 html = res.text
                 matches = re.findall(
                     r'<a class="result__snippet[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
-                    html, re.DOTALL,
+                    html,
+                    re.DOTALL,
                 )
                 titles = re.findall(
                     r'<a class="result__url[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
-                    html, re.DOTALL,
+                    html,
+                    re.DOTALL,
                 )
                 for idx, match in enumerate(matches[:6]):
                     raw_url, snippet = match
@@ -778,7 +854,9 @@ async def _duckduckgo_search(query: str) -> tuple[str, list[dict[str, str]]]:
                     display_url = raw_url
                     if "uddg=" in raw_url:
                         try:
-                            display_url = urllib.parse.unquote(raw_url.split("uddg=")[1].split("&")[0])
+                            display_url = urllib.parse.unquote(
+                                raw_url.split("uddg=")[1].split("&")[0]
+                            )
                         except Exception:
                             pass
                     domain = display_url.split("/")[2] if "://" in display_url else display_url
@@ -787,7 +865,15 @@ async def _duckduckgo_search(query: str) -> tuple[str, list[dict[str, str]]]:
                         raw_t = re.sub(r"<[^>]+>", "", titles[idx][1]).strip()
                         if raw_t:
                             title = raw_t
-                    sources.append({"title": title, "url": display_url, "snippet": cleaned, "domain": domain, "provider": "duckduckgo"})
+                    sources.append(
+                        {
+                            "title": title,
+                            "url": display_url,
+                            "snippet": cleaned,
+                            "domain": domain,
+                            "provider": "duckduckgo",
+                        }
+                    )
 
                 if sources:
                     search_context = "\n".join(f"[{s['domain']}]: {s['snippet']}" for s in sources)
@@ -824,11 +910,13 @@ async def _perform_web_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
     )
 
     # Parse results safely
-    gemini_text, gemini_sources = ("", [])
+    gemini_text: str = ""
+    gemini_sources: list[dict[str, str]] = []
     if isinstance(gemini_result, tuple):
         gemini_text, gemini_sources = gemini_result
 
-    ddg_context, ddg_sources = ("", [])
+    ddg_context: str = ""
+    ddg_sources: list[dict[str, str]] = []
     if isinstance(ddg_result, tuple):
         ddg_context, ddg_sources = ddg_result
 
@@ -841,18 +929,22 @@ async def _perform_web_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
             all_sources.append(s)
 
     # Build combined context for fallback text generation
-    combined_context = gemini_text or ddg_context or "\n".join(
-        f"[{s['domain']}]: {s.get('snippet', '')}" for s in all_sources[:6]
+    combined_context = (
+        gemini_text
+        or ddg_context
+        or "\n".join(f"[{s['domain']}]: {s.get('snippet', '')}" for s in all_sources[:6])
     )
 
     if not all_sources:
-        all_sources = [{
-            "title": f"Web Search: {query_clean[:30]}",
-            "url": f"https://www.google.com/search?q={urllib.parse.quote(query_clean)}",
-            "snippet": f"Real-time information about {query_clean}.",
-            "domain": "google.com",
-            "provider": "google",
-        }]
+        all_sources = [
+            {
+                "title": f"Web Search: {query_clean[:30]}",
+                "url": f"https://www.google.com/search?q={urllib.parse.quote(query_clean)}",
+                "snippet": f"Real-time information about {query_clean}.",
+                "domain": "google.com",
+                "provider": "google",
+            }
+        ]
 
     return combined_context, all_sources
 
@@ -860,7 +952,9 @@ async def _perform_web_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
 # ─── Research Agent (3-parallel search + deep synthesis) ──────────────────────
 
 
-async def _research_agent(prompt: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
+async def _research_agent(
+    prompt: str, history: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
     """Deep research mode: Gemini Google Search + 3 parallel DuckDuckGo queries → merged report.
 
     Runs 4 searches simultaneously:
@@ -919,8 +1013,12 @@ async def _research_agent(prompt: str, history: list[dict[str, str]] | None = No
                     seen_urls.add(s["url"])
                     all_sources.append(s)
 
-    logger.info("Research Agent: %d total sources (Gemini: %d, DDG: %d)",
-                len(all_sources), len(gemini_sources), len(all_sources) - len(gemini_sources))
+    logger.info(
+        "Research Agent: %d total sources (Gemini: %d, DDG: %d)",
+        len(all_sources),
+        len(gemini_sources),
+        len(all_sources) - len(gemini_sources),
+    )
 
     # If Gemini search already returned a grounded report, use it as the base
     # and enrich it with DuckDuckGo context
@@ -946,16 +1044,20 @@ async def _research_agent(prompt: str, history: list[dict[str, str]] | None = No
             f"Web Sources ({len(all_sources)} found from DuckDuckGo):\n\n{ddg_context}\n\n"
             "Generate a comprehensive research report based on these sources and your knowledge."
         )
-        final_report = await _call_gemini_api_generate(synthesis_prompt, history, system_instruction=research_system)
-        if not final_report:
-            final_report = await _call_vertex_ai_generate(synthesis_prompt, history, system_instruction=research_system)
-        if not final_report:
-            final_report = (
-                f"## Research Report: {prompt}\n\n### Sources Found\n"
-                + "\n".join(
-                    f"- [{s.get('title', 'Source')}]({s.get('url', '')}): {s.get('snippet', '')}"
-                    for s in all_sources[:8]
-                )
+        report_maybe = await _call_gemini_api_generate(
+            synthesis_prompt, history, system_instruction=research_system
+        )
+        if not report_maybe:
+            report_maybe = await _call_vertex_ai_generate(
+                synthesis_prompt, history, system_instruction=research_system
+            )
+
+        if report_maybe:
+            final_report = report_maybe
+        else:
+            final_report = f"## Research Report: {prompt}\n\n### Sources Found\n" + "\n".join(
+                f"- [{s.get('title', 'Source')}]({s.get('url', '')}): {s.get('snippet', '')}"
+                for s in all_sources[:8]
             )
 
     return {
@@ -997,10 +1099,13 @@ async def stream_ai_request(
 
     if user_id and db is not None:
         from app.models.workplace import AIUserMemory
+
         res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
         mem = res_mem.scalars().first()
         if mem and mem.memory_json and mem.memory_json != "{}" and mem.memory_json != "[]":
-            prompt_to_stream = f"{prompt_to_stream}\n\n[System Note - User Memory Context: {mem.memory_json}]"
+            prompt_to_stream = (
+                f"{prompt_to_stream}\n\n[System Note - User Memory Context: {mem.memory_json}]"
+            )
 
     # 1. Handle Web Mode: Scrape web and emit sources immediately
     if mode == "web":
@@ -1061,7 +1166,7 @@ async def stream_ai_request(
                 for h in history[-6:]:
                     role = "user" if h.get("role") == "user" else "model"
                     contents.append({"role": role, "parts": [{"text": h.get("content", "")}]})
-            user_parts = []
+            user_parts: list[dict[str, Any]] = []
             if files:
                 for f in files:
                     mime_type = f.get("mime_type", "")
@@ -1071,8 +1176,13 @@ async def stream_ai_request(
                     else:
                         try:
                             import base64
+
                             text_content = base64.b64decode(data_b64).decode("utf-8")
-                            user_parts.append({"text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"})
+                            user_parts.append(
+                                {
+                                    "text": f"--- FILE: {f.get('file_name', 'upload')} ---\n{text_content}\n--- END FILE ---"
+                                }
+                            )
                         except Exception:
                             pass
             user_parts.append({"text": prompt_to_stream})
@@ -1116,7 +1226,10 @@ async def stream_ai_request(
     if not stream_successful and token and project:
         try:
             non_stream_text = await _call_vertex_ai_generate(
-                prompt_to_stream, history, model="gemini-3.6-flash", system_instruction=BASE_COT_SYSTEM_PROMPT
+                prompt_to_stream,
+                history,
+                model="gemini-3.6-flash",
+                system_instruction=BASE_COT_SYSTEM_PROMPT,
             )
             if non_stream_text:
                 words = non_stream_text.split(" ")
@@ -1194,35 +1307,85 @@ async def _expand_visual_prompt_with_cot(
     # Rule-based CoT Director Heuristics (guarantees instantaneous high-quality expansion)
     subject_type = "Conceptual Composition"
     lens = "50mm cinematic prime lens at f/2.0 aperture"
-    lighting = "Dramatic chiaroscuro studio lighting with soft directional highlights and deep shadows"
-    texture = "Hyper-detailed surface textures, 8K UHD clarity, tactile realism, octane render fidelity"
+    lighting = (
+        "Dramatic chiaroscuro studio lighting with soft directional highlights and deep shadows"
+    )
+    texture = (
+        "Hyper-detailed surface textures, 8K UHD clarity, tactile realism, octane render fidelity"
+    )
 
-    if any(w in low for w in ("person", "woman", "man", "portrait", "face", "girl", "boy", "model", "avatar")):
+    if any(
+        w in low
+        for w in ("person", "woman", "man", "portrait", "face", "girl", "boy", "model", "avatar")
+    ):
         subject_type = "Human Portrait & Character Study"
         lens = "85mm f/1.4 prime portrait lens with creamy shallow bokeh"
         lighting = "Studio softbox key lighting with warm 3200K rim light and crisp eye catchlights"
         texture = "Subsurface skin scattering, natural micro-pores, fine hair strands, authentic fabric weave"
-    elif any(w in low for w in ("building", "skyscraper", "office", "architecture", "interior", "house", "room", "lobby")):
+    elif any(
+        w in low
+        for w in (
+            "building",
+            "skyscraper",
+            "office",
+            "architecture",
+            "interior",
+            "house",
+            "room",
+            "lobby",
+        )
+    ):
         subject_type = "Architectural & Interior Design"
         lens = "24mm ultra-wide architectural tilt-shift lens with perfect perspective lines"
         lighting = "Twilight blue hour sky illumination blended with warm interior 2700K ambient recessed lights"
         texture = "Polished Italian marble, brushed black titanium, ultra-clear low-iron glass, ray-traced reflections"
-    elif any(w in low for w in ("nature", "mountain", "forest", "ocean", "river", "sunset", "sky", "landscape", "lake")):
+    elif any(
+        w in low
+        for w in (
+            "nature",
+            "mountain",
+            "forest",
+            "ocean",
+            "river",
+            "sunset",
+            "sky",
+            "landscape",
+            "lake",
+        )
+    ):
         subject_type = "Landscape & Environmental Vista"
         lens = "35mm anamorphic wide-vista lens with deep infinite focal plane"
         lighting = "Golden hour horizon illumination with atmospheric volumetric crepuscular rays and morning mist"
         texture = "Weathered granite rocks, lush organic foliage detail, crystal-clear water surface ripples"
-    elif any(w in low for w in ("cyber", "robot", "neon", "sci-fi", "future", "ai", "drone", "space", "galaxy", "tech")):
+    elif any(
+        w in low
+        for w in (
+            "cyber",
+            "robot",
+            "neon",
+            "sci-fi",
+            "future",
+            "ai",
+            "drone",
+            "space",
+            "galaxy",
+            "tech",
+        )
+    ):
         subject_type = "Futuristic Sci-Fi & High-Tech Concept"
         lens = "50mm high-speed lens with anamorphic horizontal blue streaks and specular flare"
-        lighting = "Dual-tone cyberpunk neon (cyan and magenta) with volumetric atmospheric fog and glow"
+        lighting = (
+            "Dual-tone cyberpunk neon (cyan and magenta) with volumetric atmospheric fog and glow"
+        )
         texture = "Carbon-fiber composite weave, glowing fiber-optic data channels, metallic chrome finish"
 
     camera_motion = "Fluid cinematic forward push"
     if "drone" in low or "aerial" in low or "fly" in low:
         camera_motion = "High-altitude FPV drone swoop with smooth downward gimbal tilt"
     elif "orbit" in low or "pan" in low or "360" in low:
-        camera_motion = "360-degree continuous orbital crane rotation around the central focal point"
+        camera_motion = (
+            "360-degree continuous orbital crane rotation around the central focal point"
+        )
     elif "zoom" in low or "close" in low:
         camera_motion = "Subtle slow optical push-in tracking shot"
 
@@ -1276,13 +1439,13 @@ async def _generate_image(
 
     # High-quality resolution mapping — use maximum dimensions for each ratio
     RATIO_DIMS: dict[str, tuple[int, int]] = {
-        "1:1":  (1536, 1536),  # Square — max square resolution
+        "1:1": (1536, 1536),  # Square — max square resolution
         "16:9": (1792, 1008),  # Widescreen cinematic
         "9:16": (1008, 1792),  # Portrait / mobile vertical
-        "4:3":  (1536, 1152),  # Standard landscape
-        "3:4":  (1152, 1536),  # Portrait landscape
-        "2:3":  (1024, 1536),  # Tall portrait
-        "3:2":  (1536, 1024),  # Classic photo ratio
+        "4:3": (1536, 1152),  # Standard landscape
+        "3:4": (1152, 1536),  # Portrait landscape
+        "2:3": (1024, 1536),  # Tall portrait
+        "3:2": (1536, 1024),  # Classic photo ratio
     }
     width, height = RATIO_DIMS.get(aspect_ratio, (1536, 1536))
 
@@ -1301,7 +1464,12 @@ async def _generate_image(
     if raw:
         watermarked = apply_image_watermark(raw)
         storage_path, proxy_url, rec = await _persist_ai_bytes(
-            db, file_name, watermarked, "image/png", user_id, category="image",
+            db,
+            file_name,
+            watermarked,
+            "image/png",
+            user_id,
+            category="image",
         )
         return {
             "mode": "image",
@@ -1395,15 +1563,24 @@ async def _generate_video(
         raise RuntimeError(msg)
     watermarked_poster = apply_image_watermark(raw_poster)
     _, poster_url, _ = await _persist_ai_bytes(
-        db, f"{slug}_{stamp}_poster.png", watermarked_poster,
-        "image/png", user_id, category="image",
+        db,
+        f"{slug}_{stamp}_poster.png",
+        watermarked_poster,
+        "image/png",
+        user_id,
+        category="image",
     )
 
     # 3. Engine renders the REAL per-prompt MP4 (semantic motion + watermark).
     mp4_bytes = _ve.render_video(watermarked_poster, plan)
     mp4_name = f"{slug}_{stamp}.mp4"
     storage_path, proxy_url, rec = await _persist_ai_bytes(
-        db, mp4_name, mp4_bytes, "video/mp4", user_id, category="video",
+        db,
+        mp4_name,
+        mp4_bytes,
+        "video/mp4",
+        user_id,
+        category="video",
     )
 
     return {
