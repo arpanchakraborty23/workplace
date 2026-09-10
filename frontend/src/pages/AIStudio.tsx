@@ -317,10 +317,10 @@ export default function AIStudio() {
       .then((res) => res.json())
       .then((data) => {
         if (Array.isArray(data)) {
-          const parsed = data.map((d: any) => ({
+          const parsed: ChatSession[] = data.map((d: any) => ({
             id: d.id,
             title: d.title,
-            mode: "chat", // Defaulting mode, can parse from messages if needed
+            mode: (d.mode || "chat") as ChatSession["mode"],
             messages: JSON.parse(d.history_json || "[]"),
             updatedAt: d.updated_at || new Date().toISOString(),
           }));

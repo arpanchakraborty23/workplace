@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -12,7 +13,6 @@ try:
             k, v = line.split("=", 1)
             k = k.strip()
             v = v.strip()
-            import os
 
             if k == "GOOGLE_APPLICATION_CREDENTIALS":
                 creds_p = (Path(_ENV_FILE).parent / v).resolve()

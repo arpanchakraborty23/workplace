@@ -2,6 +2,7 @@ name: Auto-merge PR
 
 on:
   pull_request:
+    branches: [dev]          # only feature -> dev PRs; dev -> main is merged manually
     types:
       - opened
       - synchronize
@@ -20,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Wait for all CI jobs
         env:
@@ -28,10 +29,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           required_checks=(
-            "Ruff Lint & Format"
-            "MyPy"
-            "Pytest"
-            "Frontend TypeCheck"
+            "Backend — lint · typecheck · test"
+            "Frontend — lint · typecheck · test · build"
           )
 
           for attempt in {1..60}; do
