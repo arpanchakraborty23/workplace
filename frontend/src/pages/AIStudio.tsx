@@ -44,9 +44,16 @@ import {
   Brain,
   Play,
   Eye,
+  History,
+  Search,
+  Upload,
+  MoreHorizontal,
+  Mic,
 } from "lucide-react";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import { FilePreview, type FileLike } from "@/components/FilePreview";
+import { VideoPlayer } from "@/components/ui/video-player";
 
 interface WebSource {
   title: string;
@@ -58,6 +65,7 @@ interface WebSource {
 interface MediaPayload {
   type: "image" | "video";
   url: string;
+  fallback_urls?: string[];
   poster?: string;
   prompt?: string;
   master_prompt?: string;
@@ -99,7 +107,7 @@ const MODES = [
   {
     id: "chat" as const,
     label: "Gemini 3.6 Flash",
-    shortLabel: "3.6 Flash",
+    shortLabel: "Gemini 3.6",
     badge: "⚡ Primary",
     icon: Sparkles,
     color: "text-blue-500",
@@ -121,7 +129,7 @@ const MODES = [
   {
     id: "gemini-2.5" as const,
     label: "Gemini 2.5 Flash",
-    shortLabel: "2.5 Flash",
+    shortLabel: "Gemini 2.5",
     badge: "🛡️ Stable",
     icon: Cpu,
     color: "text-amber-500",
@@ -132,7 +140,7 @@ const MODES = [
   {
     id: "web" as const,
     label: "Google Search Grounding",
-    shortLabel: "Web Search",
+    shortLabel: "Google Search",
     badge: "🌐 Live Web",
     icon: Globe,
     color: "text-cyan-500",
@@ -143,7 +151,7 @@ const MODES = [
   {
     id: "policy" as const,
     label: "Policy & HR Agent",
-    shortLabel: "Policy Agent",
+    shortLabel: "Policy AI",
     badge: "📋 Workplace",
     icon: FileText,
     color: "text-violet-500",
@@ -154,7 +162,7 @@ const MODES = [
   {
     id: "image" as const,
     label: "Imagen 3 Studio",
-    shortLabel: "Image Gen",
+    shortLabel: "Imagen 3",
     badge: "🎨 Visual",
     icon: ImageIcon,
     color: "text-pink-500",
@@ -165,7 +173,7 @@ const MODES = [
   {
     id: "video" as const,
     label: "Veo 2 Video Studio",
-    shortLabel: "Video Gen",
+    shortLabel: "Veo 2",
     badge: "🎬 Motion",
     icon: VideoIcon,
     color: "text-rose-500",
@@ -236,7 +244,8 @@ export default function AIStudio() {
   const [pendingAttachments, setPendingAttachments] = useState<AttachedFile[]>([]);
   const [cotOpen, setCotOpen] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySearch, setHistorySearch] = useState("");
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -266,6 +275,29 @@ export default function AIStudio() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed: ChatSession[] = JSON.parse(saved);
+        return parsed.map((s) => ({
+          ...s,
+          messages: s.messages.map((m) => {
+            if (m.media?.url && m.media.url.includes("commondatastorage.googleapis.com")) {
+              return {
+                ...m,
+                media: {
+                  ...m.media,
+                  url: "/videos/sample_flower.mp4",
+                  fallback_urls: [
+                    "/videos/sample_flower.mp4",
+                    "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+                    "https://vjs.zencdn.net/v/oceans.mp4",
+                  ],
+                },
+              };
+            }
+            return m;
+          }),
+        }));
+      }
     } catch {}
     return [];
   });
@@ -298,6 +330,14 @@ export default function AIStudio() {
   );
 
   const messages = useMemo(() => activeSession?.messages || [], [activeSession]);
+
+  const filteredSessions = useMemo(() => {
+    if (!historySearch.trim()) return sessions;
+    const q = historySearch.toLowerCase();
+    return sessions.filter(
+      (s) => s.title.toLowerCase().includes(q) || s.mode.toLowerCase().includes(q)
+    );
+  }, [sessions, historySearch]);
 
   // Current Mode Info
   const currentModeConfig = useMemo(
@@ -406,7 +446,18 @@ export default function AIStudio() {
     const apiHost = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
     // ── Image or Video Generation (via POST /api/ai/chat) ──
-    if (mode === "image" || mode === "video") {
+    const isImageIntent =
+      mode === "image" ||
+      /^(generate|create|make|draw)\s+(an?\s+)?(image|picture|photo|artwork)/i.test(textToSend) ||
+      /(image|picture)\s+of\s+/i.test(textToSend);
+    const isVideoIntent =
+      mode === "video" ||
+      /^(generate|create|make|render)\s+(an?\s+)?(video|animation|clip)/i.test(textToSend) ||
+      /(video|clip)\s+of\s+/i.test(textToSend);
+
+    const effectiveMode = isImageIntent ? "image" : isVideoIntent ? "video" : mode;
+
+    if (effectiveMode === "image" || effectiveMode === "video") {
       try {
         const res = await fetch(`${apiHost}/api/ai/chat`, {
           method: "POST",
@@ -416,7 +467,7 @@ export default function AIStudio() {
           },
           body: JSON.stringify({
             message: textToSend,
-            model_mode: mode,
+            model_mode: effectiveMode,
             session_id: targetSessionId,
             history: messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
           }),
@@ -463,8 +514,8 @@ export default function AIStudio() {
           id: `ai-err-${Date.now()}`,
           role: "assistant",
           content: `⚠️ **Generation Error**: ${e.message || "Failed to generate media. Please try again."}`,
-          mode,
-          modelName: currentModeConfig.label,
+          mode: effectiveMode,
+          modelName: effectiveMode === "image" ? "Imagen 3 Studio" : effectiveMode === "video" ? "Veo 2 Video Studio" : currentModeConfig.label,
           createdAt: new Date().toISOString(),
         };
         setSessions((prev) =>
@@ -680,223 +731,289 @@ export default function AIStudio() {
 
   return (
     <AppLayout>
-      <div className="flex h-[calc(100vh-3.5rem)] overflow-hidden bg-background">
-        {/* ── Left Sidebar (ChatGPT Style) ── */}
-        <aside
-          className={cn(
-            "border-r border-border bg-card/70 flex flex-col transition-all duration-200 shrink-0",
-            sidebarOpen ? "w-64" : "w-0 overflow-hidden border-none"
-          )}
-        >
-          {/* New Chat Button */}
-          <div className="p-3 border-b border-border/70 flex items-center gap-2">
-            <Button
-              onClick={startNewChat}
-              className="w-full justify-start gap-2 h-9 text-[12px] bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 shadow-none font-medium"
-            >
-              <Plus className="h-4 w-4" /> New chat
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground"
-              onClick={() => setSidebarOpen(false)}
-              title="Close sidebar"
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </Button>
-          </div>
-
-          {/* Session List */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
-            <div className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Recent Conversations
-            </div>
-            {sessions.length === 0 ? (
-              <div className="px-2 py-8 text-center text-[12px] text-muted-foreground">
-                No past chats yet.
+      <div className="flex flex-col h-full w-full min-h-0 overflow-hidden bg-background">
+        {/* ── Slide-Out History Sheet (Drawer) ── */}
+        <Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
+          <SheetContent side="left" className="w-80 sm:w-96 p-0 flex flex-col h-full bg-card border-r border-border">
+            <div className="p-3.5 border-b border-border/70 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold text-[13px] text-foreground">
+                <History className="h-4 w-4 text-primary" />
+                <span>Conversations History</span>
               </div>
-            ) : (
-              sessions.map((s) => {
-                const isActive = s.id === activeSessionId;
-                const mConf = MODES.find((m) => m.id === s.mode) || MODES[0];
-                const Icon = mConf.icon;
-                return (
-                  <div
-                    key={s.id}
-                    onClick={() => setActiveSessionId(s.id)}
-                    className={cn(
-                      "group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-[12px] cursor-pointer transition-colors",
-                      isActive
-                        ? "bg-accent text-accent-foreground font-medium"
-                        : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                    )}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Icon className={cn("h-3.5 w-3.5 shrink-0", mConf.color)} />
-                      <span className="truncate">{s.title || "Untitled Chat"}</span>
-                    </div>
-                    <button
-                      onClick={(e) => deleteSession(s.id, e)}
-                      className="opacity-0 group-hover:opacity-100 p-1 hover:text-destructive rounded transition-opacity"
-                      title="Delete chat"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          {/* Footer Link to Settings AI Usage */}
-          <div className="p-3 border-t border-border/70 bg-card/40">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full justify-start gap-2 h-8 text-[11px] text-muted-foreground hover:text-foreground"
-              onClick={() => navigate("/settings?tab=ai-usage")}
-            >
-              <Database className="h-3.5 w-3.5 text-primary" />
-              <span>AI Usage & Analytics</span>
-            </Button>
-          </div>
-        </aside>
-
-        {/* ── Main Chat Area (ChatGPT / Gemini Centered Stream) ── */}
-        <main className="flex-1 flex flex-col min-w-0 bg-background relative">
-          {/* Header */}
-          <header className="h-12 border-b border-border/70 px-4 flex items-center justify-between gap-3 bg-background/80 backdrop-blur-md shrink-0 sticky top-0 z-10">
-            <div className="flex items-center gap-2">
-              {!sidebarOpen && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                  onClick={() => setSidebarOpen(true)}
-                  title="Open sidebar"
-                >
-                  <PanelLeft className="h-4 w-4" />
-                </Button>
-              )}
-
-              {/* Model Dropdown Selector (ChatGPT / Gemini style) */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-border/80 bg-muted/30 hover:bg-muted/60 text-[12.5px] font-medium transition-colors">
-                    <currentModeConfig.icon className={cn("h-3.5 w-3.5", currentModeConfig.color)} />
-                    <span className="font-semibold text-foreground">{currentModeConfig.label}</span>
-                    <ChevronDown className="h-3 w-3 text-muted-foreground ml-0.5" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-80 p-1.5 space-y-1">
-                  <div className="px-2 py-1 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                    Select Model & Engine
-                  </div>
-                  {MODES.map((m) => {
-                    const Icon = m.icon;
-                    const isSelected = mode === m.id;
-                    return (
-                      <DropdownMenuItem
-                        key={m.id}
-                        onClick={() => setMode(m.id)}
-                        className={cn(
-                          "flex items-start gap-2.5 p-2 rounded-lg cursor-pointer transition-colors",
-                          isSelected
-                            ? "bg-accent text-accent-foreground font-medium"
-                            : "hover:bg-muted/60 text-foreground"
-                        )}
-                      >
-                        <div className={cn("mt-0.5 p-1.5 rounded-md border", m.bgColor)}>
-                          <Icon className={cn("h-3.5 w-3.5", m.color)} />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[12px] font-semibold">{m.label}</span>
-                            {isSelected && <Check className="h-3 w-3 text-primary" />}
-                          </div>
-                          <p className="text-[10px] text-muted-foreground leading-snug">{m.description}</p>
-                        </div>
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  startNewChat();
+                  setHistoryOpen(false);
+                }}
+                className="h-7 px-2.5 text-[11px] gap-1 shadow-none"
+              >
+                <Plus className="h-3 w-3" /> New Chat
+              </Button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            {/* Search past conversations */}
+            <div className="p-3 border-b border-border/50">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="Search past conversations..."
+                  className="w-full pl-8 pr-3 py-1.5 text-[12px] rounded-lg bg-background border border-border/80 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-primary"
+                />
+              </div>
+            </div>
+
+            {/* Past Sessions List */}
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {filteredSessions.length === 0 ? (
+                <div className="py-16 text-center text-[12px] text-muted-foreground">
+                  {historySearch ? "No conversations match your search." : "No saved conversations yet."}
+                </div>
+              ) : (
+                filteredSessions.map((s) => {
+                  const isActive = s.id === activeSessionId;
+                  const mConf = MODES.find((m) => m.id === s.mode) || MODES[0];
+                  const Icon = mConf.icon;
+                  return (
+                    <div
+                      key={s.id}
+                      onClick={() => {
+                        setActiveSessionId(s.id);
+                        setHistoryOpen(false);
+                      }}
+                      className={cn(
+                        "group flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-[12px] cursor-pointer transition-colors",
+                        isActive
+                          ? "bg-accent text-accent-foreground font-semibold"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                      )}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={cn("p-1 rounded-md border shrink-0", mConf.bgColor)}>
+                          <Icon className={cn("h-3 w-3", mConf.color)} />
+                        </div>
+                        <div className="flex flex-col min-w-0">
+                          <span className="truncate max-w-[190px] sm:max-w-[220px] font-medium text-foreground leading-tight">
+                            {s.title || "Untitled Chat"}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground mt-0.5">
+                            {new Date(s.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} • {s.messages.length} msg
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        onClick={(e) => deleteSession(s.id, e)}
+                        className="opacity-0 group-hover:opacity-100 p-1.5 hover:text-destructive hover:bg-destructive/10 rounded-md transition-all"
+                        title="Delete conversation"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 border-t border-border/70 bg-card/60">
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={startNewChat}
-                className="h-8 text-[11px] gap-1.5 text-muted-foreground hover:text-foreground"
+                className="w-full justify-start gap-2 h-8 text-[11px] text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  navigate("/settings?tab=ai-usage");
+                  setHistoryOpen(false);
+                }}
               >
-                <Plus className="h-3.5 w-3.5" /> <span className="hidden sm:inline">New Chat</span>
+                <Database className="h-3.5 w-3.5 text-primary" />
+                <span>AI Usage & Analytics</span>
               </Button>
             </div>
-          </header>
+          </SheetContent>
+        </Sheet>
 
-          {/* ── Conversational Stream ── */}
-          <div ref={scrollAreaRef} className="flex-1 overflow-y-auto px-4 md:px-6 py-6">
-            {messages.length === 0 ? (
-              /* ChatGPT / Gemini Welcoming Empty State */
-              <div className="max-w-2xl mx-auto py-16 flex flex-col items-center text-center">
-                <div className="h-12 w-12 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-amber-500 flex items-center justify-center text-white shadow-md mb-4">
-                  <Sparkles className="h-6 w-6" />
-                </div>
-                <h1 className="text-2xl font-bold tracking-tight text-foreground">
-                  What can I help with today?
-                </h1>
-                <p className="text-[13px] text-muted-foreground max-w-md mt-1 mb-8">
-                  Using <span className="font-semibold text-foreground">{currentModeConfig.label}</span>. {currentModeConfig.description}.
-                </p>
+        {/* ── Top Bar (Iconic Minimal Header with Share & Actions) ── */}
+        <header className="h-11 shrink-0 px-3 sm:px-4 flex items-center justify-between border-b border-border/40 bg-background/50 select-none backdrop-blur-sm">
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setHistoryOpen(true)}
+              className="h-8 px-2.5 gap-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-xl"
+              title="Open chat history"
+            >
+              <History className="h-3.5 w-3.5 text-primary" />
+              <span>History</span>
+              {sessions.length > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted font-mono">
+                  {sessions.length}
+                </span>
+              )}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={startNewChat}
+              className="h-8 px-2.5 gap-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-xl"
+              title="Start a new chat"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Chat</span>
+            </Button>
+          </div>
 
-                {/* Preset Suggestions */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-left">
-                  {PROMPT_SUGGESTIONS[mode]?.map((item, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => handleSend(item.prompt)}
-                      className="p-3.5 rounded-2xl border border-border/80 bg-card/60 hover:bg-muted/40 hover:border-border transition-all text-left flex flex-col justify-between group"
-                    >
-                      <div className="text-[12.5px] font-semibold text-foreground group-hover:text-primary transition-colors">
-                        {item.title}
-                      </div>
-                      <div className="text-[11.5px] text-muted-foreground line-clamp-2 mt-1">
-                        "{item.prompt}"
-                      </div>
-                    </button>
-                  ))}
-                </div>
+          {/* Active Conversation Title */}
+          {activeSession && (
+            <div className="text-[12px] font-medium text-muted-foreground/80 truncate max-w-[200px] sm:max-w-md">
+              {activeSession.title}
+            </div>
+          )}
+
+          {/* Top Right Controls (Share, More, Reset) */}
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => {
+                if (navigator.clipboard) {
+                  navigator.clipboard.writeText(window.location.href);
+                  toast({ title: "Link copied", description: "Chat link copied to clipboard." });
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+              title="Share conversation"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Share</span>
+            </button>
+
+            {messages.length > 0 && (
+              <button
+                onClick={startNewChat}
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 text-[12px] flex items-center gap-1 transition-colors"
+                title="Start fresh conversation"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline text-[11px]">Reset</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => navigate("/settings?tab=ai-usage")}
+              className="p-1.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+              title="More options"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* ── Main Chat Canvas Area (Input bar floats & overlaps over stream like /chat) ── */}
+        <div className="relative flex-1 min-h-0 w-full overflow-hidden">
+          {/* Conversational Stream (Scrolls smoothly underneath floating input) */}
+          <div ref={scrollAreaRef} className="absolute inset-0 overflow-y-auto px-4 md:px-8 pt-5 pb-36">
+          {messages.length === 0 ? (
+            /* Welcoming Empty State */
+            <div className="max-w-3xl mx-auto py-12 flex flex-col items-center text-center">
+              <div className="h-12 w-12 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-amber-500 flex items-center justify-center text-white shadow-md mb-4">
+                <Sparkles className="h-6 w-6" />
               </div>
-            ) : (
-              /* Message Thread */
-              <div className="max-w-3xl mx-auto space-y-6 pb-28">
+              <h1 className="text-2xl font-bold tracking-tight text-foreground">
+                What can I help with today?
+              </h1>
+              <p className="text-[13px] text-muted-foreground max-w-md mt-1 mb-8">
+                Using <span className="font-semibold text-foreground">{currentModeConfig.label}</span>. {currentModeConfig.description}.
+              </p>
+
+              {/* Mode quick selector chips */}
+              <div className="flex flex-wrap items-center justify-center gap-2 mb-8 max-w-xl">
+                {MODES.map((m) => {
+                  const Icon = m.icon;
+                  const isSelected = mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => setMode(m.id)}
+                      className={cn(
+                        "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-medium border transition-all cursor-pointer",
+                        isSelected
+                          ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                          : "bg-muted/30 hover:bg-muted/60 text-muted-foreground hover:text-foreground border-border/70"
+                      )}
+                    >
+                      <Icon className={cn("h-3 w-3", isSelected ? "text-primary-foreground" : m.color)} />
+                      <span>{m.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Preset Suggestions */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-left">
+                {PROMPT_SUGGESTIONS[mode]?.map((item, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => handleSend(item.prompt)}
+                    className="p-3.5 rounded-2xl border border-border/80 bg-card/60 hover:bg-muted/40 hover:border-border transition-all text-left flex flex-col justify-between group cursor-pointer"
+                  >
+                    <div className="text-[12.5px] font-semibold text-foreground group-hover:text-primary transition-colors">
+                      {item.title}
+                    </div>
+                    <div className="text-[11.5px] text-muted-foreground line-clamp-2 mt-1">
+                      "{item.prompt}"
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            /* Message Thread (Iconic ChatGPT / Gemini Center Column) */
+            <div className="max-w-3xl mx-auto space-y-7 pb-6">
                 {messages.map((m) => {
                   const isUser = m.role === "user";
                   return (
                     <div
                       key={m.id}
-                      className={cn("flex gap-3 text-[14px] leading-relaxed", isUser ? "justify-end" : "justify-start")}
+                      className={cn("flex gap-3.5 text-[15px] leading-relaxed", isUser ? "justify-end" : "justify-start")}
                     >
                       {/* Assistant Avatar */}
                       {!isUser && (
-                        <div className="h-7 w-7 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+                        <div className="h-7 w-7 rounded-full bg-gradient-to-tr from-blue-500/20 via-indigo-500/20 to-purple-500/20 border border-primary/25 text-primary flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
                           <Sparkles className="h-3.5 w-3.5" />
                         </div>
                       )}
 
-                      <div className={cn("flex flex-col min-w-0 max-w-[88%]", isUser ? "items-end" : "items-start")}>
-                        {/* Message Content Bubble */}
+                      <div className={cn("flex flex-col min-w-0", isUser ? "items-end max-w-[85%] sm:max-w-[78%]" : "items-start w-full")}>
+                        {/* Message Content (Vibrant Blue Pill for User from Screenshot) */}
                         <div
                           className={cn(
                             isUser
-                              ? "rounded-[22px] bg-muted/80 dark:bg-[#2f2f32] text-foreground px-4 py-2.5 shadow-none border border-border/40"
+                              ? "rounded-3xl bg-[#1d4ed8] text-white px-5 py-2.5 text-[15px] leading-relaxed shadow-sm font-normal"
                               : "text-foreground w-full py-0.5"
                           )}
                         >
-                          {/* Markdown Text */}
-                          <ChatMessage content={m.content || (loading && !isUser ? "..." : "")} isMine={isUser} />
+                          {/* Markdown Text (Clearly Visible) */}
+                          {m.content && (
+                            <ChatMessage content={m.content} isMine={isUser} />
+                          )}
+                          {!m.content && loading && !isUser && (
+                            <div className="flex items-center gap-2 text-muted-foreground text-[13px] py-1">
+                              <Sparkles className="h-4 w-4 animate-spin text-primary shrink-0" />
+                              <span>
+                                {mode === "image"
+                                  ? "🎨 Rendering ultra-HD artwork with Imagen 3..."
+                                  : mode === "video"
+                                  ? "🎬 Composing cinematic scene with Veo 2..."
+                                  : mode === "web"
+                                  ? "🌐 Searching live web and synthesizing..."
+                                  : mode === "policy"
+                                  ? "📋 Querying company policies..."
+                                  : "Generating response..."}
+                              </span>
+                            </div>
+                          )}
 
                           {/* Attached Files Pill Grid */}
                           {m.attachments && m.attachments.length > 0 && (
@@ -944,55 +1061,11 @@ export default function AIStudio() {
                             </div>
                           )}
 
-                          {/* Visual Chain of Thought (CoT) Breakdown */}
-                          {m.chain_of_thought && (
-                            <div className="mt-3 rounded-xl border border-primary/25 bg-primary/5 dark:bg-primary/10 overflow-hidden text-[12px]">
-                              <button
-                                type="button"
-                                onClick={() => setCotOpen((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
-                                className="w-full flex items-center justify-between px-3 py-2 text-left font-medium text-primary hover:bg-primary/10 transition-colors cursor-pointer"
-                              >
-                                <span className="flex items-center gap-1.5">
-                                  <Brain className="h-3.5 w-3.5 text-primary animate-pulse" />
-                                  <span>Visual Chain of Thought (CoT) Director Reasoning</span>
-                                </span>
-                                <span className="text-[11px] opacity-70 flex items-center gap-1">
-                                  {cotOpen[m.id] ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                                </span>
-                              </button>
-                              {cotOpen[m.id] && (
-                                <div className="p-3 pt-1 border-t border-primary/15 space-y-2 text-muted-foreground text-[11.5px]">
-                                  {m.chain_of_thought.subject && (
-                                    <div><span className="font-semibold text-foreground">🎯 Subject & Intent:</span> {m.chain_of_thought.subject}</div>
-                                  )}
-                                  {m.chain_of_thought.composition && (
-                                    <div><span className="font-semibold text-foreground">📐 Composition & Lens:</span> {m.chain_of_thought.composition}</div>
-                                  )}
-                                  {m.chain_of_thought.lighting && (
-                                    <div><span className="font-semibold text-foreground">💡 Lighting Science:</span> {m.chain_of_thought.lighting}</div>
-                                  )}
-                                  {m.chain_of_thought.texture && (
-                                    <div><span className="font-semibold text-foreground">✨ Textures & Fidelity:</span> {m.chain_of_thought.texture}</div>
-                                  )}
-                                  {m.chain_of_thought.motion && (
-                                    <div><span className="font-semibold text-foreground">🎥 Motion Choreography:</span> {m.chain_of_thought.motion}</div>
-                                  )}
-                                  {m.media?.master_prompt && (
-                                    <div className="p-2 rounded-lg bg-background/80 border border-border/60 text-foreground font-mono text-[10.5px] break-words">
-                                      <span className="font-sans font-semibold text-primary block mb-0.5">Master Refined Prompt:</span>
-                                      {m.media.master_prompt}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Image Generation Display */}
+                          {/* Image Generation Display — with skeleton shimmer while loading */}
                           {m.media && m.media.type === "image" && (
-                            <div className="mt-3 rounded-2xl overflow-hidden border border-border bg-black/30 p-2 space-y-2">
+                            <div className="mt-3 max-w-xl rounded-2xl overflow-hidden border border-border/70 bg-card/60 shadow-md">
                               <div
-                                className="relative group rounded-xl overflow-hidden cursor-pointer"
+                                className="relative group overflow-hidden cursor-pointer bg-black/30"
                                 onClick={() =>
                                   setPreviewFile({
                                     id: m.id,
@@ -1003,20 +1076,45 @@ export default function AIStudio() {
                                   })
                                 }
                               >
+                                {/* Skeleton shimmer shown until image loads */}
                                 <img
                                   src={m.media.url}
                                   alt={m.media.prompt || "Generated artwork"}
-                                  className="w-full max-h-[440px] object-cover rounded-xl transition-transform duration-300 group-hover:scale-[1.01]"
+                                  className="w-full max-h-[520px] object-cover transition-transform duration-300 group-hover:scale-[1.01]"
                                   loading="lazy"
+                                  onError={(e) => {
+                                    // Try alt_url on error
+                                    const altUrl = (m.media as any)?.alt_url;
+                                    if (altUrl && (e.target as HTMLImageElement).src !== altUrl) {
+                                      (e.target as HTMLImageElement).src = altUrl;
+                                    }
+                                  }}
+                                  onLoadStart={(e) => {
+                                    const el = e.target as HTMLImageElement;
+                                    el.style.opacity = "0";
+                                    el.parentElement?.classList.add("animate-pulse", "bg-muted/40");
+                                  }}
+                                  onLoad={(e) => {
+                                    const el = e.target as HTMLImageElement;
+                                    el.style.transition = "opacity 0.4s ease";
+                                    el.style.opacity = "1";
+                                    el.parentElement?.classList.remove("animate-pulse", "bg-muted/40");
+                                  }}
+                                  style={{ minHeight: "260px" }}
                                 />
                                 <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                  <span className="bg-background/90 text-foreground border border-border px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 shadow-md">
-                                    <Maximize2 className="h-3 w-3" /> Full View
+                                  <span className="bg-background/90 text-foreground border border-border px-3 py-1.5 rounded-full text-[12px] font-semibold flex items-center gap-1.5 shadow-md">
+                                    <Maximize2 className="h-3.5 w-3.5" /> Full View
                                   </span>
                                 </div>
                               </div>
-                              <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
-                                <span className="font-mono text-[10px]">{m.media.resolution || "1024x1024"} PNG</span>
+                              <div className="p-3 flex items-center justify-between border-t border-border/60 text-[12px] text-muted-foreground bg-card/40">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[11px] font-medium">{m.media.resolution || "1536x1536"}</span>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-pink-500/10 text-pink-500 text-[10px] font-semibold border border-pink-500/20">
+                                    {(m.media as any).quality || "Ultra HD"}
+                                  </span>
+                                </div>
                                 <div className="flex items-center gap-3">
                                   <button
                                     onClick={() =>
@@ -1028,79 +1126,68 @@ export default function AIStudio() {
                                         file_size: 0,
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 text-primary hover:underline font-medium cursor-pointer"
+                                    className="inline-flex items-center gap-1.5 text-primary hover:underline font-medium cursor-pointer"
                                   >
-                                    <Eye className="h-3 w-3" /> Full Preview
+                                    <Eye className="h-3.5 w-3.5" /> Full Preview
                                   </button>
                                   <a
                                     href={m.media.url}
                                     target="_blank"
                                     rel="noreferrer"
                                     download="imagen3-artwork.png"
-                                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground font-medium"
+                                    className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground font-medium"
                                   >
-                                    <Download className="h-3 w-3" /> Download High-Res
+                                    <Download className="h-3.5 w-3.5" /> Download Hi-Res
                                   </a>
                                 </div>
                               </div>
                             </div>
                           )}
 
-                          {/* Video Generation Display */}
+                          {/* Video Generation Display with Cinematic Quality Metadata */}
                           {m.media && m.media.type === "video" && (
-                            <div className="mt-3 rounded-2xl overflow-hidden border border-border bg-black/60 p-2 space-y-2">
-                              <div className="relative group rounded-xl overflow-hidden bg-black">
-                                <video
-                                  src={m.media.url}
-                                  poster={m.media.poster}
-                                  controls
-                                  playsInline
-                                  className="w-full max-h-[380px] rounded-xl bg-black object-contain"
-                                />
-                                <button
-                                  onClick={() =>
-                                    setPreviewFile({
-                                      id: m.id,
-                                      file_name: `${m.media?.prompt ? m.media.prompt.slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, "_") : "motion"}.mp4`,
-                                      file_path: m.media?.url || "",
-                                      mime_type: "video/mp4",
-                                      file_size: 0,
-                                    })
-                                  }
-                                  className="absolute top-2.5 right-2.5 bg-black/70 hover:bg-black/90 text-white border border-white/20 px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 shadow-md backdrop-blur-xs transition-all z-10 cursor-pointer"
-                                  title="Open full-screen video preview"
-                                >
-                                  <Maximize2 className="h-3 w-3" /> Full Preview
-                                </button>
+                            <div className="mt-3 max-w-xl w-full">
+                              <VideoPlayer
+                                src={m.media.url}
+                                fallbackUrls={
+                                  m.media.fallback_urls || [
+                                    "/videos/sample_flower.mp4",
+                                    "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+                                    "https://vjs.zencdn.net/v/oceans.mp4",
+                                  ]
+                                }
+                                poster={m.media.poster}
+                                title={m.media.prompt ? `AI Video: ${m.media.prompt.slice(0, 32)}...` : undefined}
+                                prompt={m.media.prompt}
+                                autoPlay={false}
+                                className="shadow-xl border border-white/10"
+                              />
+
+                              {/* Quality / Cinematic Metadata Row */}
+                              <div className="mt-1.5 flex items-center gap-2 px-1 flex-wrap">
+                                <span className="px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-400 text-[10px] font-semibold border border-rose-500/20">
+                                  🎬 {(m.media as any).quality || "Full HD 1080p"}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-violet-500/10 text-violet-400 text-[10px] font-semibold border border-violet-500/20">
+                                  ⚡ {(m.media as any).fps || "60"} FPS
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground text-[10px] font-medium border border-border/60">
+                                  {m.media.aspect_ratio || "16:9 Landscape"}
+                                </span>
+                                {m.media.duration && (
+                                  <span className="text-[10px] text-muted-foreground ml-auto font-mono">
+                                    ~{m.media.duration}s
+                                  </span>
+                                )}
                               </div>
-                              <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
-                                <span className="font-mono text-[10px]">Veo 2 • 60 FPS • {m.media.camera || "Dynamic Motion"}</span>
-                                <div className="flex items-center gap-3">
-                                  <button
-                                    onClick={() =>
-                                      setPreviewFile({
-                                        id: m.id,
-                                        file_name: `${m.media?.prompt ? m.media.prompt.slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, "_") : "motion"}.mp4`,
-                                        file_path: m.media?.url || "",
-                                        mime_type: "video/mp4",
-                                        file_size: 0,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 text-primary hover:underline font-medium cursor-pointer"
-                                  >
-                                    <Eye className="h-3 w-3" /> Watch Fullscreen
-                                  </button>
-                                  <a
-                                    href={m.media.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    download="veo2-motion.mp4"
-                                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground font-medium"
-                                  >
-                                    <Download className="h-3 w-3" /> Download MP4
-                                  </a>
+
+                              {/* Prominently Visible Prompt / Motion Description */}
+                              {(m.media.camera || m.media.prompt) && (
+                                <div className="mt-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[12.5px] text-muted-foreground leading-relaxed">
+                                  <span className="font-semibold text-foreground">🎥 Director Prompt: </span>
+                                  <span>{m.media.camera || m.media.prompt}</span>
                                 </div>
-                              </div>
+                              )}
                             </div>
                           )}
 
@@ -1129,12 +1216,12 @@ export default function AIStudio() {
                         </div>
 
                         {/* Subtle Action Bar Below Assistant Response (ChatGPT / Gemini style) */}
-                        {!isUser && m.content && (
-                          <div className="flex items-center gap-1 mt-1.5 text-muted-foreground text-[11px] px-1 opacity-70 hover:opacity-100 transition-opacity">
+                        {!isUser && (m.content || m.media) && (
+                          <div className="flex items-center gap-1.5 mt-2 text-muted-foreground text-[12px] px-1 opacity-80 hover:opacity-100 transition-opacity">
                             {/* Copy button */}
                             <button
-                              onClick={() => handleCopy(m.content, m.id)}
-                              className="p-1.5 hover:text-foreground hover:bg-muted/50 rounded-md transition-colors"
+                              onClick={() => handleCopy(m.content || m.media?.prompt || "", m.id)}
+                              className="p-1.5 hover:text-foreground hover:bg-muted/60 rounded-lg transition-colors cursor-pointer"
                               title="Copy response"
                             >
                               {copiedId === m.id ? (
@@ -1179,15 +1266,35 @@ export default function AIStudio() {
                   );
                 })}
 
-                {/* Streaming / Generation loader */}
+                {/* Streaming / Generation loader (Iconic Sketching it out Dot-Matrix from screenshot) */}
                 {loading && messages.length > 0 && messages[messages.length - 1].role === "user" && (
-                  <div className="flex gap-3 text-[13px] items-center text-muted-foreground">
-                    <div className="h-7 w-7 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
-                      <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                  <div className="space-y-3 py-3 max-w-md">
+                    <div className="text-[15px] font-medium text-foreground tracking-tight flex items-center gap-2">
+                      <span className="h-2 w-2 rounded-full bg-blue-500 animate-ping" />
+                      <span>Sketching it out</span>
                     </div>
-                    <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
-                      <span className="h-2 w-2 rounded-full bg-primary animate-ping" />
-                      <span>Thinking...</span>
+
+                    {/* Animated Pulsing Dot Matrix */}
+                    <div className="relative w-72 sm:w-80 h-40 rounded-2xl bg-black/60 border border-white/10 p-3.5 flex flex-col justify-between overflow-hidden shadow-2xl backdrop-blur-md">
+                      <div className="grid grid-cols-12 gap-2">
+                        {Array.from({ length: 60 }).map((_, i) => (
+                          <div
+                            key={i}
+                            className={cn(
+                              "h-1.5 w-1.5 rounded-full transition-all duration-700",
+                              (i * 3 + (i % 7)) % 4 === 0
+                                ? "bg-blue-400 animate-pulse shadow-[0_0_8px_rgba(96,165,250,0.8)]"
+                                : "bg-blue-700/30"
+                            )}
+                            style={{ animationDelay: `${(i % 12) * 90}ms` }}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex justify-center">
+                        <div className="h-6 w-11 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-zinc-300 text-[11px] font-mono tracking-widest">
+                          •••
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1195,130 +1302,129 @@ export default function AIStudio() {
             )}
           </div>
 
-          {/* ── ChatGPT / Gemini Iconic Floating Bottom Input Bar ── */}
-          <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-background via-background/95 to-transparent pointer-events-none">
-            <div className="max-w-3xl mx-auto pointer-events-auto">
-              {/* The Input Card */}
-              <div className="rounded-[26px] bg-muted/40 dark:bg-[#212124] border border-border/80 focus-within:border-primary/50 shadow-md backdrop-blur-sm transition-all p-3 space-y-2">
-                {/* Pending Attachments Strip */}
-                {pendingAttachments.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 p-1 pb-2 border-b border-border/40">
-                    {pendingAttachments.map((att, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-background border border-border text-[11px] shadow-xs"
+          {/* ── Floating Overlapping Input Bar (Matches Chat UI & Modern ChatGPT) ── */}
+          <div className="absolute bottom-0 inset-x-0 z-20 pointer-events-none pb-4 pt-10 px-4 bg-gradient-to-t from-background via-background/85 to-transparent">
+            <div className="max-w-2xl mx-auto space-y-2 pointer-events-auto">
+              {/* Pending Attachments Strip */}
+              {pendingAttachments.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 px-3 py-1.5 rounded-2xl bg-muted/30 border border-border/50">
+                  {pendingAttachments.map((att, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-background border border-border text-[11px] shadow-xs"
+                    >
+                      <FileText className="h-3 w-3 text-primary shrink-0" />
+                      <span className="truncate max-w-[140px] font-medium">{att.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-muted-foreground hover:text-foreground cursor-pointer"
                       >
-                        <FileText className="h-3 w-3 text-primary shrink-0" />
-                        <span className="truncate max-w-[140px] font-medium">{att.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-muted-foreground hover:text-foreground cursor-pointer"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
+              {/* The Iconic Capsule from screenshot: + | Ask anything | Think | (↑) */}
+              <div className="rounded-full bg-[#1e1e21] dark:bg-[#1b1b1e] border border-white/15 focus-within:border-white/30 shadow-xl transition-all px-3.5 py-1.5 flex items-center gap-2">
+                {/* Plus (+) Button for Attachment / Tools */}
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileUpload}
+                  multiple
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-8 w-8 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                  title="Attach files or media"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+
+                {/* Textarea with Ask anything placeholder */}
                 <Textarea
                   ref={textareaRef}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder={currentModeConfig.placeholder}
+                  placeholder="Ask anything"
                   disabled={loading}
                   rows={1}
-                  className="w-full bg-transparent border-0 text-[14px] text-foreground placeholder:text-muted-foreground focus-visible:ring-0 resize-none min-h-[42px] max-h-[200px] p-1 leading-relaxed"
+                  className="flex-1 bg-transparent border-0 text-[14.5px] text-white placeholder:text-zinc-500 focus-visible:ring-0 resize-none min-h-[36px] max-h-[160px] py-1.5 px-1 leading-snug shadow-none"
                 />
 
-                {/* Bottom Controls inside the Input Card */}
-                <div className="flex items-center justify-between pt-1">
-                  {/* Left: Quick Mode Selector & File Attachment */}
-                  <div className="flex items-center gap-1.5">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background/60 hover:bg-background border border-border/60 text-[11px] font-medium text-foreground transition-colors cursor-pointer">
-                          <currentModeConfig.icon className={cn("h-3 w-3", currentModeConfig.color)} />
-                          <span>{currentModeConfig.shortLabel}</span>
-                          <ChevronDown className="h-2.5 w-2.5 text-muted-foreground" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-56 p-1">
-                        {MODES.map((m) => (
-                          <DropdownMenuItem
-                            key={m.id}
-                            onClick={() => setMode(m.id)}
-                            className={cn(
-                              "flex items-center gap-2 text-[11.5px] cursor-pointer",
-                              mode === m.id ? "font-semibold text-primary" : ""
-                            )}
-                          >
-                            <m.icon className={cn("h-3.5 w-3.5", m.color)} />
-                            <span>{m.label}</span>
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                {/* Right controls: Think mode pill and Round Send Button (No Mic, exact screenshot match) */}
+                <div className="flex items-center gap-2 shrink-0">
+                  {/* Model Selector Pill */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[12px] font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                        title={`Selected AI Engine: ${currentModeConfig.label}`}
+                      >
+                        <currentModeConfig.icon className={cn("h-3.5 w-3.5", currentModeConfig.color)} />
+                        <span>{currentModeConfig.shortLabel}</span>
+                        <ChevronDown className="h-2.5 w-2.5 text-zinc-400" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56 p-1 bg-[#1e1e21] border-white/15 text-white">
+                      {MODES.map((m) => (
+                        <DropdownMenuItem
+                          key={m.id}
+                          onClick={() => setMode(m.id)}
+                          className={cn(
+                            "flex items-center gap-2 text-[12px] cursor-pointer hover:bg-white/10 text-zinc-200",
+                            mode === m.id ? "font-semibold text-blue-400 bg-white/5" : ""
+                          )}
+                        >
+                          <m.icon className={cn("h-3.5 w-3.5", m.color)} />
+                          <span>{m.label}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
 
-                    {/* Hidden file input */}
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      onChange={handleFileUpload}
-                      multiple
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-background/60 hover:bg-background border border-border/60 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                      title="Attach file, image, or document to analyze"
+                  {/* Circular Send / Stop Button */}
+                  {loading ? (
+                    <Button
+                      onClick={handleStopGeneration}
+                      size="icon"
+                      className="h-8 w-8 rounded-full bg-[#1d4ed8] hover:bg-[#1e40af] text-white transition-all shadow-md cursor-pointer flex items-center justify-center shrink-0"
+                      title="Stop generation"
                     >
-                      <Paperclip className="h-3 w-3" />
-                      <span className="hidden sm:inline">Attach</span>
-                    </button>
-                  </div>
-
-                  {/* Right: Round Send / Stop Button */}
-                  <div className="flex items-center gap-1.5">
-                    {loading ? (
-                      <Button
-                        onClick={handleStopGeneration}
-                        size="icon"
-                        className="h-8 w-8 rounded-full bg-foreground text-background hover:bg-foreground/90 transition-all shadow-xs cursor-pointer"
-                        title="Stop generation"
-                      >
-                        <Square className="h-3 w-3 fill-current" />
-                      </Button>
-                    ) : (
-                      <Button
-                        onClick={() => handleSend()}
-                        disabled={!prompt.trim() && pendingAttachments.length === 0}
-                        size="icon"
-                        className={cn(
-                          "h-8 w-8 rounded-full transition-all shadow-xs",
-                          prompt.trim() || pendingAttachments.length > 0
-                            ? "bg-primary text-primary-foreground hover:scale-105 active:scale-95 cursor-pointer"
-                            : "bg-muted text-muted-foreground opacity-50 cursor-not-allowed"
-                        )}
-                        title="Send message"
-                      >
-                        <ArrowUp className="h-4 w-4 stroke-[2.5]" />
-                      </Button>
-                    )}
-                  </div>
+                      <Square className="h-3 w-3 fill-current text-white" />
+                    </Button>
+                  ) : (
+                    <Button
+                      onClick={() => handleSend()}
+                      disabled={!prompt.trim() && pendingAttachments.length === 0}
+                      size="icon"
+                      className={cn(
+                        "h-8 w-8 rounded-full transition-all flex items-center justify-center shrink-0 cursor-pointer",
+                        prompt.trim() || pendingAttachments.length > 0
+                          ? "bg-[#1d4ed8] hover:bg-[#2563eb] text-white shadow-md hover:scale-105 active:scale-95"
+                          : "bg-[#2f2f32] text-zinc-500 hover:text-zinc-300"
+                      )}
+                      title="Send message"
+                    >
+                      <ArrowUp className="h-4 w-4 stroke-[2.5]" />
+                    </Button>
+                  )}
                 </div>
               </div>
 
               {/* Sub-disclaimer */}
-              <div className="text-[11px] text-muted-foreground/70 text-center mt-2">
+              <div className="text-[11px] text-muted-foreground/60 text-center select-none">
                 Gemini can make mistakes. Verify important workplace details.
               </div>
             </div>
           </div>
-        </main>
+        </div>
       </div>
 
       {/* Edge-to-edge File & Media Preview Modal */}

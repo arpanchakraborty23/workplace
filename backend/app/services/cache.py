@@ -93,6 +93,11 @@ class CacheKeys:
     def notification_prefs(user_id: str) -> str:
         return f"notif_prefs:{user_id}"
 
+    @staticmethod
+    def ai_response(mode: str, prompt_hash: str) -> str:
+        """Cache key for AI chat responses (TTL 1 h). Keyed by mode + normalized prompt hash."""
+        return f"ai:{mode}:{prompt_hash}"
+
 
 # ──────────────────────────────────────────────────────────────────
 # Cache Service

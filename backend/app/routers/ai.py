@@ -46,11 +46,12 @@ class ChatMessage(BaseModel):
 class AIChatRequest(BaseModel):
     message: str = Field(min_length=1)
     model_mode: str = (
-        "chat"  # "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy"
+        "chat"  # "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy" | "research"
     )
     session_id: str | None = None
     history: list[ChatMessage] | None = None
     policy_id: str | None = None
+    aspect_ratio: str | None = "1:1"
 
 
 class SaveMarkdownPayload(BaseModel):
@@ -88,6 +89,16 @@ AVAILABLE_MODELS = [
         "description": "High-throughput enterprise-grade conversational AI backed by Vertex AI infrastructure.",
         "placeholder": "Chat with enterprise stable Gemini 2.5 Flash...",
         "icon": "Cpu",
+    },
+    {
+        "id": "research",
+        "name": "Research Agent",
+        "badge": "🔬 Deep Analysis",
+        "provider": "Gemini + DuckDuckGo",
+        "category": "Real-time Research",
+        "description": "Runs parallel live web searches to synthesize structured, deeply researched markdown reports.",
+        "placeholder": "Enter a topic for comprehensive deep research analysis...",
+        "icon": "Brain",
     },
     {
         "id": "web",
@@ -141,7 +152,9 @@ async def list_models():
 def normalize_model_name(raw_model: str, mode: str = "") -> str:
     """Normalize model string to standard display name."""
     m = (raw_model or "").lower()
-    if "3.6" in m:
+    if "research" in m or mode == "research":
+        return "Research Agent"
+    elif "3.6" in m:
         return "Gemini 3.6 Flash"
     elif "latest" in m:
         return "Gemini Flash Latest"
@@ -504,20 +517,25 @@ async def ai_chat(
             session_id=session_id,
             history=history_list,
             user_id=user_id,
+            aspect_ratio=payload.aspect_ratio or "1:1",
         )
 
         elapsed_ms = int((time.time() - t0) * 1000)
+        is_cache_hit = result.get("cache_hit")
 
-        # Estimate tokens and Vertex AI cost ($0.075/1M in, $0.30/1M out)
-        p_tok = max(10, len(payload.message) // 4)
-        out_text = result.get("text", "") or ""
-        c_tok = max(20, len(out_text) // 4)
-        total_tok = p_tok + c_tok
-        cost = round((p_tok * 0.075 / 1_000_000) + (c_tok * 0.30 / 1_000_000), 6)
-        if payload.model_mode == "image":
-            cost = 0.02
-        elif payload.model_mode == "video":
-            cost = 0.05
+        # Estimate tokens and cost — zero out for cache/instant hits (no API was called)
+        if is_cache_hit:
+            p_tok, c_tok, total_tok, cost = 0, 0, 0, 0.0
+        else:
+            p_tok = max(10, len(payload.message) // 4)
+            out_text = result.get("text", "") or ""
+            c_tok = max(20, len(out_text) // 4)
+            total_tok = p_tok + c_tok
+            cost = round((p_tok * 0.075 / 1_000_000) + (c_tok * 0.30 / 1_000_000), 6)
+            if payload.model_mode == "image":
+                cost = 0.02
+            elif payload.model_mode == "video":
+                cost = 0.05
 
         # Record usage log
         try:
@@ -530,7 +548,7 @@ async def ai_chat(
                 total_tokens=total_tok,
                 latency_ms=elapsed_ms,
                 cost_usd=cost,
-                status="success",
+                status="cache_hit" if is_cache_hit else "success",
             )
             db.add(log_entry)
             await db.commit()
@@ -554,15 +572,59 @@ async def ai_stream_endpoint(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """Server-Sent Events (SSE) streaming endpoint for real-time typewriter AI output."""
+    """Server-Sent Events (SSE) streaming endpoint for real-time typewriter AI output.
+
+    On a cache hit (Redis or instant-reply), the cached text is fake-streamed word-by-word
+    so the UI experience is identical — no new tokens burned.
+    """
+    import asyncio as _asyncio
+    from app.services.ai_studio import _check_instant_reply, _make_cache_key
+    from app.services.cache import cache
+
     history_list = (
         [{"role": h.role, "content": h.content} for h in payload.history] if payload.history else []
     )
+    prompt = payload.message.strip()
+    mode = (payload.model_mode or "chat").lower()
 
+    # ── 1. Instant-reply fast-path ───────────────────────────────────────────
+    instant = _check_instant_reply(prompt)
+    if instant:
+        async def _instant_stream():
+            words = instant.split(" ")
+            for i in range(0, len(words), 4):
+                chunk = " ".join(words[i: i + 4]) + " "
+                yield f"data: {json.dumps({'chunk': chunk, 'done': False})}\n\n"
+                await _asyncio.sleep(0.015)
+            yield f"data: {json.dumps({'chunk': '', 'done': True, 'model': 'Gemini 3.6 Flash'})}\n\n"
+        return StreamingResponse(_instant_stream(), media_type="text/event-stream")
+
+    # ── 2. Cache hit — fake-stream the stored text ───────────────────────────
+    if mode not in ("image", "video"):
+        cache_key = _make_cache_key(mode, prompt)
+        cached = await cache.get(cache_key)
+        if cached and cached.get("text"):
+            cached_text: str = cached["text"]
+            cached_model: str = cached.get("model", "Gemini 3.6 Flash")
+            cached_sources = cached.get("sources")
+
+            async def _cached_stream():
+                if cached_sources:
+                    yield f"data: {json.dumps({'chunk': '', 'done': False, 'sources': cached_sources})}\n\n"
+                words = cached_text.split(" ")
+                for i in range(0, len(words), 4):
+                    chunk = " ".join(words[i: i + 4]) + " "
+                    yield f"data: {json.dumps({'chunk': chunk, 'done': False})}\n\n"
+                    await _asyncio.sleep(0.015)
+                yield f"data: {json.dumps({'chunk': '', 'done': True, 'model': cached_model})}\n\n"
+
+            return StreamingResponse(_cached_stream(), media_type="text/event-stream")
+
+    # ── 3. Cache miss — real stream from AI backend ──────────────────────────
     async def event_generator():
         try:
             async for item in stream_ai_request(
-                message=payload.message,
+                message=prompt,
                 model_mode=payload.model_mode,
                 history=history_list,
                 db=db,

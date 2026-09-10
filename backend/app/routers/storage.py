@@ -557,6 +557,33 @@ async def get_content(
 
     range_header = request.headers.get("range")
 
+    # Fast local disk check (instantaneous delivery without GCS network latency)
+    for candidate in [LOCAL_FALLBACK / full_path, LOCAL_FALLBACK / path, LOCAL_FALLBACK / path.replace("files/", "").replace("recordings/", "")]:
+        if candidate.exists() and candidate.is_file():
+            total_size = candidate.stat().st_size
+            if range_header and not as_text and total_size > 0:
+                try:
+                    range_str = range_header.replace("bytes=", "").strip()
+                    parts = range_str.split("-")
+                    start = int(parts[0]) if parts[0] else 0
+                    end = int(parts[1]) if len(parts) > 1 and parts[1] else total_size - 1
+                    end = min(end, total_size - 1)
+                    chunk_len = end - start + 1
+                    with open(candidate, "rb") as f:
+                        f.seek(start)
+                        chunk = f.read(chunk_len)
+                    headers = {
+                        **base_headers,
+                        "Content-Range": f"bytes {start}-{end}/{total_size}",
+                        "Content-Length": str(chunk_len),
+                    }
+                    return Response(content=chunk, status_code=206, media_type=mt, headers=headers)
+                except Exception:
+                    pass
+            data = candidate.read_bytes()
+            headers = {**base_headers, "Content-Length": str(len(data))}
+            return Response(content=data, media_type=mt, headers=headers)
+
     if mode == "gcs":
         blob = backend.blob(full_path)
         if not blob.exists():

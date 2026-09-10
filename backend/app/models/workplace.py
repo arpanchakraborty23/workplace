@@ -35,6 +35,10 @@ class WorkplaceFile(Base):
     log_entry_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     visibility: Mapped[str] = mapped_column(String, default="private")
+    # AI generation metadata — "upload" for user uploads, "ai" for AI-generated assets
+    source: Mapped[str] = mapped_column(String, default="upload", server_default="upload")
+    # "image" | "video" | "document" | "report" | None for uploads
+    category: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 

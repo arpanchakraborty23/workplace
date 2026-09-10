@@ -22,10 +22,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   }, [collapsed]);
 
   return (
-    <div className="flex min-h-screen gap-3 p-3">
+    <div className="flex h-screen overflow-hidden gap-3 p-3">
       <AppSidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
 
-      <div className="flex-1 flex flex-col gap-3 min-w-0">
+      <div className="flex-1 flex flex-col gap-3 min-w-0 h-full overflow-hidden">
         {/* Mobile header */}
         <header className="sticky top-0 z-40 flex md:hidden items-center justify-between rounded-xl border border-border bg-background px-3 h-11">
           <Sheet open={open} onOpenChange={setOpen}>
@@ -49,7 +49,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
         <AppTopBar />
 
-        <main className="flex-1 overflow-hidden rounded-xl border border-border bg-background">
+        <main className="flex-1 overflow-hidden rounded-xl border border-border bg-background min-h-0">
           {children}
         </main>
       </div>

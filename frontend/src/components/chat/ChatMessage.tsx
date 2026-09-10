@@ -4,12 +4,13 @@ import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
-import { Copy, Check, FileCode, FileDown, FileIcon, ExternalLink } from "lucide-react";
+import { Copy, Check, FileCode, FileDown, FileIcon, ExternalLink, Eye } from "lucide-react";
 import { openSignedFile } from "@/lib/api";
 
 interface ChatMessageProps {
   content: string;
   isMine?: boolean;
+  onPreviewImage?: (src: string, alt?: string) => void;
 }
 
 function CodeBlockCopyButton({ code }: { code: string }) {
@@ -42,16 +43,40 @@ function CodeBlockCopyButton({ code }: { code: string }) {
   );
 }
 
-function ChatMessageInner({ content, isMine }: ChatMessageProps) {
+function ChatMessageInner({ content, isMine, onPreviewImage }: ChatMessageProps) {
   if (!content) return null;
 
   return (
-    <div className={`chat-markdown text-[13.5px] leading-relaxed break-words ${isMine ? "text-white" : "text-foreground"}`}>
+    <div className={`chat-markdown text-[15px] leading-[1.7] break-words ${isMine ? "text-foreground font-medium" : "text-foreground/95"}`}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw]}
         urlTransform={(url) => url}
         components={{
+          // Images with constrained size & click-to-preview
+          img({ src, alt }) {
+            if (!src) return null;
+            return (
+              <div className="my-2.5 max-w-[420px] w-full group relative rounded-xl overflow-hidden border border-border/80 bg-black/20 shadow-xs">
+                <img
+                  src={src}
+                  alt={alt || "Image"}
+                  className="w-full max-h-[400px] object-cover rounded-xl cursor-pointer hover:opacity-95 transition-all"
+                  loading="lazy"
+                  onClick={() => onPreviewImage?.(src, alt)}
+                />
+                <div
+                  onClick={() => onPreviewImage?.(src, alt)}
+                  className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
+                >
+                  <span className="bg-background/90 text-foreground border border-border px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 shadow-md backdrop-blur-xs">
+                    <Eye className="h-3 w-3 text-primary" /> Click to preview
+                  </span>
+                </div>
+              </div>
+            );
+          },
+
           // Paragraph
           p({ children }) {
             return <p className="my-2.5 leading-relaxed first:mt-0 last:mb-0">{children}</p>;

@@ -9,6 +9,7 @@ import { apiSignedUrl, apiFileBlob, apiFileContent, getFileContentUrl } from "@/
 import { toast } from "sonner";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { VideoPlayer } from "@/components/ui/video-player";
 
 export interface FileLike {
   file_path: string;
@@ -131,14 +132,15 @@ export function FilePreview({
     setZoom(1);
     setRotation(0);
 
-    const streamContentUrl = getFileContentUrl(bucket, file.file_path);
-    setDirectUrl(streamContentUrl);
-
     const isExternalOrDirect =
       file.file_path.startsWith("http://") ||
       file.file_path.startsWith("https://") ||
       file.file_path.startsWith("blob:") ||
-      file.file_path.startsWith("data:");
+      file.file_path.startsWith("data:") ||
+      file.file_path.startsWith("/videos/");
+
+    const streamContentUrl = isExternalOrDirect ? file.file_path : getFileContentUrl(bucket, file.file_path);
+    setDirectUrl(streamContentUrl);
 
     (async () => {
       try {
@@ -407,14 +409,15 @@ export function FilePreview({
       case "video": {
         const videoSrc = directUrl || blobUrl;
         return (
-          <div className="w-full h-full flex-1 flex items-center justify-center bg-black overflow-hidden p-1">
+          <div className="w-full h-full flex-1 flex items-center justify-center bg-black overflow-hidden p-2">
             {videoSrc ? (
-              <video
+              <VideoPlayer
                 src={videoSrc}
-                controls
+                fallbackUrls={file?.fallback_urls || ["/videos/sample_flower.mp4", "https://vjs.zencdn.net/v/oceans.mp4"]}
+                poster={file?.poster}
+                title={fileName}
+                className="max-h-[85vh] w-full max-w-5xl"
                 autoPlay={false}
-                preload="metadata"
-                className="w-full h-full max-h-[85vh] object-contain rounded-lg shadow-2xl"
               />
             ) : (
               <p className="text-white/60 text-sm">Video source unavailable</p>

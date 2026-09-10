@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     cache_ttl_roles: int = 1800
     cache_ttl_department: int = 1800
     cache_ttl_chat: int = 60
+    cache_ttl_ai_chat: int = 3600   # 1 hour — AI Studio text responses (chat/web/policy)
 
     model_config = SettingsConfigDict(
         env_file=_ENV_FILE,
