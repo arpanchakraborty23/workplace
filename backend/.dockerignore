@@ -1,0 +1,42 @@
+﻿# Python cache
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Virtual environments (CRITICAL — never copy into image)
+.venv/
+.venv_old/
+venv/
+env/
+
+# Dev / test artefacts
+tests/
+test_*.py
+test_sample.png
+
+# Build tooling logs
+uv
+uv_out.log
+uv_err.log
+
+# Local uploads (runtime data, never bake into image)
+uploads/
+
+# Secrets / credentials (mount via Cloud Run secrets instead)
+*.json
+.env
+.env.*
+!.env.example
+
+# OS / Editor noise
+.git/
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Docs
+README.md

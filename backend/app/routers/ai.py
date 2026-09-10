@@ -10,9 +10,9 @@ Endpoints:
 
 import json
 import logging
+import re
 import time
 import uuid
-import re
 from datetime import timedelta
 from typing import Any
 
@@ -29,6 +29,11 @@ from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.user import Profile, RolePermission, UserPermission
 from app.models.workplace import AIUsageLog
+from app.services.ai_studio import (
+    execute_ai_request,
+    save_markdown_report_to_bucket,
+    stream_ai_request,
+)
 from app.services.model_pricing import (
     CURRENCY,
     CURRENCY_SYMBOL,
@@ -36,11 +41,6 @@ from app.services.model_pricing import (
     PRICING_VERSION,
     calculate_cost,
     pricing_table,
-)
-from app.services.ai_studio import (
-    execute_ai_request,
-    save_markdown_report_to_bucket,
-    stream_ai_request,
 )
 
 logger = logging.getLogger("markom")
@@ -58,11 +58,10 @@ class FileAttachment(BaseModel):
     mime_type: str
     data: str  # base64 encoded
 
+
 class AIChatRequest(BaseModel):
     message: str = Field(min_length=1)
-    model_mode: str = (
-        "chat"  # "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy" | "research"
-    )
+    model_mode: str = "chat"  # "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy" | "research"
     session_id: str | None = None
     history: list[ChatMessage] | None = None
     policy_id: str | None = None
@@ -170,26 +169,33 @@ class SaveSessionRequest(BaseModel):
     title: str
     history_json: str
 
+
 @router.get("/sessions")
 async def get_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     user_id, _ = _audit_identity(user)
     from app.models.workplace import AISession
-    result = await db.execute(select(AISession).where(AISession.user_id == user_id).order_by(desc(AISession.updated_at)))
+
+    result = await db.execute(
+        select(AISession).where(AISession.user_id == user_id).order_by(desc(AISession.updated_at))
+    )
     return result.scalars().all()
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
-from fastapi.responses import StreamingResponse
+
+from fastapi import APIRouter, BackgroundTasks, Depends
 
 # ... (down below) ...
+
 
 async def _extract_memory_background(user_id: str, history_json: str):
     """Run an LLM extraction to pull key facts from the conversation history."""
     try:
-        from app.db.session import async_session_maker
-        from app.models.workplace import AIUserMemory
         import json
+
         from sqlalchemy import select
-        
+
+        from app.db.session import async_session
+        from app.models.workplace import AIUserMemory
+
         history = json.loads(history_json)
         if not history or len(history) < 2:
             return  # not enough context
@@ -203,10 +209,11 @@ async def _extract_memory_background(user_id: str, history_json: str):
         )
 
         from app.services.ai_studio import _call_gemini_api_generate
+
         res = await _call_gemini_api_generate(
             prompt=prompt,
             model="gemini-3.6-flash",
-            system_instruction="You are a strict JSON memory extractor."
+            system_instruction="You are a strict JSON memory extractor.",
         )
         if not res:
             return
@@ -222,7 +229,7 @@ async def _extract_memory_background(user_id: str, history_json: str):
         if not new_mem or not isinstance(new_mem, dict):
             return
 
-        async with async_session_maker() as db:
+        async with async_session() as db:
             result = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
             mem_row = result.scalars().first()
             if mem_row:
@@ -235,21 +242,25 @@ async def _extract_memory_background(user_id: str, history_json: str):
             await db.commit()
     except Exception as e:
         import logging
+
         logging.getLogger("markom").warning(f"Memory extraction failed: {e}")
+
 
 @router.post("/sessions")
 async def save_session(
-    payload: SaveSessionRequest, 
+    payload: SaveSessionRequest,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db), 
-    user=Depends(get_current_user)
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
 ):
     user_id, _ = _audit_identity(user)
     from app.models.workplace import AISession
-    
-    result = await db.execute(select(AISession).where(AISession.id == payload.id, AISession.user_id == user_id))
+
+    result = await db.execute(
+        select(AISession).where(AISession.id == payload.id, AISession.user_id == user_id)
+    )
     session = result.scalars().first()
-    
+
     if session:
         session.title = payload.title
         session.history_json = payload.history_json
@@ -261,22 +272,29 @@ async def save_session(
             title=payload.title,
             history_json=payload.history_json,
             created_at=now_ist(),
-            updated_at=now_ist()
+            updated_at=now_ist(),
         )
         db.add(session)
-        
+
     await db.commit()
-    
+
     # Extract memory in background
-    background_tasks.add_task(_extract_memory_background, user_id, payload.history_json)
-    
+    if user_id:
+        background_tasks.add_task(_extract_memory_background, user_id, payload.history_json)
+
     return {"status": "ok"}
 
+
 @router.delete("/sessions/{session_id}")
-async def delete_session(session_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def delete_session(
+    session_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+):
     user_id, _ = _audit_identity(user)
     from app.models.workplace import AISession
-    result = await db.execute(select(AISession).where(AISession.id == session_id, AISession.user_id == user_id))
+
+    result = await db.execute(
+        select(AISession).where(AISession.id == session_id, AISession.user_id == user_id)
+    )
     session = result.scalars().first()
     if session:
         await db.delete(session)
@@ -704,6 +722,7 @@ async def ai_stream_endpoint(
     so the UI experience is identical — no new tokens burned.
     """
     import asyncio as _asyncio
+
     from app.services.ai_studio import _check_instant_reply, _make_cache_key
     from app.services.cache import cache
 
@@ -718,20 +737,22 @@ async def ai_stream_endpoint(
     # ── 1. Instant-reply fast-path ───────────────────────────────────────────
     instant = _check_instant_reply(prompt)
     if instant:
+
         async def _instant_stream():
             words = instant.split(" ")
             for i in range(0, len(words), 4):
-                chunk = " ".join(words[i: i + 4]) + " "
+                chunk = " ".join(words[i : i + 4]) + " "
                 yield f"data: {json.dumps({'chunk': chunk, 'done': False})}\n\n"
                 await _asyncio.sleep(0.015)
             yield f"data: {json.dumps({'chunk': '', 'done': True, 'model': 'Gemini 3.6 Flash'})}\n\n"
+
         return StreamingResponse(_instant_stream(), media_type="text/event-stream")
 
     # ── 2. Cache hit — fake-stream the stored text ───────────────────────────
     if mode not in ("image", "video"):
         cache_key = _make_cache_key(mode, prompt)
         cached = await cache.get(cache_key)
-        if cached and cached.get("text"):
+        if isinstance(cached, dict) and cached.get("text"):
             cached_text: str = cached["text"]
             cached_model: str = cached.get("model", "Gemini 3.6 Flash")
             cached_sources = cached.get("sources")
@@ -743,13 +764,13 @@ async def ai_stream_endpoint(
                     yield f"data: {json.dumps({'chunk': '', 'done': False, 'sources': cached_sources})}\n\n"
                 words = cached_text.split(" ")
                 for i in range(0, len(words), 4):
-                    chunk = " ".join(words[i: i + 4]) + " "
+                    chunk = " ".join(words[i : i + 4]) + " "
                     yield f"data: {json.dumps({'chunk': chunk, 'done': False})}\n\n"
                     await _asyncio.sleep(0.015)
-                
-                final_payload = {'chunk': '', 'done': True, 'model': cached_model}
+
+                final_payload = {"chunk": "", "done": True, "model": cached_model}
                 if cached_docs:
-                    final_payload['docs'] = cached_docs
+                    final_payload["docs"] = cached_docs
                 yield f"data: {json.dumps(final_payload)}\n\n"
 
             return StreamingResponse(_cached_stream(), media_type="text/event-stream")
@@ -774,20 +795,28 @@ async def ai_stream_endpoint(
                     final_model = item["model"]
                 if item.get("sources"):
                     sources = item["sources"]
-                
+
                 # If we are done, trigger doc gen and cache save before yielding final chunk
                 if item.get("done"):
                     docs = []
-                    wants_docs = bool(re.search(r'(?i)\b(generate|create|make|export|download)\b.*\b(doc|document|word|excel|xlsx|ppt|powerpoint|pdf|file|report|presentation)\b', prompt))
-                    
+                    wants_docs = bool(
+                        re.search(
+                            r"(?i)\b(generate|create|make|export|download)\b.*\b(doc|document|word|excel|xlsx|ppt|powerpoint|pdf|file|report|presentation)\b",
+                            prompt,
+                        )
+                    )
+
                     if wants_docs and len(accumulated_text) > 50:
                         from app.services.ai_studio import _save_docs_to_storage
+
                         doc_title = prompt[:80] if len(prompt) <= 80 else f"{prompt[:77]}..."
                         try:
-                            docs = await _save_docs_to_storage(db, doc_title, accumulated_text, sources, user_id)
+                            docs = await _save_docs_to_storage(
+                                db, doc_title, accumulated_text, sources, user_id
+                            )
                         except Exception as e:
                             logger.warning(f"Background doc export failed: {e}")
-                    
+
                     # Update cache
                     cache_key = _make_cache_key(mode, prompt)
                     result_dict = {
@@ -798,7 +827,7 @@ async def ai_stream_endpoint(
                         "docs": docs,
                     }
                     await cache.set(cache_key, result_dict, ttl=settings.cache_ttl_ai_chat)
-                    
+
                     # Record streaming usage log (real INR cost from price book)
                     p_tok = max(10, len(prompt) // 4)
                     c_tok = max(20, len(accumulated_text) // 4)
@@ -815,9 +844,9 @@ async def ai_stream_endpoint(
                             prompt_tokens=p_tok,
                             completion_tokens=c_tok,
                             total_tokens=total_tok,
-                            latency_ms=0, # not easily measured in generator without tracking t0
+                            latency_ms=0,  # not easily measured in generator without tracking t0
                             cost_inr=cost,
-                            status="success"
+                            status="success",
                         )
                         db.add(log_entry)
                         await db.commit()
