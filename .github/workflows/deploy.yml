@@ -1,8 +1,8 @@
-name: Deploy to Cloud Run
+name: Deploy to Cloud Run (Deprecated - use cd.yml)
 
+# Disabled: cd.yml handles production deployment to Artifact Registry and Cloud Run.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: deploy-production
