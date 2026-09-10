@@ -23,7 +23,7 @@ type Matrix = {
 type Tri = "inherit" | "allow" | "deny";
 
 const PAGE_GROUPS: { label: string; keys: PageKey[] }[] = [
-  { label: "Workspace", keys: ["home", "analytics", "tasks", "worksheet", "calendar"] },
+  { label: "Workspace", keys: ["home", "analytics", "ai_studio", "tasks", "worksheet", "calendar"] },
   { label: "Projects", keys: ["projects", "clients"] },
   { label: "Collaboration", keys: ["chat", "meetings", "files"] },
   { label: "People & HR", keys: ["team", "attendance", "leaves", "performance"] },
@@ -243,6 +243,71 @@ export function PermissionsAdminTab() {
         </div>
       </div>
 
+      {/* ── Spotlight: AI Studio Access Control (admin-only by default) ── */}
+      <div className="px-4 md:px-6 py-4 border-b border-border">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-md bg-violet-500/10 text-violet-500 shrink-0 mt-0.5">
+              <ShieldCheck className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-[13px] font-semibold text-foreground">AI Studio Access</h3>
+                <Badge variant="outline" className="text-[9px] uppercase font-mono tracking-wider text-violet-500 border-violet-500/30">
+                  Admin Only by Default
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Only admins can open AI Studio (chat, image & video generation) unless you grant
+                access below — per role or per person. Image/video outputs always carry the
+                Markom Production watermark.
+              </p>
+            </div>
+          </div>
+          {dirtyRoles.size > 0 && (
+            <Button onClick={saveRole} disabled={savingRole} size="sm" className="h-7 text-[11px] shrink-0 gap-1.5">
+              {savingRole && <Loader2 className="h-3 w-3 animate-spin" />} Save Changes
+            </Button>
+          )}
+        </div>
+
+        {/* Quick Role Status Toggles */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-1">
+          {roles.map((r) => {
+            const locked = isRoleLocked(r);
+            const on = roleDraft?.[r]?.["ai_studio"] ?? false;
+            return (
+              <div
+                key={r}
+                className={`flex items-center justify-between p-2 rounded-md border text-[11px] transition-colors ${
+                  on
+                    ? "bg-violet-500/5 border-violet-500/20 text-foreground"
+                    : "bg-muted/30 border-border text-muted-foreground"
+                }`}
+              >
+                <div className="min-w-0 pr-1">
+                  <div className="font-medium truncate">{ROLE_LABELS[r] || r}</div>
+                  <div className="text-[9px] text-muted-foreground">
+                    {locked ? "Always allowed" : on ? "Access granted" : "Access blocked"}
+                  </div>
+                </div>
+                {locked ? (
+                  <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                ) : (
+                  <Switch
+                    checked={on}
+                    onCheckedChange={() => toggleRole(r, "ai_studio")}
+                    disabled={loading || savingRole}
+                    className="scale-75"
+                    aria-label={`${ROLE_LABELS[r]} AI Studio Access`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* ── Role permissions ── */}
       <div className="px-4 md:px-6 py-4">
         <div className="flex items-center gap-3 mb-1">
@@ -289,6 +354,11 @@ export function PermissionsAdminTab() {
                             {pk === "performance" && (
                               <div className="text-[10px] text-muted-foreground font-normal">
                                 Team performance scoring, reviews &amp; employee drilldowns
+                              </div>
+                            )}
+                            {pk === "ai_studio" && (
+                              <div className="text-[10px] text-muted-foreground font-normal">
+                                AI chat, image & video generation (admin-only by default)
                               </div>
                             )}
                           </td>

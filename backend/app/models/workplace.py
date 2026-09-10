@@ -209,15 +209,17 @@ class CalendarEvent(Base):
 
 
 class AIUsageLog(Base):
-    """Tracks token consumption, latency, modality, and costs for enterprise AI requests."""
+    """Tracks who asked what, token consumption, latency, modality, and INR cost."""
 
     __tablename__ = "ai_usage_logs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    user_email: Mapped[str | None] = mapped_column(String, nullable=True)
     mode: Mapped[str] = mapped_column(
         String, default="chat", index=True
     )  # chat, web, image, video, policy
     model: Mapped[str] = mapped_column(String, default="gemini-2.5-flash")
+    prompt_preview: Mapped[str | None] = mapped_column(Text, nullable=True)  # first ~500 chars of input
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)

@@ -55,14 +55,9 @@ export function VideoPlayer({
   const candidateUrls = useRef<string[]>([]);
 
   useEffect(() => {
+    // Only real generated sources — never substitute a sample/stock clip.
     const list = [src, ...fallbackUrls].filter(Boolean);
-    const sanitizedList = list.map((u) => {
-      if (typeof u === "string" && u.includes("commondatastorage.googleapis.com")) {
-        return "/videos/sample_flower.mp4";
-      }
-      return u;
-    });
-    candidateUrls.current = Array.from(new Set(sanitizedList));
+    candidateUrls.current = Array.from(new Set(list));
     setCurrentSrcIndex(0);
     setHasError(false);
   }, [src, fallbackUrls]);

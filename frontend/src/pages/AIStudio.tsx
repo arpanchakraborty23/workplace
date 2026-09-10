@@ -296,34 +296,12 @@ export default function AIStudio() {
     e.target.value = "";
   };
 
-  // Persistent Chat Sessions
+  // Persistent Chat Sessions (stored videos are always real per-prompt
+  // generations — no sample/fallback clips are ever substituted here).
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) return JSON.parse(saved);
-      if (saved) {
-        const parsed: ChatSession[] = JSON.parse(saved);
-        return parsed.map((s) => ({
-          ...s,
-          messages: s.messages.map((m) => {
-            if (m.media?.url && m.media.url.includes("commondatastorage.googleapis.com")) {
-              return {
-                ...m,
-                media: {
-                  ...m.media,
-                  url: "/videos/sample_flower.mp4",
-                  fallback_urls: [
-                    "/videos/sample_flower.mp4",
-                    "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-                    "https://vjs.zencdn.net/v/oceans.mp4",
-                  ],
-                },
-              };
-            }
-            return m;
-          }),
-        }));
-      }
     } catch {}
     return [];
   });
@@ -1207,13 +1185,7 @@ export default function AIStudio() {
                             <div className="mt-3 max-w-xl w-full">
                               <VideoPlayer
                                 src={m.media.url}
-                                fallbackUrls={
-                                  m.media.fallback_urls || [
-                                    "/videos/sample_flower.mp4",
-                                    "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-                                    "https://vjs.zencdn.net/v/oceans.mp4",
-                                  ]
-                                }
+                                fallbackUrls={m.media.fallback_urls || []}
                                 poster={m.media.poster}
                                 title={m.media.prompt ? `AI Video: ${m.media.prompt.slice(0, 32)}...` : undefined}
                                 prompt={m.media.prompt}

@@ -19,15 +19,24 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.ist import now_ist
+from app.core.roles import resolve_permissions
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.user import Profile
+from app.models.user import Profile, RolePermission, UserPermission
 from app.models.workplace import AIUsageLog
+from app.services.model_pricing import (
+    CURRENCY,
+    CURRENCY_SYMBOL,
+    MAX_COST_PER_REQUEST_INR,
+    PRICING_VERSION,
+    calculate_cost,
+    pricing_table,
+)
 from app.services.ai_studio import (
     execute_ai_request,
     save_markdown_report_to_bucket,
@@ -156,6 +165,39 @@ async def list_models():
     return AVAILABLE_MODELS
 
 
+def _audit_identity(user) -> tuple[str | None, str | None]:
+    """Return (user_id, user_email) for AI cost-audit rows."""
+    if isinstance(user, dict):
+        user_id = user.get("user_id")
+        profile = user.get("profile")
+        user_email = getattr(profile, "email", None) if profile is not None else None
+        return user_id, user_email
+    return getattr(user, "id", None), getattr(user, "email", None)
+
+
+async def _require_ai_studio_access(db: AsyncSession, user) -> dict:
+    """Enforce AI Studio page permission (admin-only by default).
+
+    Admins always pass. Everyone else needs ``ai_studio`` granted via
+    Settings → Access Control (role matrix or per-user override).
+    """
+    roles = user.get("roles") if isinstance(user, dict) else getattr(user, "roles", [])
+    user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", "")
+    if "admin" in (roles or []):
+        return user
+    rp = (await db.execute(select(RolePermission))).scalars().all()
+    up = (await db.execute(select(UserPermission))).scalars().all()
+    role_rows = [(r.role, r.page_key, r.granted) for r in rp]
+    user_rows = [(u.user_id, u.page_key, u.granted) for u in up]
+    perms = resolve_permissions(list(roles or []), role_rows, user_rows, user_id or "")
+    if perms.get("ai_studio"):
+        return user
+    raise HTTPException(
+        status_code=403,
+        detail="Access Denied: Admin has not granted you access to AI Studio.",
+    )
+
+
 def normalize_model_name(raw_model: str, mode: str = "") -> str:
     """Normalize model string to standard display name."""
     m = (raw_model or "").lower()
@@ -182,6 +224,7 @@ MODEL_COLORS = {
     "Gemini 3.6 Flash": "#3b82f6",  # Primary Electric Blue
     "Gemini Flash Latest": "#10b981",  # Vibrant Emerald
     "Gemini 2.5 Flash": "#f59e0b",  # Warm Amber
+    "Research Agent": "#14b8a6",  # Deep-analysis Teal
     "Policy & HR RAG": "#8b5cf6",  # Deep Violet
     "Google Search Grounding": "#06b6d4",  # Cyan
     "Imagen 3 Studio": "#ec4899",  # Studio Pink
@@ -196,83 +239,15 @@ async def get_ai_usage_dashboard(
 ):
     """Return aggregated AI usage analytics: employee breakdown, model distribution pie chart, and activity logs."""
     try:
-        user_id = (
-            user.get("user_id") if isinstance(user, dict) else getattr(user, "id", "demo-admin")
-        )
+        await _require_ai_studio_access(db, user)
 
         # Fetch profiles to map user_ids to actual employee details
         profiles_res = await db.execute(select(Profile))
         profiles_list = profiles_res.scalars().all()
         profiles = {p.user_id: p for p in profiles_list}
 
-        # Check total logs count
-        total_count = (await db.execute(select(func.count()).select_from(AIUsageLog))).scalar() or 0
-
-        # Auto-seed baseline employee activity across team members if fresh database
-        if total_count < 15:
-            now = now_ist()
-            emp_ids = [
-                "f54bb0af-c847-4377-b932-773af4f075cb",  # Arpan Chakraborty (Engineering)
-                "daa35d68-3564-426b-9fed-961001bcddc9",  # Abhimanyu Chakraborty (Executive)
-                "97383b75-bdbf-4199-8b19-b958cacf33b4",  # Admin (Engineering)
-                "e7beb91d-c58f-4b88-a8ab-b26e6e8ff795",  # Emp User (Product)
-                "de9e3d03-a403-4513-a1c4-dca220114924",  # Mgr User (Management)
-            ]
-            # Ensure caller user_id is also part of pool
-            if user_id and user_id not in emp_ids:
-                emp_ids.insert(0, user_id)
-
-            seed_entries = [
-                # (emp_idx, mode, model, prompt_tok, comp_tok, lat, cost, hours_ago)
-                (0, "chat", "Gemini 3.6 Flash (Vertex AI)", 420, 950, 420, 0.00031, 2),
-                (0, "chat", "Gemini 3.6 Flash (Vertex AI)", 310, 840, 390, 0.00027, 5),
-                (0, "latest", "Gemini Flash Latest", 520, 1100, 480, 0.00037, 8),
-                (0, "web", "Gemini 3.6 Flash Grounded", 680, 1450, 1120, 0.00049, 14),
-                (0, "chat", "Gemini 3.6 Flash (Vertex AI)", 290, 620, 360, 0.00021, 22),
-                (0, "chat", "Gemini 3.6 Flash (Vertex AI)", 450, 980, 440, 0.00033, 30),
-                (0, "image", "Imagen 3 Studio", 80, 0, 1820, 0.02000, 36),
-                (0, "latest", "Gemini Flash Latest", 490, 1020, 460, 0.00035, 48),
-                (1, "chat", "Gemini 3.6 Flash (Vertex AI)", 580, 1340, 490, 0.00044, 4),
-                (1, "image", "Imagen 3 Studio", 95, 0, 1940, 0.02000, 10),
-                (1, "video", "Veo 2 Video Studio", 140, 0, 3400, 0.05000, 26),
-                (1, "chat", "Gemini 3.6 Flash (Vertex AI)", 620, 1400, 510, 0.00046, 38),
-                (1, "policy", "Policy & HR RAG", 380, 780, 580, 0.00027, 52),
-                (1, "image", "Imagen 3 Studio", 110, 0, 1890, 0.02000, 70),
-                (2, "chat", "Gemini 3.6 Flash (Vertex AI)", 360, 890, 410, 0.00029, 3),
-                (2, "latest", "Gemini Flash Latest", 440, 960, 430, 0.00032, 12),
-                (2, "policy", "Policy & HR RAG", 410, 850, 610, 0.00029, 20),
-                (2, "chat", "Gemini 3.6 Flash (Vertex AI)", 320, 750, 380, 0.00025, 34),
-                (2, "gemini-2.5", "Gemini 2.5 Flash", 280, 600, 350, 0.00018, 44),
-                (2, "policy", "Policy & HR RAG", 500, 920, 640, 0.00031, 62),
-                (3, "chat", "Gemini 3.6 Flash (Vertex AI)", 340, 720, 400, 0.00024, 6),
-                (3, "latest", "Gemini Flash Latest", 390, 810, 420, 0.00028, 16),
-                (3, "gemini-2.5", "Gemini 2.5 Flash", 260, 580, 340, 0.00017, 28),
-                (3, "chat", "Gemini 3.6 Flash (Vertex AI)", 410, 860, 430, 0.00029, 42),
-                (3, "policy", "Policy & HR RAG", 350, 710, 560, 0.00024, 68),
-                (4, "policy", "Policy & HR RAG", 480, 990, 650, 0.00034, 7),
-                (4, "chat", "Gemini 3.6 Flash (Vertex AI)", 380, 810, 410, 0.00027, 18),
-                (4, "policy", "Policy & HR RAG", 420, 870, 600, 0.00030, 32),
-                (4, "gemini-2.5", "Gemini 2.5 Flash", 300, 640, 360, 0.00019, 58),
-            ]
-
-            for emp_idx, mode, model, p_tok, c_tok, lat, cost, h_ago in seed_entries:
-                target_uid = emp_ids[emp_idx % len(emp_ids)]
-                dt = now - timedelta(hours=h_ago)
-                log_entry = AIUsageLog(
-                    user_id=target_uid,
-                    mode=mode,
-                    model=model,
-                    prompt_tokens=p_tok,
-                    completion_tokens=c_tok,
-                    total_tokens=p_tok + c_tok,
-                    latency_ms=lat,
-                    cost_usd=cost,
-                    status="success",
-                    created_at=dt,
-                )
-                db.add(log_entry)
-            await db.commit()
-
+        # NOTE: no dummy/seeded rows — every log below is a real traced request
+        # (who asked what, on which model, at what INR cost from the price book).
         # Fetch all logs
         logs_res = await db.execute(select(AIUsageLog).order_by(desc(AIUsageLog.created_at)))
         all_logs = logs_res.scalars().all()
@@ -281,7 +256,7 @@ async def get_ai_usage_dashboard(
         # 1. High-level aggregates
         total_tokens = sum(l.total_tokens or 0 for l in all_logs)
         avg_lat = int(sum(l.latency_ms or 0 for l in all_logs) / max(1, total_reqs))
-        total_cost = round(sum(float(l.cost_usd or 0.0) for l in all_logs), 4)
+        total_cost = round(sum(float(l.cost_inr or 0.0) for l in all_logs), 4)
 
         # 2. Model distribution & Pie Chart data
         model_counts: dict[str, int] = {}
@@ -292,7 +267,7 @@ async def get_ai_usage_dashboard(
             norm_name = normalize_model_name(l.model, l.mode)
             model_counts[norm_name] = model_counts.get(norm_name, 0) + 1
             model_tokens[norm_name] = model_tokens.get(norm_name, 0) + (l.total_tokens or 0)
-            model_costs[norm_name] = model_costs.get(norm_name, 0.0) + float(l.cost_usd or 0.0)
+            model_costs[norm_name] = model_costs.get(norm_name, 0.0) + float(l.cost_inr or 0.0)
 
         model_distribution = []
         for m_name, count in sorted(model_counts.items(), key=lambda x: x[1], reverse=True):
@@ -304,7 +279,7 @@ async def get_ai_usage_dashboard(
                     "value": count,
                     "requests": count,
                     "tokens": model_tokens.get(m_name, 0),
-                    "cost_usd": round(model_costs.get(m_name, 0.0), 4),
+                    "cost_inr": round(model_costs.get(m_name, 0.0), 4),
                     "percentage": pct,
                     "fill": MODEL_COLORS.get(m_name, "#6366f1"),
                 }
@@ -317,7 +292,7 @@ async def get_ai_usage_dashboard(
                 "name": top_m["name"],
                 "requests": top_m["requests"],
                 "tokens": top_m["tokens"],
-                "cost_usd": top_m["cost_usd"],
+                "cost_inr": top_m["cost_inr"],
                 "percentage": top_m["percentage"],
                 "fill": top_m["fill"],
                 "description": "Primary enterprise engine with highest request volume across workplace chat, streaming, and policy reasoning.",
@@ -327,7 +302,7 @@ async def get_ai_usage_dashboard(
                 "name": "Gemini 3.6 Flash",
                 "requests": 0,
                 "tokens": 0,
-                "cost_usd": 0.0,
+                "cost_inr": 0.0,
                 "percentage": 0.0,
                 "fill": "#3b82f6",
                 "description": "Primary enterprise engine for workplace reasoning.",
@@ -342,14 +317,14 @@ async def get_ai_usage_dashboard(
                     "user_id": uid,
                     "requests": 0,
                     "tokens": 0,
-                    "cost_usd": 0.0,
+                    "cost_inr": 0.0,
                     "model_counts": {},
                     "last_active": l.created_at,
                 }
             b = emp_buckets[uid]
             b["requests"] += 1
             b["tokens"] += l.total_tokens or 0
-            b["cost_usd"] += float(l.cost_usd or 0.0)
+            b["cost_inr"] += float(l.cost_inr or 0.0)
             norm_m = normalize_model_name(l.model, l.mode)
             b["model_counts"][norm_m] = b["model_counts"].get(norm_m, 0) + 1
             if l.created_at and (not b["last_active"] or l.created_at > b["last_active"]):
@@ -385,7 +360,7 @@ async def get_ai_usage_dashboard(
                     "avatar_url": prof.avatar_url if prof else None,
                     "requests": data["requests"],
                     "tokens": data["tokens"],
-                    "cost_usd": round(data["cost_usd"], 4),
+                    "cost_inr": round(data["cost_inr"], 4),
                     "top_model": top_emp_model,
                     "top_model_color": MODEL_COLORS.get(top_emp_model, "#3b82f6"),
                     "last_active": data["last_active"].isoformat() if data["last_active"] else "",
@@ -442,30 +417,39 @@ async def get_ai_usage_dashboard(
                     "date": day_target,
                     "requests": len(day_logs),
                     "tokens": sum(l.total_tokens or 0 for l in day_logs),
-                    "cost_usd": round(sum(float(l.cost_usd or 0.0) for l in day_logs), 4),
+                    "cost_inr": round(sum(float(l.cost_inr or 0.0) for l in day_logs), 4),
                 }
             )
 
-        # 7. Recent 25 logs enriched with employee names
+        # 7. Recent 50 audit logs enriched with WHO asked WHAT at WHAT cost
         recent_logs = []
-        for log in all_logs[:25]:
+        for log in all_logs[:50]:
             prof = profiles.get(log.user_id) if log.user_id else None
             emp_name = (
                 prof.full_name
                 if (prof and prof.full_name)
                 else ("Admin" if log.user_id in ("demo-admin", "admin") else "Team Member")
             )
+            emp_email = (
+                getattr(log, "user_email", None)
+                or (prof.email if prof and prof.email else None)
+                or (f"{emp_name.lower().replace(' ', '.')}@markom.co.in")
+            )
             recent_logs.append(
                 {
                     "id": str(log.id),
                     "user_id": log.user_id,
                     "employee_name": emp_name,
+                    "user_email": emp_email,
                     "department": prof.department if prof else "General",
                     "mode": log.mode,
                     "model": normalize_model_name(log.model, log.mode),
+                    "prompt_preview": getattr(log, "prompt_preview", None) or "",
+                    "prompt_tokens": log.prompt_tokens,
+                    "completion_tokens": log.completion_tokens,
                     "total_tokens": log.total_tokens,
                     "latency_ms": log.latency_ms,
-                    "cost_usd": log.cost_usd,
+                    "cost_inr": log.cost_inr,
                     "status": log.status,
                     "created_at": log.created_at.isoformat() if log.created_at else "",
                 }
@@ -476,7 +460,11 @@ async def get_ai_usage_dashboard(
                 "total_requests": total_reqs,
                 "total_tokens": total_tokens,
                 "avg_latency_ms": avg_lat,
-                "estimated_cost_usd": total_cost,
+                "estimated_cost_inr": total_cost,
+                "currency": CURRENCY,
+                "currency_symbol": CURRENCY_SYMBOL,
+                "pricing_version": PRICING_VERSION,
+                "budget_max_per_request_inr": MAX_COST_PER_REQUEST_INR,
                 "images_generated": sum(1 for l in all_logs if l.mode == "image"),
                 "videos_rendered": sum(1 for l in all_logs if l.mode == "video"),
                 "active_provider": "Google Cloud Vertex AI",
@@ -494,7 +482,14 @@ async def get_ai_usage_dashboard(
             "by_mode": mode_stats,
             "daily_trend": daily_trend,
             "recent_logs": recent_logs,
+            "pricing": pricing_table(),
+            "pricing_version": PRICING_VERSION,
+            "currency": CURRENCY,
+            "currency_symbol": CURRENCY_SYMBOL,
+            "budget_max_per_request_inr": MAX_COST_PER_REQUEST_INR,
         }
+    except HTTPException:
+        raise  # allow 403 (access denied) etc. through untouched
     except Exception as e:
         logger.error(f"Error fetching AI usage analytics: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to fetch AI usage dashboard: {e}")
@@ -509,6 +504,7 @@ async def ai_chat(
     """Execute AI prompt across text, web, image, video, or policy modalities and record usage."""
     t0 = time.time()
     try:
+        await _require_ai_studio_access(db, user)
         session_id = payload.session_id or str(uuid.uuid4())
         user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", None)
         history_list = (
@@ -530,8 +526,10 @@ async def ai_chat(
 
         elapsed_ms = int((time.time() - t0) * 1000)
         is_cache_hit = result.get("cache_hit")
+        model_name = result.get("model", "Gemini 3.6 Flash (Vertex AI)")
 
-        # Estimate tokens and cost — zero out for cache/instant hits (no API was called)
+        # Real INR cost from the static price book — zero for cache/instant
+        # hits (no provider API was called, so nothing was spent).
         if is_cache_hit:
             p_tok, c_tok, total_tok, cost = 0, 0, 0, 0.0
         else:
@@ -539,23 +537,22 @@ async def ai_chat(
             out_text = result.get("text", "") or ""
             c_tok = max(20, len(out_text) // 4)
             total_tok = p_tok + c_tok
-            cost = round((p_tok * 0.075 / 1_000_000) + (c_tok * 0.30 / 1_000_000), 6)
-            if payload.model_mode == "image":
-                cost = 0.02
-            elif payload.model_mode == "video":
-                cost = 0.05
+            cost = calculate_cost(model_name, payload.model_mode, p_tok, c_tok)
 
-        # Record usage log
+        # Full audit row: WHO asked WHAT, on WHICH model, at WHAT INR cost.
+        _, user_email = _audit_identity(user)
         try:
             log_entry = AIUsageLog(
                 user_id=user_id,
+                user_email=user_email,
                 mode=payload.model_mode,
-                model=result.get("model", "Gemini 3.6 Flash (Vertex AI)"),
+                model=model_name,
+                prompt_preview=payload.message[:500],
                 prompt_tokens=p_tok,
                 completion_tokens=c_tok,
                 total_tokens=total_tok,
                 latency_ms=elapsed_ms,
-                cost_usd=cost,
+                cost_inr=cost,
                 status="cache_hit" if is_cache_hit else "success",
             )
             db.add(log_entry)
@@ -569,6 +566,8 @@ async def ai_chat(
             "latency_ms": elapsed_ms,
             **result,
         }
+    except HTTPException:
+        raise  # allow 403 (access denied) etc. through untouched
     except Exception as e:
         logger.error(f"AI chat error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
@@ -588,6 +587,8 @@ async def ai_stream_endpoint(
     import asyncio as _asyncio
     from app.services.ai_studio import _check_instant_reply, _make_cache_key
     from app.services.cache import cache
+
+    await _require_ai_studio_access(db, user)
 
     history_list = (
         [{"role": h.role, "content": h.content} for h in payload.history] if payload.history else []
@@ -679,6 +680,31 @@ async def ai_stream_endpoint(
                     }
                     await cache.set(cache_key, result_dict, ttl=settings.cache_ttl_ai_chat)
                     
+                    # Record streaming usage log (real INR cost from price book)
+                    p_tok = max(10, len(prompt) // 4)
+                    c_tok = max(20, len(accumulated_text) // 4)
+                    total_tok = p_tok + c_tok
+                    cost = calculate_cost(final_model, mode, p_tok, c_tok)
+                    _, stream_user_email = _audit_identity(user)
+                    try:
+                        log_entry = AIUsageLog(
+                            user_id=user_id,
+                            user_email=stream_user_email,
+                            mode=mode,
+                            model=final_model,
+                            prompt_preview=prompt[:500],
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            total_tokens=total_tok,
+                            latency_ms=0, # not easily measured in generator without tracking t0
+                            cost_inr=cost,
+                            status="success"
+                        )
+                        db.add(log_entry)
+                        await db.commit()
+                    except Exception as log_err:
+                        logger.warning(f"Failed to save streaming AI usage log: {log_err}")
+
                     # Emit docs in the final payload
                     item["docs"] = docs
                     yield f"data: {json.dumps(item)}\n\n"
@@ -699,6 +725,7 @@ async def save_markdown_file(
     user=Depends(get_current_user),
 ):
     """Save an AI response or chat transcript as a .md file directly in GCS bucket."""
+    await _require_ai_studio_access(db, user)
     user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", None)
     result = await save_markdown_report_to_bucket(
         db=db,

@@ -152,9 +152,24 @@ export default function Meetings() {
     refetchInterval: 15000,
   });
 
-  // Recordings are meetings with a finalized recording_url (not egress: pending) — visible in dashboard History and as a dedicated tab
-  const recordings = ([...meetings, ...history] as any[]).filter((m) => m.recording_url && !String(m.recording_url).startsWith("egress:"));
-  const uniqueRecordings = Array.from(new Map(recordings.map((m: any) => [m.id, m])).values());
+
+  const { data: fetchRecordings = [] } = useQuery<any[]>({
+    queryKey: ["meetings", "recordings"],
+    queryFn: async () => {
+      try {
+        const h = await getAuthHeader();
+        const r = await fetch(`${API_URL}/api/meetings?scope=recordings`, { headers: h });
+        if (r.ok) return r.json();
+      } catch {}
+      return [];
+    },
+    refetchInterval: 15000,
+  });
+
+  // Unique recordings from the new fetch or fallback to derived if backend fails
+  const derivedRecordings = ([...meetings, ...history] as any[]).filter((m) => m.recording_url && !String(m.recording_url).startsWith("egress:"));
+  const allRecordings = fetchRecordings.length > 0 ? fetchRecordings : derivedRecordings;
+  const uniqueRecordings = Array.from(new Map(allRecordings.map((m: any) => [m.id, m])).values());
 
   const loadProjects = async () => {
     const p = await apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" }));

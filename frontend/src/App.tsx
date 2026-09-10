@@ -119,7 +119,7 @@ const App = () => (
                   <Route path="/clients" element={<ProtectedRoute permission="clients"><Clients /></ProtectedRoute>} />
                   <Route path="/clients/:id" element={<ProtectedRoute permission="clients"><ClientDetail /></ProtectedRoute>} />
                   <Route path="/chat" element={<ProtectedRoute permission="chat"><Chat /></ProtectedRoute>} />
-                  <Route path="/ai" element={<ProtectedRoute permission="home"><AIStudio /></ProtectedRoute>} />
+                  <Route path="/ai" element={<ProtectedRoute permission="ai_studio"><AIStudio /></ProtectedRoute>} />
                   <Route path="/files" element={<ProtectedRoute permission="files"><Files /></ProtectedRoute>} />
                   <Route path="/meetings" element={<ProtectedRoute permission="meetings"><Meetings /></ProtectedRoute>} />
                   <Route path="/calendar" element={<ProtectedRoute permission="calendar"><CalendarPage /></ProtectedRoute>} />

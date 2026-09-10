@@ -318,6 +318,18 @@ async def list_meetings(
     stmt = select(Meeting).where(
         or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else false())
     )
+    if scope == "recordings":
+        stmt = select(Meeting).where(
+            and_(
+                Meeting.recording_url != None,
+                Meeting.recording_url != "",
+                ~Meeting.recording_url.startswith("egress:")
+            )
+        )
+    else:
+        stmt = select(Meeting).where(
+            or_(Meeting.created_by == uid, Meeting.id.in_(att_rows) if att_rows else false())
+        )
     if project_id:
         stmt = stmt.where(Meeting.project_id == project_id)
     if client_id:

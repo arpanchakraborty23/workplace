@@ -249,6 +249,13 @@ async def lifespan(app: FastAPI):
                         "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS default_storage_quota_mb INTEGER NOT NULL DEFAULT 2048"
                     )
                 )
+                # AI cost-audit columns (who asked what, at what INR cost)
+                await conn.execute(
+                    text("ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS user_email VARCHAR")
+                )
+                await conn.execute(
+                    text("ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS prompt_preview TEXT")
+                )
                 await conn.execute(
                     text("ALTER TABLE company_settings ALTER COLUMN user_id DROP NOT NULL")
                 )

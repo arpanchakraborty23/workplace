@@ -413,7 +413,7 @@ export function FilePreview({
             {videoSrc ? (
               <VideoPlayer
                 src={videoSrc}
-                fallbackUrls={file?.fallback_urls || ["/videos/sample_flower.mp4", "https://vjs.zencdn.net/v/oceans.mp4"]}
+                fallbackUrls={file?.fallback_urls || []}
                 poster={file?.poster}
                 title={fileName}
                 className="max-h-[85vh] w-full max-w-5xl"

@@ -40,6 +40,7 @@ HR_BLOCKED_TABLES = {"clients"}
 PAGE_KEYS = (
     "home",
     "analytics",
+    "ai_studio",
     "tasks",
     "worksheet",
     "calendar",
@@ -64,6 +65,7 @@ DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
     "hr": {
         "home": True,
         "analytics": True,
+        "ai_studio": False,  # Admin-only by default; grant via Settings → Access Control
         "tasks": True,
         "worksheet": True,
         "calendar": True,
@@ -78,10 +80,12 @@ DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
         "performance": True,
         "settings": True,
     },
-    "manager": {k: True for k in PAGE_KEYS},
+    # Manager gets everything EXCEPT AI Studio (admin-only by default).
+    "manager": {k: (k != "ai_studio") for k in PAGE_KEYS},
     "team_lead": {
         "home": True,
         "analytics": True,
+        "ai_studio": False,  # Admin-only by default; grant via Settings → Access Control
         "tasks": True,
         "worksheet": True,
         "calendar": True,
@@ -99,6 +103,7 @@ DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
     "employee": {
         "home": True,
         "analytics": False,
+        "ai_studio": False,  # Admin-only by default; grant via Settings → Access Control
         "tasks": True,
         "worksheet": True,
         "calendar": True,
