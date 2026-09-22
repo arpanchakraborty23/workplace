@@ -1140,22 +1140,14 @@ export default function MeetingRoom({
               <span className="h-2 w-2 animate-pulse rounded-full bg-destructive" /> REC {recDuration}
             </span>
           )}
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-muted hover:bg-muted/80 text-foreground border border-border shadow-sm transition-colors"
-            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-          >
-            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
           {onMinimize && (
             <button
               type="button"
               onClick={onMinimize}
               className="flex h-8 w-8 items-center justify-center rounded-full bg-muted hover:bg-muted/80 text-foreground border border-border shadow-sm transition-colors"
-              title="Minimize to widget"
+              title="Minimize meeting"
             >
-              <Pin className="h-3.5 w-3.5" />
+              <Minimize2 className="h-3.5 w-3.5" />
             </button>
           )}
         </div>

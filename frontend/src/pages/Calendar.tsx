@@ -303,6 +303,7 @@ export default function CalendarPage() {
 
     // 6. Meetings
     (mtgs as any[]).forEach((m) => {
+      if (m.kind === "call") return;
       const proj = m.project_id ? projects.find((p) => p.id === m.project_id) : null;
       const clId = m.client_id || proj?.client_id;
       const isClientAccessible =

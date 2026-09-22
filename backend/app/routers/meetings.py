@@ -291,33 +291,87 @@ async def direct_call(
                     exists.status = "ringing"
     else:
         all_ids = sorted({*payload.callee_ids, host_id})
-        short = uuid.uuid4().hex[:6]
-        room = f"call:{':'.join(all_ids)}:{short}"
+        room = f"call:{':'.join(all_ids)}"
         title = payload.title or f"Call with {', '.join(payload.callee_ids[:2])}"
         now_iso = now_ist().isoformat()
-        meeting = Meeting(
-            created_by=host_id,
-            title=title,
-            project_id=None,
-            kind="call",
-            status="ringing",
-            scheduled_at=now_iso,
-            duration_minutes=30,
-            meeting_link=room,
+        
+        # Look for existing meeting for this pair
+        meeting = (
+            (await db.execute(select(Meeting).where(Meeting.meeting_link == room)))
+            .scalars()
+            .first()
         )
-        db.add(meeting)
-        await db.flush()
-        for uid in all_ids:
-            is_host = 1 if uid == host_id else 0
-            db.add(
-                MeetingAttendee(
-                    meeting_id=meeting.id,
-                    user_id=uid,
-                    status="ringing" if uid != host_id else "joined",
-                    joined_at=now_iso if is_host else None,
-                    is_host=is_host,
-                )
+        
+        if not meeting:
+            meeting = Meeting(
+                created_by=host_id,
+                title=title,
+                project_id=None,
+                kind="call",
+                status="ringing",
+                scheduled_at=now_iso,
+                duration_minutes=30,
+                meeting_link=room,
             )
+            db.add(meeting)
+            await db.flush()
+            for uid in all_ids:
+                is_host = 1 if uid == host_id else 0
+                db.add(
+                    MeetingAttendee(
+                        meeting_id=meeting.id,
+                        user_id=uid,
+                        status="ringing" if uid != host_id else "joined",
+                        joined_at=now_iso if is_host else None,
+                        is_host=is_host,
+                    )
+                )
+        else:
+            meeting.scheduled_at = now_iso
+            meeting.status = "ringing"
+            meeting.title = title
+            # Update attendees
+            for uid in all_ids:
+                is_host = 1 if uid == host_id else 0
+                exists = (
+                    (await db.execute(
+                        select(MeetingAttendee).where(
+                            MeetingAttendee.meeting_id == meeting.id,
+                            MeetingAttendee.user_id == uid
+                        )
+                    ))
+                    .scalars()
+                    .first()
+                )
+                if not exists:
+                    db.add(MeetingAttendee(
+                        meeting_id=meeting.id,
+                        user_id=uid,
+                        status="ringing" if uid != host_id else "joined",
+                        joined_at=now_iso if is_host else None,
+                        is_host=is_host
+                    ))
+                else:
+                    exists.status = "ringing" if uid != host_id else "joined"
+                    exists.joined_at = now_iso if is_host else None
+
+        # Post to DM channel
+        from app.models.workplace import Channel, ChannelMember, Message
+        if len(all_ids) == 2:
+            dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
+            ch = (await db.execute(select(Channel).where(Channel.id == dm_id))).scalars().first()
+            if not ch:
+                ch = Channel(id=dm_id, name="DM", type="dm")
+                db.add(ch)
+                db.add(ChannelMember(channel_id=dm_id, user_id=all_ids[0]))
+                db.add(ChannelMember(channel_id=dm_id, user_id=all_ids[1]))
+                await db.flush()
+            
+            db.add(Message(
+                channel_id=dm_id,
+                sender_id=host_id,
+                content=f"\U0001f4de Call started. [Join Call](/meetings?room={room})"
+            ))
 
     caller_name = "A colleague"
     if user.get("profile"):
@@ -345,6 +399,13 @@ async def direct_call(
     await invalidate_table("meetings", user["user_id"], str(meeting.id))
     for uid in payload.callee_ids:
         await invalidate_table("notifications", uid)
+    
+    if not payload.room_override:
+        all_ids = sorted({*payload.callee_ids, host_id})
+        if len(all_ids) == 2:
+            dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
+            await event_bus.broadcast("chat", "message", dm_id)
+            
     return {"meeting_id": meeting.id, "room": room, "title": call_title}
 
 
