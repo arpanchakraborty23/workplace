@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +8,7 @@ from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
-from app.core.ist import now_ist
+from app.core.ist import now_ist, to_ist_naive
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.hr import Attendance, LeaveRequest
@@ -29,6 +29,19 @@ class MeetingCreate(BaseModel):
     agenda: str | None = None
     kind: str = "meeting"  # meeting | call
     guest_emails: list[str] = []  # external guests — they join via /meet/<room> link
+
+
+class DailyMeetingCreate(BaseModel):
+    title: str
+    project_id: str | None = None
+    time: str  # e.g. "10:00"
+    start_date: str = ""  # YYYY-MM-DD (defaults to today)
+    duration_minutes: int = 30
+    attendee_ids: list[str] = []
+    guest_emails: list[str] = []
+    days_count: int = 30
+    weekdays_only: bool = True  # Mon-Fri (since Sat & Sun are Off Days)
+    agenda: str | None = None
 
 
 class DirectCallRequest(BaseModel):
@@ -75,6 +88,8 @@ async def create_meeting(
         )
         if proj:
             client_id = proj.client_id
+    m_dt = to_ist_naive(payload.scheduled_at)
+    sched_iso = f"{m_dt.strftime('%Y-%m-%d')}T{m_dt.strftime('%H:%M:%S')}+05:30"
     meeting = Meeting(
         created_by=host_id,
         title=payload.title,
@@ -83,7 +98,7 @@ async def create_meeting(
         client_id=client_id,
         kind=MEETING_KIND.get(payload.kind, "meeting"),
         status=STATUS_MAP["scheduled"],
-        scheduled_at=payload.scheduled_at,
+        scheduled_at=sched_iso,
         duration_minutes=payload.duration_minutes,
         meeting_link="",  # filled after id
         guest_emails=",".join(e.strip() for e in payload.guest_emails if e.strip())[:2000],
@@ -101,6 +116,7 @@ async def create_meeting(
     # Auto-notifications dict-driven
     from app.utils.notifications import create_notification
 
+    actor_name = getattr(user.get("profile"), "full_name", None) or "A colleague"
     for uid in attendees:
         if uid == host_id:
             continue
@@ -108,17 +124,19 @@ async def create_meeting(
             db,
             user_id=uid,
             title=f"New meeting: {payload.title}",
-            body=f"{user['profile'].full_name} invited you to {payload.title} on {payload.scheduled_at[:10]}",
+            body=f"{actor_name} invited you to {payload.title} on {sched_iso[:10]}",
             kind="meeting",
             link=f"/meetings?room={meeting.meeting_link}",
             email_kind="meeting_invite",
             email_vars={"title": payload.title, "room": meeting.meeting_link},
-            email_actor=user["profile"].full_name,
+            email_actor=actor_name,
         )
     await db.commit()
     await db.refresh(meeting)
     await event_bus.broadcast("meetings", "insert", str(meeting.id) or "")
-    await invalidate_table("meetings", user["user_id"], str(meeting.id))
+    for uid in attendees:
+        await invalidate_table("meetings", uid, str(meeting.id))
+        await invalidate_table("notifications", uid)
     return meeting
 
 
@@ -301,11 +319,25 @@ async def list_meetings(
         shared_uids = [u.strip() for u in shared.split(",") if u.strip()]
         return uid in shared_uids
 
+    now_dt = now_ist()
+
+    def _is_upcoming(m: Meeting) -> bool:
+        if m.status not in ("scheduled", "ringing", "ongoing"):
+            return False
+        if m.status in ("ringing", "ongoing"):
+            return True
+        m_dt = to_ist_naive(m.scheduled_at)
+        dur = int(getattr(m, "duration_minutes", 30) or 30)
+        return (m_dt + timedelta(minutes=dur)) >= now_dt
+
+    def _is_history(m: Meeting) -> bool:
+        if m.status in ("ended", "cancelled"):
+            return True
+        return not _is_upcoming(m)
+
     scope_filter: dict[str, Any] = {
-        "upcoming": lambda m: (
-            m.scheduled_at >= now and m.status in ("scheduled", "ringing", "ongoing")
-        ),
-        "history": lambda m: m.status == "ended" or m.scheduled_at < now,
+        "upcoming": _is_upcoming,
+        "history": _is_history,
         "recordings": lambda m: bool(
             m.recording_url
             and not str(m.recording_url).startswith("egress:")
@@ -342,6 +374,10 @@ async def list_meetings(
 
     fn = scope_filter.get(scope, scope_filter["all"])
     filtered = [r for r in rows if fn(r)]
+    if scope == "upcoming":
+        filtered.sort(key=lambda m: to_ist_naive(m.scheduled_at))
+    elif scope in ("history", "all"):
+        filtered.sort(key=lambda m: to_ist_naive(m.scheduled_at), reverse=True)
 
     result = []
     for r in filtered:
@@ -820,12 +856,133 @@ async def decide_knock(
     return {"id": k.id, "status": k.status}
 
 
-# ---- Calendar page: personal events + meeting delete ----
+# ---- Calendar page: personal events + daily meetings + meeting delete ----
 class EventCreate(_BM):
     title: str
+    project_id: str | None = None
     event_date: str  # YYYY-MM-DD
     time: str | None = None  # HH:MM
     notes: str | None = None
+    is_daily: bool = False
+    duration_minutes: int = 30
+    attendee_ids: list[str] = []
+    guest_emails: list[str] = []
+    weekdays_only: bool = True
+
+
+@router.post("/meetings/daily", status_code=201)
+async def create_daily_meeting(
+    payload: DailyMeetingCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+):
+    host_id = user["user_id"]
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Title is required")
+    if not payload.time.strip():
+        raise HTTPException(status_code=400, detail="Time is required")
+
+    start_date_str = (payload.start_date or "").strip()[:10]
+    try:
+        start_dt = datetime.strptime(start_date_str, "%Y-%m-%d")
+    except Exception:
+        start_dt = now_ist()
+
+    short_id = uuid.uuid4().hex[:8]
+    room = f"mtg:daily:{short_id}"
+    attendees = list({*payload.attendee_ids, host_id})
+
+    client_id = None
+    if payload.project_id:
+        proj = (
+            (await db.execute(select(Project).where(Project.id == payload.project_id)))
+            .scalars()
+            .first()
+        )
+        if proj:
+            client_id = proj.client_id
+
+    created_meetings = []
+    days_to_generate = max(1, min(payload.days_count, 60))
+    guest_str = ",".join(e.strip() for e in payload.guest_emails if e.strip())[:2000]
+    for i in range(days_to_generate):
+        cur = start_dt + timedelta(days=i)
+        # Saturday is 5, Sunday is 6 (Weekend Off Days)
+        if payload.weekdays_only and cur.weekday() in (5, 6):
+            continue
+
+        date_str = cur.strftime("%Y-%m-%d")
+        time_clean = payload.time.strip()
+        if len(time_clean) == 5:
+            time_clean += ":00"
+        sched_iso = f"{date_str}T{time_clean}+05:30"
+
+        m = Meeting(
+            created_by=host_id,
+            title=payload.title.strip(),
+            agenda=payload.agenda or "Daily recurring meeting",
+            project_id=payload.project_id,
+            client_id=client_id,
+            kind="meeting",
+            status=STATUS_MAP["scheduled"],
+            scheduled_at=sched_iso,
+            duration_minutes=payload.duration_minutes,
+            meeting_link=room,
+            guest_emails=guest_str,
+        )
+        db.add(m)
+        await db.flush()
+        created_meetings.append(m)
+
+        for uid in attendees:
+            db.add(
+                MeetingAttendee(
+                    meeting_id=m.id,
+                    user_id=uid,
+                    status="invited",
+                    is_host=1 if uid == host_id else 0,
+                )
+            )
+
+    # In-app notifications and email dispatch to all attendees
+    from app.utils.notifications import create_notification
+
+    actor_name = getattr(user.get("profile"), "full_name", None) or "A colleague"
+    recur_str = "Every weekday (Mon–Fri)" if payload.weekdays_only else "Every day"
+    time_display = payload.time[:5]
+
+    for uid in attendees:
+        # Send in-app notification (shows in top bell icon) and email
+        await create_notification(
+            db,
+            user_id=uid,
+            title=f"Daily Meeting: {payload.title.strip()}",
+            body=f"{actor_name} scheduled daily meeting at {time_display} IST ({recur_str}). Click to join.",
+            kind="meeting",
+            link=f"/meetings?room={room}",
+            email_kind="daily_meeting",
+            email_vars={
+                "title": payload.title.strip(),
+                "time": time_display,
+                "recurrence": recur_str,
+                "room": room,
+            },
+            email_actor=actor_name,
+        )
+
+    await db.commit()
+
+    # Invalidate cache and broadcast SSE
+    await event_bus.broadcast("meetings", "insert", room)
+    await event_bus.broadcast("notifications", "insert", room)
+    for uid in attendees:
+        await invalidate_table("meetings", uid)
+        await invalidate_table("notifications", uid)
+
+    return {
+        "ok": True,
+        "room": room,
+        "created_count": len(created_meetings),
+        "first_id": created_meetings[0].id if created_meetings else None,
+    }
 
 
 @router.get("/calendar/events")
@@ -869,6 +1026,30 @@ async def create_event(
 
     if not payload.title.strip() or not payload.event_date:
         raise HTTPException(status_code=400, detail="Title and date required")
+
+    if payload.is_daily and payload.time:
+        daily_req = DailyMeetingCreate(
+            title=payload.title,
+            project_id=payload.project_id,
+            time=payload.time,
+            start_date=payload.event_date,
+            duration_minutes=payload.duration_minutes,
+            attendee_ids=payload.attendee_ids,
+            guest_emails=payload.guest_emails,
+            weekdays_only=payload.weekdays_only,
+            agenda=payload.notes,
+        )
+        res = await create_daily_meeting(daily_req, db, user)
+        return {
+            "id": res.get("first_id") or str(uuid.uuid4()),
+            "title": payload.title.strip(),
+            "event_date": payload.event_date,
+            "time": payload.time,
+            "notes": payload.notes,
+            "is_daily": True,
+            "room": res.get("room"),
+        }
+
     ev = CalendarEvent(
         user_id=user["user_id"],
         title=payload.title.strip()[:120],

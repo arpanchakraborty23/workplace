@@ -59,10 +59,37 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
         try:
             # minimal guards already done before enqueue; re-check attendance dup for safety
             if table == "attendance":
-                from app.models.hr import Attendance
+                from datetime import datetime as _dt
+                from app.models.hr import Attendance, CompanyHoliday
 
                 uid = clean.get("user_id")
                 wdate = clean.get("work_date")
+                if wdate:
+                    try:
+                        d_val = _dt.strptime(str(wdate), "%Y-%m-%d").date()
+                        if d_val.weekday() in (5, 6):
+                            logger.info("write_worker: reject weekend attendance %s %s", uid, wdate)
+                            return
+                    except Exception:
+                        pass
+                    hol = (
+                        (
+                            await db.execute(
+                                select(CompanyHoliday).where(CompanyHoliday.date == str(wdate))
+                            )
+                        )
+                        .scalars()
+                        .first()
+                    )
+                    if hol:
+                        logger.info(
+                            "write_worker: reject holiday attendance %s %s (%s)",
+                            uid,
+                            wdate,
+                            hol.name,
+                        )
+                        return
+
                 if uid and wdate:
                     existing = (
                         (

@@ -521,10 +521,38 @@ async def generic_insert(
                 )
             clean["user_id"] = user.get("user_id")
 
-        # Attendance guard: reject multiple check-ins on the same day
+        # Attendance guard: reject check-in on weekends (Sat/Sun), holidays, and reject duplicates
         if table == "attendance":
             uid = clean.get("user_id") or user.get("user_id")
             wdate = clean.get("work_date")
+            if not wdate and clean.get("check_in"):
+                wdate = str(clean["check_in"])[:10]
+
+            if wdate:
+                # 1. Reject weekends (Saturday = 5, Sunday = 6)
+                try:
+                    d_obj = datetime.strptime(wdate, "%Y-%m-%d").date()
+                    if d_obj.weekday() in (5, 6):
+                        day_name = "Saturday" if d_obj.weekday() == 5 else "Sunday"
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Attendance check-in rejected: {day_name} ({wdate}) is an office off day (Weekend). Check-ins are not permitted on weekends.",
+                        )
+                except ValueError:
+                    pass
+
+                # 2. Reject company holidays
+                hol = (
+                    await db.execute(
+                        select(CompanyHoliday).where(CompanyHoliday.date == wdate)
+                    )
+                ).scalars().first()
+                if hol:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Attendance check-in rejected: {wdate} is an official office holiday ({hol.name}). Check-ins are not permitted on holidays.",
+                    )
+
             if uid and wdate:
                 existing_att = (
                     (
@@ -795,6 +823,30 @@ async def generic_update(
                         raise HTTPException(
                             status_code=400,
                             detail="Check-out has already been recorded for today. Second check-out or modification is not allowed.",
+                        )
+
+                # Reject check-in on weekend or holiday even if updating
+                wd = clean.get("work_date") or getattr(obj, "work_date", None)
+                if wd and ("check_in" in clean or not getattr(obj, "check_in", None)):
+                    try:
+                        d_obj = datetime.strptime(str(wd), "%Y-%m-%d").date()
+                        if d_obj.weekday() in (5, 6):
+                            day_name = "Saturday" if d_obj.weekday() == 5 else "Sunday"
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Attendance rejected: {day_name} ({wd}) is an office off day (Weekend). Check-ins are not permitted on weekends.",
+                            )
+                    except ValueError:
+                        pass
+                    hol = (
+                        await db.execute(
+                            select(CompanyHoliday).where(CompanyHoliday.date == str(wd))
+                        )
+                    ).scalars().first()
+                    if hol:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Attendance rejected: {wd} is an official office holiday ({hol.name}). Check-ins are not permitted on holidays.",
                         )
 
                 # Early leave evaluation when check_out is being recorded

@@ -44,7 +44,7 @@ const hours = (r: Row) =>
 
 export default function Attendance() {
   const { user, isManager } = useAuth();
-  const { today, checkIn, checkOut } = useAttendance();
+  const { today, checkIn, checkOut, todayOffInfo } = useAttendance();
   const { people, nameOf } = useDirectory();
   const [month, setMonth] = useState(() => todayISO().slice(0, 7));
   const [who, setWho] = useState<string>("me");
@@ -106,7 +106,12 @@ export default function Attendance() {
       title="Attendance"
       actions={
         <div className="flex items-center gap-2">
-          {!today?.check_in ? (
+          {todayOffInfo?.isOffDay && !today?.check_in ? (
+            <div className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-500">
+              <CalendarCheck className="h-3.5 w-3.5" />
+              Office Off Today ({todayOffInfo.holidayName})
+            </div>
+          ) : !today?.check_in ? (
             <>
               <Select value={mode} onValueChange={setMode}>
                 <SelectTrigger className="h-7 w-[110px] text-[12px]"><SelectValue /></SelectTrigger>
