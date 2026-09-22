@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -60,6 +60,14 @@ export function useChatUnread() {
     () => overview.reduce((sum, r) => sum + (r.unread_count || 0), 0),
     [overview]
   );
+
+  useEffect(() => {
+    const base = "Markom Workplace";
+    document.title = totalUnread > 0 ? `(${totalUnread > 99 ? "99+" : totalUnread}) ${base}` : base;
+    return () => {
+      document.title = base;
+    };
+  }, [totalUnread]);
 
   const markRead = useCallback(
     async (channelId: string) => {

@@ -24,6 +24,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useMemo, type ComponentType } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
+import { useChatUnread } from "@/hooks/use-chat-unread";
 import type { PageKey } from "@/lib/permissions";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -101,6 +102,7 @@ export function filterNavGroups(groups: NavGroup[], permissions: Record<string, 
 export function SidebarContent({ collapsed = false, onNavigate, onToggle }: { collapsed?: boolean; onNavigate?: () => void; onToggle?: () => void }) {
   const location = useLocation();
   const { profile, permissions, signOut } = useAuth();
+  const { totalUnread } = useChatUnread();
 
   const visibleGroups = useMemo(() => filterNavGroups(navGroups, permissions), [permissions]);
 
@@ -151,7 +153,7 @@ export function SidebarContent({ collapsed = false, onNavigate, onToggle }: { co
                     to={item.path}
                     onClick={onNavigate}
                     className={cn(
-                      "flex items-center rounded-none text-[13px] transition-colors",
+                      "relative flex items-center rounded-none text-[13px] transition-colors",
                       collapsed ? "justify-center px-1 py-2" : "gap-2 px-2 py-1.5",
                       isActive
                         ? "bg-sidebar-accent text-sidebar-accent-foreground"
@@ -159,7 +161,23 @@ export function SidebarContent({ collapsed = false, onNavigate, onToggle }: { co
                     )}
                   >
                     <item.icon className="h-4 w-4 shrink-0" />
-                    {!collapsed && <span>{item.label}</span>}
+                    {!collapsed && <span className="flex-1 text-left">{item.label}</span>}
+                    {!collapsed && item.path === "/chat" && totalUnread > 0 && (
+                      <span
+                        className="min-w-[16px] h-4 px-1 grid place-items-center rounded-full bg-primary text-primary-foreground text-[10px] font-semibold leading-none"
+                        title={`${totalUnread} unread message${totalUnread === 1 ? "" : "s"}`}
+                      >
+                        {totalUnread > 99 ? "99+" : totalUnread}
+                      </span>
+                    )}
+                    {collapsed && item.path === "/chat" && totalUnread > 0 && (
+                      <span
+                        className="absolute -top-0.5 right-0.5 min-w-[14px] h-[14px] px-0.5 grid place-items-center rounded-full bg-primary text-primary-foreground text-[9px] font-semibold leading-none"
+                        aria-label={`${totalUnread} unread messages`}
+                      >
+                        {totalUnread > 99 ? "99+" : totalUnread}
+                      </span>
+                    )}
                   </Link>
                 );
                 if (!collapsed) return link;
