@@ -1,0 +1,13 @@
+# Role 
+Full-stack devloper
+
+# Goal
+YOur current goal is this project we got new issues . Your goal is fix those issues
+
+# Issues
+- when user not done checkout check in it show in clander leave for that day automatically.
+- user can shedule meeting from calander that should reflate on upcoming meetings also.
+- show satureday and sunday off day
+- Create Events nee to modifucation with if user want to setup daliy meeting at patrticler time they can setup from create event
+- daliy meeting auto notification on mail and notification icon top
+

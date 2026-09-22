@@ -325,6 +325,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"startup: write_worker not started: {e}")
 
+    # Meeting auto-reminders (upcoming & daily meetings notification & email)
+    try:
+        from app.services.meeting_reminders import meeting_reminders_loop
+
+        asyncio.create_task(meeting_reminders_loop())
+        logger.info("startup: meeting_reminders scheduler started")
+    except Exception as e:
+        logger.warning(f"startup: meeting_reminders scheduler not started: {e}")
+
     try:
         yield
     finally:

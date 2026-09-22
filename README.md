@@ -2,7 +2,9 @@
 
 A modern internal workspace for teams to collaborate, track work, and manage operations from a single dashboard.
 
-**Production:** [workplace.markom.co.in](https://workplace.markom.co.in)
+**Production:** [workplace.markom.co.in](https://workplace.markom.co.in)  
+**Business Product Document & Visual Walkthrough:** [PRODUCT_OVERVIEW.md](docs/PRODUCT_OVERVIEW.md) | [Word Document (.docx)](docs/PRODUCT_OVERVIEW.docx)  
+**Technology & Tools Stack:** [TOOLS_STACK.md](docs/TOOLS_STACK.md)
 
 ---
 

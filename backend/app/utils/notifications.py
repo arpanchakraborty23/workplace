@@ -53,6 +53,17 @@ EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
         "html": "<p>Hi {name},</p><p>You've been invited to <strong>{title}</strong>.</p>"
         '<p><a href="{app_url}/meetings?room={room}">Join Meeting</a></p>',
     },
+    "daily_meeting": {
+        "subject": "Daily Meeting: {title} at {time} IST",
+        "html": "<p>Hi {name},</p><p>A recurring daily meeting <strong>{title}</strong> has been scheduled at <strong>{time} IST</strong> ({recurrence}).</p>"
+        "<p>Host: {actor}</p>"
+        '<p><a href="{app_url}/meetings?room={room}">Join Meeting Room</a></p>',
+    },
+    "daily_meeting_reminder": {
+        "subject": "Reminder: Meeting {title} today at {time} IST",
+        "html": "<p>Hi {name},</p><p>Your meeting <strong>{title}</strong> is scheduled for today at <strong>{time} IST</strong>.</p>"
+        '<p><a href="{app_url}/meetings?room={room}">Join Meeting Room</a></p>',
+    },
     "call_incoming": {
         "subject": "Incoming call from {actor}",
         "html": "<p>Hi {name},</p><p><strong>{actor}</strong> is calling you.</p>"
@@ -96,6 +107,8 @@ _PREF_MAP: dict[str, str] = {
     "leave_approved": "email_on_status_change",
     "leave_rejected": "email_on_status_change",
     "meeting_invite": "email_on_assignment",
+    "daily_meeting": "email_on_assignment",
+    "daily_meeting_reminder": "email_on_assignment",
     "call_incoming": "email_on_assignment",
 }
 

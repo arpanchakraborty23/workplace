@@ -54,6 +54,37 @@ export function useAttendance() {
     enabled: !!user,
   });
 
+  const { data: holidays = [] } = useQuery<Tables<"company_holidays">[]>({
+    queryKey: ["company_holidays"],
+    queryFn: async () => {
+      try {
+        const res = await fetch(`${API}/api/g/company_holidays`, { headers: authHeaders() });
+        if (!res.ok) return [];
+        return (await res.json()) || [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const isDateOffDay = useCallback(
+    (dateStr: string) => {
+      const d = new Date(dateStr + "T00:00:00");
+      const day = d.getDay(); // 0 is Sunday, 6 is Saturday
+      const isWeekend = day === 0 || day === 6;
+      const holiday = (holidays || []).find((h) => h.date === dateStr);
+      return {
+        isOffDay: isWeekend || !!holiday,
+        isWeekend,
+        holidayName: holiday?.name || (isWeekend ? (day === 6 ? "Saturday Off" : "Sunday Off") : null),
+      };
+    },
+    [holidays],
+  );
+
+  const todayOffInfo = isDateOffDay(todayISO());
+
   const reload = useCallback(() => {
     if (!user) return;
     queryClient.invalidateQueries({ queryKey: ["attendance"], exact: false });
@@ -61,6 +92,14 @@ export function useAttendance() {
 
   const checkIn = async (workMode: string = "office") => {
     if (!user) return;
+
+    if (todayOffInfo.isOffDay) {
+      toast.error(
+        `Cannot check in: ${todayOffInfo.holidayName || "Weekend / Holiday"} (Office Off). Check-ins are not permitted on office off days.`
+      );
+      return;
+    }
+
     if (today?.check_in) {
       toast.error("You are already checked in for today. Multiple check-ins are not allowed.");
       return;
@@ -139,6 +178,16 @@ export function useAttendance() {
     }
   };
 
-  return { today, companySettings, loading: isLoading, checkIn, checkOut, reload };
+  return {
+    today,
+    companySettings,
+    loading: isLoading,
+    checkIn,
+    checkOut,
+    reload,
+    todayOffInfo,
+    isDateOffDay,
+    holidays,
+  };
 }
 

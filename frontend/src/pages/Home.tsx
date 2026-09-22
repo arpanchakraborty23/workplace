@@ -32,7 +32,7 @@ import type { Tables } from "@/lib/db-types";
 
 export default function Home() {
   const { user, profile, isManager, isAdmin } = useAuth();
-  const { today, checkIn, checkOut } = useAttendance();
+  const { today, checkIn, checkOut, todayOffInfo } = useAttendance();
   const { nameOf, people } = useDirectory();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -179,7 +179,11 @@ export default function Home() {
           <p className="text-[12px] text-muted-foreground">Here's what's happening in your workplace today.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-        {today?.check_in && !today?.check_out ? (
+        {todayOffInfo?.isOffDay && !today?.check_in ? (
+          <div className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[12px] font-medium text-amber-500">
+            <CalendarDays className="h-3.5 w-3.5" /> Office Off ({todayOffInfo.holidayName})
+          </div>
+        ) : today?.check_in && !today?.check_out ? (
           <Button size="sm" variant="outline" className="h-9 text-[12px] gap-1.5" onClick={checkOut}>
             <LogOut className="h-3.5 w-3.5" /> Check Out
           </Button>
@@ -216,9 +220,17 @@ export default function Home() {
           <StatCard label="Tasks Due Today" value={dueToday} hint={`${tasks.length} open in total`} icon={CheckSquare} tone="warning" />,
           <StatCard
             label="Attendance"
-            value={today?.check_in ? fmtTime(today.check_in) : "Not in"}
+            value={
+              today?.check_in
+                ? fmtTime(today.check_in)
+                : todayOffInfo?.isOffDay
+                ? "Office Off"
+                : "Not in"
+            }
             hint={
-              today?.check_out
+              todayOffInfo?.isOffDay && !today?.check_in
+                ? `${todayOffInfo.holidayName} (Closed)`
+                : today?.check_out
                 ? today.status === "early_leave" || today.status === "early-leave"
                   ? `Early leave (Out ${fmtTime(today.check_out)})`
                   : `Out ${fmtTime(today.check_out)}`
@@ -227,7 +239,15 @@ export default function Home() {
                 : "Check in to start"
             }
             icon={Clock}
-            tone={today?.check_in ? (today.status === "early_leave" || today.status === "early-leave" ? "warning" : "success") : "primary"}
+            tone={
+              today?.check_in
+                ? today.status === "early_leave" || today.status === "early-leave"
+                  ? "warning"
+                  : "success"
+                : todayOffInfo?.isOffDay
+                ? "warning"
+                : "primary"
+            }
           />,
           <StatCard label="Leave Balance" value={leaveLeft} hint="days remaining" icon={CalendarDays} tone="info" />,
           <StatCard

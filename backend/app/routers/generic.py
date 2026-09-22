@@ -212,21 +212,21 @@ async def generic_list(
         team_lead = normalize_role(user.get("role")) == "team_lead"
         is_hr = normalize_role(user.get("role")) == "hr" or "hr" in user.get("roles", [])
 
-        # Employees cannot read projects/clients at all
+        # Employees cannot read blocked tables
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
             raise HTTPException(
-                status_code=403, detail="Forbidden: employees cannot access projects or clients"
+                status_code=403, detail="Forbidden: employees cannot access this resource"
             )
 
-        # Team leads cannot read clients
+        # Team leads cannot read blocked tables
         if table in TEAM_LEAD_BLOCKED_TABLES and team_lead:
             raise HTTPException(
-                status_code=403, detail="Forbidden: team leads cannot access clients"
+                status_code=403, detail="Forbidden: team leads cannot access this resource"
             )
 
-        # HR cannot read clients (unless explicitly granted admin or manager)
+        # HR cannot read blocked tables (unless explicitly granted admin or manager)
         if table in HR_BLOCKED_TABLES and is_hr and not is_manager:
-            raise HTTPException(status_code=403, detail="Forbidden: HR cannot access clients")
+            raise HTTPException(status_code=403, detail="Forbidden: HR cannot access this resource")
 
         # Non-managers (team leads and employees) only see projects they are
         # connected to: lead, creator, project member, or assigned via task_assignees.
@@ -277,6 +277,72 @@ async def generic_list(
             }
             if allowed_set:
                 stmt = stmt.where(model.id.in_(allowed_set))
+            else:
+                stmt = stmt.where(model.id == None)
+        elif table == "clients" and not is_manager:
+            # Non-managers only see clients for projects they deal with
+            uid = user.get("user_id")
+            proj_client_ids = (
+                (
+                    await db.execute(
+                        select(Project.client_id)
+                        .where(
+                            Project.client_id.isnot(None),
+                            or_(Project.lead_id == uid, Project.created_by == uid),
+                        )
+                        .union_all(
+                            select(Project.client_id)
+                            .join(ProjectMember, ProjectMember.project_id == Project.id)
+                            .where(ProjectMember.user_id == uid, Project.client_id.isnot(None))
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assignee_task_ids: list[str] = []
+            try:
+                assignee_task_ids = list(
+                    (
+                        await db.execute(
+                            select(TaskAssignee.task_id).where(TaskAssignee.user_id == uid)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                assignee_task_ids = []
+            task_client_ids: list[str | None] = []
+            if assignee_task_ids:
+                try:
+                    task_proj_ids = list(
+                        (
+                            await db.execute(
+                                select(Task.project_id).where(Task.id.in_(assignee_task_ids))
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    if task_proj_ids:
+                        task_client_ids = list(
+                            (
+                                await db.execute(
+                                    select(Project.client_id).where(
+                                        Project.id.in_([p for p in task_proj_ids if p is not None]),
+                                        Project.client_id.isnot(None),
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                except Exception:
+                    task_client_ids = []
+            allowed_client_set = {c for c in (list(proj_client_ids) + task_client_ids) if c}
+            if allowed_client_set:
+                stmt = stmt.where(model.id.in_(allowed_client_set))
             else:
                 stmt = stmt.where(model.id == None)
         elif table == "task_assignees" and not is_manager:
@@ -521,10 +587,38 @@ async def generic_insert(
                 )
             clean["user_id"] = user.get("user_id")
 
-        # Attendance guard: reject multiple check-ins on the same day
+        # Attendance guard: reject check-in on weekends (Sat/Sun), holidays, and reject duplicates
         if table == "attendance":
             uid = clean.get("user_id") or user.get("user_id")
             wdate = clean.get("work_date")
+            if not wdate and clean.get("check_in"):
+                wdate = str(clean["check_in"])[:10]
+
+            if wdate:
+                # 1. Reject weekends (Saturday = 5, Sunday = 6)
+                try:
+                    d_obj = datetime.strptime(wdate, "%Y-%m-%d").date()
+                    if d_obj.weekday() in (5, 6):
+                        day_name = "Saturday" if d_obj.weekday() == 5 else "Sunday"
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Attendance check-in rejected: {day_name} ({wdate}) is an office off day (Weekend). Check-ins are not permitted on weekends.",
+                        )
+                except ValueError:
+                    pass
+
+                # 2. Reject company holidays
+                hol = (
+                    await db.execute(
+                        select(CompanyHoliday).where(CompanyHoliday.date == wdate)
+                    )
+                ).scalars().first()
+                if hol:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Attendance check-in rejected: {wdate} is an official office holiday ({hol.name}). Check-ins are not permitted on holidays.",
+                    )
+
             if uid and wdate:
                 existing_att = (
                     (
@@ -795,6 +889,30 @@ async def generic_update(
                         raise HTTPException(
                             status_code=400,
                             detail="Check-out has already been recorded for today. Second check-out or modification is not allowed.",
+                        )
+
+                # Reject check-in on weekend or holiday even if updating
+                wd = clean.get("work_date") or getattr(obj, "work_date", None)
+                if wd and ("check_in" in clean or not getattr(obj, "check_in", None)):
+                    try:
+                        d_obj = datetime.strptime(str(wd), "%Y-%m-%d").date()
+                        if d_obj.weekday() in (5, 6):
+                            day_name = "Saturday" if d_obj.weekday() == 5 else "Sunday"
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Attendance rejected: {day_name} ({wd}) is an office off day (Weekend). Check-ins are not permitted on weekends.",
+                            )
+                    except ValueError:
+                        pass
+                    hol = (
+                        await db.execute(
+                            select(CompanyHoliday).where(CompanyHoliday.date == str(wd))
+                        )
+                    ).scalars().first()
+                    if hol:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Attendance rejected: {wd} is an official office holiday ({hol.name}). Check-ins are not permitted on holidays.",
                         )
 
                 # Early leave evaluation when check_out is being recorded
