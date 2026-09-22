@@ -20,16 +20,17 @@ LEGACY_ALIASES: dict[str, str] = {"user": "employee", "moderator": "team_lead"}
 # NOTE: leave_types + company_holidays are READABLE by everyone (needed to apply
 # for leave and show holidays on the calendar) but writes are admin-only via
 # ADMIN_ONLY_WRITE_TABLES below.
-EMPLOYEE_BLOCKED_TABLES = {"clients", "project_members"}
+# `clients` is scoped in generic.py: users only read clients for projects they deal with.
+EMPLOYEE_BLOCKED_TABLES = {"project_members"}
 
 # Tables readable by all authenticated users, but only admin (or HR where permitted) may create/update/delete.
 ADMIN_ONLY_WRITE_TABLES = {"leave_types", "company_holidays", "company_settings"}
 
-# Tables blocked for team_lead (clients are manager/admin only)
-TEAM_LEAD_BLOCKED_TABLES = {"clients"}
+# Tables blocked for team_lead (clients scoped dynamically via generic.py)
+TEAM_LEAD_BLOCKED_TABLES: set[str] = set()
 
-# Tables blocked for HR (clients are strictly for business managers/admins, not HR)
-HR_BLOCKED_TABLES = {"clients"}
+# Tables blocked for HR (clients scoped dynamically via generic.py)
+HR_BLOCKED_TABLES: set[str] = set()
 
 # ---------------------------------------------------------------
 # Page-level permissions (frontend navigation + route gating)

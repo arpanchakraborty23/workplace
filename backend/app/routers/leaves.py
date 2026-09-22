@@ -5,10 +5,11 @@ direct manager_id (team_lead/manager) with admin fallback for top-of-org.
 """
 
 from datetime import datetime
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import and_, select
+from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
@@ -18,6 +19,55 @@ from app.models.hr import LeaveBalance, LeaveRequest, LeaveType
 from app.services.cache import invalidate_table
 
 router = APIRouter(prefix="/api/leaves", tags=["leaves"])
+
+
+# ── List leaves (own or by employee for admin/manager/HR) ───────────
+
+@router.get("")
+async def list_leaves(
+    user_id: Optional[str] = Query(None, description="Filter by employee user_id (admin/manager/HR only)"),
+    limit: int = Query(50, le=200),
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    caller_id = user["user_id"]
+    caller_role = user.get("role", "employee")
+    is_privileged = caller_role in ("admin", "manager", "hr") or user.get("is_admin", False)
+
+    # Employees can only see their own leaves
+    target_id = user_id if (user_id and is_privileged) else caller_id
+
+    stmt = (
+        select(LeaveRequest)
+        .where(LeaveRequest.user_id == target_id)
+        .order_by(desc(LeaveRequest.from_date))
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+
+    # Gather leave type names in one query
+    lt_ids = {r.leave_type_id for r in rows if r.leave_type_id}
+    lt_map: dict = {}
+    if lt_ids:
+        lt_rows = (await db.execute(select(LeaveType).where(LeaveType.id.in_(lt_ids)))).scalars().all()
+        lt_map = {str(lt.id): lt.name for lt in lt_rows}
+
+    return [
+        {
+            "id": str(r.id),
+            "user_id": r.user_id,
+            "leave_type_id": str(r.leave_type_id) if r.leave_type_id else None,
+            "leave_type_name": lt_map.get(str(r.leave_type_id), "WFH") if r.is_wfh else lt_map.get(str(r.leave_type_id), "Leave"),
+            "from_date": r.from_date,
+            "to_date": r.to_date,
+            "reason": r.reason,
+            "status": r.status,
+            "is_wfh": r.is_wfh,
+            "approver_comment": r.approver_comment,
+            "decided_at": r.decided_at,
+        }
+        for r in rows
+    ]
 
 
 class ApplyPayload(BaseModel):
@@ -276,8 +326,18 @@ async def decide_leave(
     )
     boss_id = requester_prof.manager_id if requester_prof else None
     is_admin = user.get("is_admin", False) if isinstance(user, dict) else False
+
+    # ── Self-approval guard — nobody can approve/reject their own request ──
+    if uid == req.user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot approve or reject your own leave request",
+        )
+
+    # ── Authorisation: direct manager OR any admin (but NOT the requester) ──
     if uid != boss_id and not is_admin:
         raise HTTPException(status_code=403, detail="Not authorised to decide this request")
+
 
     # Save previous status before overwriting
     prev_status = req.status

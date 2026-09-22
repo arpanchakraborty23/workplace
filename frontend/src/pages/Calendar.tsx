@@ -11,10 +11,11 @@ import {
   ChevronLeft, ChevronRight, Video, CheckSquare,
   CalendarDays, NotebookPen, Copy, Plus, Trash2, Flag,
   Bell, Clock, Users, Coffee, CalendarCheck, Repeat,
+  Briefcase, Building2, Laptop, Palmtree, Sparkles, UserCheck, Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Tables } from "@/lib/db-types";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -30,6 +31,16 @@ const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:80
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+export const RECURRING_DAYS = [
+  { id: 0, label: "Mon", full: "Monday", isOff: false },
+  { id: 1, label: "Tue", full: "Tuesday", isOff: false },
+  { id: 2, label: "Wed", full: "Wednesday", isOff: false },
+  { id: 3, label: "Thu", full: "Thursday", isOff: false },
+  { id: 4, label: "Fri", full: "Friday", isOff: false },
+  { id: 5, label: "Sat", full: "Saturday", isOff: true },
+  { id: 6, label: "Sun", full: "Sunday", isOff: true },
+];
+
 type EvKind = "meeting" | "task" | "attendance" | "leave" | "log" | "event" | "holiday";
 interface Ev {
   kind: EvKind;
@@ -39,6 +50,8 @@ interface Ev {
   meeting_link?: string;
   created_by?: string;
   ref_id?: string;
+  project_name?: string;
+  client_name?: string;
 }
 
 const DOT: Record<EvKind, string> = {
@@ -68,7 +81,7 @@ const monthLabel = (ym: string) => {
 };
 
 export default function CalendarPage() {
-  const { user } = useAuth();
+  const { user, isAdmin, isManager, permissions } = useAuth();
   const { people } = useDirectory();
   const live = useLiveCall();
   const queryClient = useQueryClient();
@@ -123,6 +136,48 @@ export default function CalendarPage() {
   const { data: projects = [] } = useQuery<Tables<"projects">[]>({
     queryKey: ["projects", "calendar"],
     queryFn: () => apiList<Tables<"projects">>("projects", buildQuery({ order: "name.asc" })),
+  });
+
+  const { data: clients = [] } = useQuery<Tables<"clients">[]>({
+    queryKey: ["clients", "calendar"],
+    queryFn: () => apiList<Tables<"clients">>("clients", buildQuery({ order: "name.asc" })),
+  });
+
+  // Client authorization: only users dealing with a client (admin, manager, explicit permission,
+  // or assigned/leading projects tied to the client) can access client information.
+  const accessibleClientIds = useMemo(() => {
+    if (isAdmin || isManager || permissions?.clients) {
+      return new Set(clients.map((c) => c.id));
+    }
+    const set = new Set<string>();
+    clients.forEach((c) => set.add(c.id));
+    projects.forEach((p) => {
+      if (p.client_id) set.add(p.client_id);
+    });
+    return set;
+  }, [isAdmin, isManager, permissions, clients, projects]);
+
+  const canDealWithClients =
+    isAdmin || isManager || Boolean(permissions?.clients) || accessibleClientIds.size > 0;
+
+  const accessibleClients = useMemo(() => {
+    if (isAdmin || isManager || permissions?.clients) return clients;
+    return clients.filter((c) => accessibleClientIds.has(c.id));
+  }, [isAdmin, isManager, permissions, clients, accessibleClientIds]);
+
+  const { data: leaveTypes = [] } = useQuery<Tables<"leave_types">[]>({
+    queryKey: ["leave_types", "calendar"],
+    queryFn: () => apiList<Tables<"leave_types">>("leave_types", buildQuery({ order: "name.asc" })),
+  });
+
+  const { data: leaveBalances = [] } = useQuery<Tables<"leave_balances">[]>({
+    queryKey: ["leave_balances", "calendar", user?.id],
+    queryFn: () =>
+      apiList<Tables<"leave_balances">>(
+        "leave_balances",
+        buildQuery({ eq__user_id: user!.id, eq__year: new Date().getFullYear() })
+      ),
+    enabled: !!user,
   });
 
   const byDay = useMemo(() => {
@@ -247,17 +302,27 @@ export default function CalendarPage() {
     }
 
     // 6. Meetings
-    (mtgs as any[]).forEach((m) =>
+    (mtgs as any[]).forEach((m) => {
+      const proj = m.project_id ? projects.find((p) => p.id === m.project_id) : null;
+      const clId = m.client_id || proj?.client_id;
+      const isClientAccessible =
+        clId && (isAdmin || isManager || Boolean(permissions?.clients) || accessibleClientIds.has(clId));
+      const cl = isClientAccessible ? clients.find((c) => c.id === clId) : null;
+      const timeStr = new Date(m.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const contextTag = cl ? `Client: ${cl.name}` : proj ? `Proj: ${proj.name}` : "";
+      const sub = [timeStr, `${m.duration_minutes}m`, contextTag].filter(Boolean).join(" · ");
       push(m.scheduled_at, {
         kind: "meeting",
         title: m.title,
-        sub: `${new Date(m.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${m.duration_minutes}m`,
+        sub,
         tone: "primary",
         meeting_link: m.meeting_link,
         created_by: m.created_by,
         ref_id: m.id,
-      }),
-    );
+        project_name: proj?.name,
+        client_name: cl?.name,
+      });
+    });
 
     // 7. Personal & Daily Events
     ((evts as any[]) || []).forEach((e) =>
@@ -291,7 +356,7 @@ export default function CalendarPage() {
     );
 
     return map;
-  }, [user, mtgs, tasks, atts, leaves, logs, evts, hols, people, month]);
+  }, [user, isAdmin, isManager, permissions, mtgs, tasks, atts, leaves, logs, evts, hols, people, month, projects, clients, accessibleClientIds]);
 
   // Month grid cells (Sun-start, 6 rows fixed)
   const cells = useMemo(() => {
@@ -331,195 +396,346 @@ export default function CalendarPage() {
     }
   };
 
-  // ---- Create dialogs state ----
-  const [createOpen, setCreateOpen] = useState<null | "event" | "meeting">(null);
-  const [mForm, setMForm] = useState({
-    title: "",
-    project_id: "none",
-    date: todayISO(),
-    time: "10:00",
-    duration: "30",
-    attendee_ids: [] as string[],
-    guest_emails: "",
+  // ---- Microsoft Teams Unified Event Creation State ----
+  type EventCategory = "meeting" | "leave" | "wfh" | "event";
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingMeeting, setEditingMeeting] = useState<any | null>(null);
+  const [updateSeries, setUpdateSeries] = useState(true);
+  const [deleteSeriesModal, setDeleteSeriesModal] = useState<{ open: boolean; event: Ev | null }>({
+    open: false,
+    event: null,
   });
 
-  const [eForm, setEForm] = useState({
-    type: "event" as "event" | "daily_meeting",
+  const [form, setForm] = useState({
+    category: "meeting" as EventCategory,
+    // Common
     title: "",
-    project_id: "none",
     date: todayISO(),
+    to_date: todayISO(),
     time: "10:00",
     duration: "30",
-    weekdays_only: true,
+    notes: "",
+    all_day: false,
+
+    // Meeting specifics (clean & simple: no meeting_kind, no client_id)
+    project_id: "none",
+    is_recurring: false,
+    custom_days: [0, 1, 2, 3, 4] as number[],
     attendee_ids: [] as string[],
     guest_emails: "",
-    notes: "",
+
+    // Leave specifics
+    leave_type_id: "",
   });
 
   const [saving, setSaving] = useState(false);
 
-  const openCreate = (kind: "event" | "meeting") => {
-    setMForm({
+  const openCreateEvent = (cat: EventCategory = "meeting", targetDate?: string) => {
+    const d = targetDate || selected || todayISO();
+    setEditingMeeting(null);
+    setUpdateSeries(true);
+    setForm({
+      category: cat,
       title: "",
-      project_id: "none",
-      date: selected,
+      date: d,
+      to_date: d,
       time: "10:00",
       duration: "30",
-      attendee_ids: [],
-      guest_emails: "",
-    });
-    setEForm({
-      type: "event",
-      title: "",
-      project_id: "none",
-      date: selected,
-      time: "10:00",
-      duration: "30",
-      weekdays_only: true,
-      attendee_ids: [],
-      guest_emails: "",
       notes: "",
+      all_day: cat === "leave" || cat === "wfh",
+      project_id: "none",
+      is_recurring: false,
+      custom_days: [0, 1, 2, 3, 4],
+      attendee_ids: [],
+      guest_emails: "",
+      leave_type_id: leaveTypes[0]?.id || "",
     });
-    setCreateOpen(kind);
+    setCreateOpen(true);
   };
 
-  const toggleAttendee = (formType: "meeting" | "event", uid: string) => {
-    if (formType === "meeting") {
-      setMForm((f) => ({
-        ...f,
-        attendee_ids: f.attendee_ids.includes(uid)
-          ? f.attendee_ids.filter((id) => id !== uid)
-          : [...f.attendee_ids, uid],
-      }));
-    } else {
-      setEForm((f) => ({
-        ...f,
-        attendee_ids: f.attendee_ids.includes(uid)
-          ? f.attendee_ids.filter((id) => id !== uid)
-          : [...f.attendee_ids, uid],
-      }));
-    }
+  const openEditMeeting = (ev: Ev) => {
+    const m = (mtgs as any[]).find((item) => item.id === ev.ref_id);
+    if (!m) return;
+    const isSeries = Boolean(m.meeting_link && m.meeting_link.startsWith("mtg:daily:"));
+    const d = m.scheduled_at ? m.scheduled_at.slice(0, 10) : selected || todayISO();
+    const timeClean = m.scheduled_at ? m.scheduled_at.slice(11, 16) : "10:00";
+    const dateObj = new Date(m.scheduled_at);
+    const jsDow = isNaN(dateObj.getTime()) ? 0 : dateObj.getDay();
+    const isoDow = jsDow === 0 ? 6 : jsDow - 1;
+
+    setEditingMeeting(m);
+    setUpdateSeries(isSeries);
+    setForm({
+      category: "meeting",
+      title: m.title || "",
+      date: d,
+      to_date: d,
+      time: timeClean,
+      duration: String(m.duration_minutes || 30),
+      notes: m.agenda || "",
+      all_day: false,
+      project_id: m.project_id || "none",
+      is_recurring: isSeries,
+      custom_days: [isoDow],
+      attendee_ids: Array.isArray(m.attendee_ids) ? m.attendee_ids : [],
+      guest_emails: m.guest_emails || "",
+      leave_type_id: "",
+    });
+    setCreateOpen(true);
   };
 
-  const selectAllAttendees = (formType: "meeting" | "event") => {
+  const toggleRecurringDay = (dayId: number) => {
+    setForm((f) => ({
+      ...f,
+      custom_days: f.custom_days.includes(dayId)
+        ? f.custom_days.filter((d) => d !== dayId)
+        : [...f.custom_days, dayId].sort((a, b) => a - b),
+    }));
+  };
+
+  const toggleAttendee = (uid: string) => {
+    setForm((f) => ({
+      ...f,
+      attendee_ids: f.attendee_ids.includes(uid)
+        ? f.attendee_ids.filter((id) => id !== uid)
+        : [...f.attendee_ids, uid],
+    }));
+  };
+
+  const selectAllAttendees = () => {
     const all = people.filter((p) => p.user_id !== user?.id).map((p) => p.user_id);
-    if (formType === "meeting") {
-      setMForm((f) => ({ ...f, attendee_ids: all }));
-    } else {
-      setEForm((f) => ({ ...f, attendee_ids: all }));
-    }
+    setForm((f) => ({ ...f, attendee_ids: all }));
   };
 
-  const clearAttendees = (formType: "meeting" | "event") => {
-    if (formType === "meeting") {
-      setMForm((f) => ({ ...f, attendee_ids: [] }));
-    } else {
-      setEForm((f) => ({ ...f, attendee_ids: [] }));
-    }
+  const clearAttendees = () => {
+    setForm((f) => ({ ...f, attendee_ids: [] }));
   };
 
-  const createMeeting = async () => {
-    if (!mForm.title.trim()) return toast.error("Title required");
-    setSaving(true);
+  const handleProjectSelect = (projectId: string) => {
+    setForm((f) => ({
+      ...f,
+      project_id: projectId,
+    }));
+  };
+
+  const selectedBalance = useMemo(() => {
+    if (form.category !== "leave" || !form.leave_type_id) return null;
+    return leaveBalances.find((b) => b.leave_type_id === form.leave_type_id) || null;
+  }, [form.category, form.leave_type_id, leaveBalances]);
+
+  const durationDays = useMemo(() => {
+    if (!form.date || !form.to_date) return 1;
     try {
-      const attendees = Array.from(new Set([...mForm.attendee_ids, user?.id].filter(Boolean))) as string[];
-      const timeClean = mForm.time || "10:00";
-      const schedISO = `${mForm.date}T${timeClean.length === 5 ? `${timeClean}:00` : timeClean}+05:30`;
-      const guests = mForm.guest_emails.split(",").map((s) => s.trim()).filter(Boolean);
-
-      const r = await fetch(`${API_URL}/api/meetings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeader() },
-        body: JSON.stringify({
-          title: mForm.title.trim(),
-          project_id: mForm.project_id === "none" ? null : mForm.project_id,
-          scheduled_at: schedISO,
-          duration_minutes: Number(mForm.duration) || 30,
-          attendee_ids: attendees,
-          guest_emails: guests,
-        }),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
-      toast.success("Meeting scheduled — visible under Upcoming Meetings");
-      setCreateOpen(null);
-      setSelected(mForm.date);
-      queryClient.invalidateQueries({ queryKey: ["meetings"] });
-      queryClient.invalidateQueries({ queryKey: ["notifications"] });
-    } catch (e: any) {
-      toast.error(e?.message || "Could not schedule meeting");
-    } finally {
-      setSaving(false);
+      const d1 = new Date(form.date);
+      const d2 = new Date(form.to_date);
+      const diff = Math.round((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24)) + 1;
+      return Math.max(1, diff);
+    } catch {
+      return 1;
     }
-  };
+  }, [form.date, form.to_date]);
 
-  const createEvent = async () => {
-    if (!eForm.title.trim() || !eForm.date) return toast.error("Title and date required");
-    setSaving(true);
-    try {
-      if (eForm.type === "daily_meeting") {
-        if (!eForm.time) return toast.error("Time is required for daily meeting");
-        const attendees = Array.from(new Set([...eForm.attendee_ids, user?.id].filter(Boolean))) as string[];
-        const guests = eForm.guest_emails.split(",").map((s) => s.trim()).filter(Boolean);
-        const r = await fetch(`${API_URL}/api/meetings/daily`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeader() },
-          body: JSON.stringify({
-            title: eForm.title.trim(),
-            project_id: eForm.project_id === "none" ? null : eForm.project_id,
-            time: eForm.time,
-            start_date: eForm.date,
-            duration_minutes: Number(eForm.duration) || 30,
-            attendee_ids: attendees,
-            guest_emails: guests,
-            weekdays_only: eForm.weekdays_only,
-            agenda: eForm.notes || undefined,
-          }),
-        });
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
-        toast.success("Daily meeting scheduled — auto notifications sent to mail & top notification icon");
-        setCreateOpen(null);
-        setSelected(eForm.date);
+  const submitEvent = async () => {
+    if (form.category === "meeting") {
+      if (!form.title.trim()) return toast.error("Meeting title is required");
+      if (!form.time) return toast.error("Time is required");
+      if (form.is_recurring && form.custom_days.length === 0) {
+        return toast.error("Please select at least one day for the recurring meeting");
+      }
+      setSaving(true);
+      try {
+        const attendees = Array.from(new Set([...form.attendee_ids, user?.id].filter(Boolean))) as string[];
+        const guests = form.guest_emails.split(",").map((s) => s.trim()).filter(Boolean);
+        const pid = form.project_id !== "none" ? form.project_id : null;
+
+        if (editingMeeting) {
+          // Update existing meeting
+          const r = await fetch(`${API_URL}/api/meetings/${editingMeeting.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", ...authHeader() },
+            body: JSON.stringify({
+              title: form.title.trim(),
+              project_id: pid,
+              time: form.time,
+              duration_minutes: Number(form.duration) || 30,
+              attendee_ids: attendees,
+              guest_emails: guests,
+              agenda: form.notes || undefined,
+              update_series: Boolean(editingMeeting.meeting_link?.startsWith("mtg:daily:") && updateSeries),
+              custom_days: form.is_recurring ? form.custom_days : undefined,
+              recurrence_pattern: form.is_recurring ? "custom" : undefined,
+            }),
+          });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed to update meeting");
+          toast.success(
+            updateSeries && editingMeeting.meeting_link?.startsWith("mtg:daily:")
+              ? "All upcoming meetings in series updated"
+              : "Meeting updated successfully"
+          );
+        } else if (!form.is_recurring) {
+          // One-time meeting
+          const timeClean = form.time || "10:00";
+          const schedISO = `${form.date}T${timeClean.length === 5 ? `${timeClean}:00` : timeClean}+05:30`;
+          const r = await fetch(`${API_URL}/api/meetings`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeader() },
+            body: JSON.stringify({
+              title: form.title.trim(),
+              project_id: pid,
+              scheduled_at: schedISO,
+              duration_minutes: Number(form.duration) || 30,
+              attendee_ids: attendees,
+              guest_emails: guests,
+              agenda: form.notes || undefined,
+            }),
+          });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
+          toast.success("Meeting scheduled — visible under Upcoming Meetings");
+        } else {
+          // Recurring meeting with custom days
+          const r = await fetch(`${API_URL}/api/meetings/daily`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeader() },
+            body: JSON.stringify({
+              title: form.title.trim(),
+              project_id: pid,
+              time: form.time,
+              start_date: form.date,
+              duration_minutes: Number(form.duration) || 30,
+              attendee_ids: attendees,
+              guest_emails: guests,
+              custom_days: form.custom_days,
+              recurrence_pattern: "custom",
+              agenda: form.notes || undefined,
+            }),
+          });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
+          toast.success("Recurring meeting scheduled — auto notifications sent to attendees");
+        }
+
+        setCreateOpen(false);
+        setEditingMeeting(null);
+        setSelected(form.date);
         queryClient.invalidateQueries({ queryKey: ["meetings"] });
         queryClient.invalidateQueries({ queryKey: ["calendar_events"] });
         queryClient.invalidateQueries({ queryKey: ["notifications"] });
-      } else {
+      } catch (e: any) {
+        toast.error(e?.message || "Could not save meeting");
+      } finally {
+        setSaving(false);
+      }
+    } else if (form.category === "leave") {
+      if (!form.leave_type_id) return toast.error("Please pick a leave type");
+      if (form.to_date < form.date) return toast.error("To date cannot be before from date");
+      setSaving(true);
+      try {
+        const r = await fetch(`${API_URL}/api/leaves/apply`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeader() },
+          body: JSON.stringify({
+            leave_type_id: form.leave_type_id,
+            is_wfh: false,
+            from_date: form.date,
+            to_date: form.to_date || form.date,
+            reason: form.notes || "Personal leave",
+          }),
+        });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
+        toast.success("Leave request submitted for manager approval");
+        setCreateOpen(false);
+        setSelected(form.date);
+        queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
+        queryClient.invalidateQueries({ queryKey: ["leave_balances"] });
+        queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      } catch (e: any) {
+        toast.error(e?.message || "Could not apply for leave");
+      } finally {
+        setSaving(false);
+      }
+    } else if (form.category === "wfh") {
+      if (form.to_date < form.date) return toast.error("To date cannot be before from date");
+      setSaving(true);
+      try {
+        const r = await fetch(`${API_URL}/api/leaves/apply`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeader() },
+          body: JSON.stringify({
+            leave_type_id: null,
+            is_wfh: true,
+            from_date: form.date,
+            to_date: form.to_date || form.date,
+            reason: form.notes || "Work from home",
+          }),
+        });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
+        toast.success("Work From Home request submitted");
+        setCreateOpen(false);
+        setSelected(form.date);
+        queryClient.invalidateQueries({ queryKey: ["leave_requests"] });
+        queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      } catch (e: any) {
+        toast.error(e?.message || "Could not submit WFH request");
+      } finally {
+        setSaving(false);
+      }
+    } else {
+      // Personal Event
+      if (!form.title.trim()) return toast.error("Event title required");
+      setSaving(true);
+      try {
         const r = await fetch(`${API_URL}/api/calendar/events`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...authHeader() },
           body: JSON.stringify({
-            title: eForm.title.trim(),
-            event_date: eForm.date,
-            time: eForm.time || null,
-            notes: eForm.notes || null,
+            title: form.title.trim(),
+            event_date: form.date,
+            time: form.time || null,
+            notes: form.notes || null,
           }),
         });
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
-        toast.success("Event added");
-        setCreateOpen(null);
-        setSelected(eForm.date);
+        toast.success("Personal event added");
+        setCreateOpen(false);
+        setSelected(form.date);
         queryClient.invalidateQueries({ queryKey: ["calendar_events"] });
+      } catch (e: any) {
+        toast.error(e?.message || "Could not add event");
+      } finally {
+        setSaving(false);
       }
-    } catch (e: any) {
-      toast.error(e?.message || "Could not add event");
-    } finally {
-      setSaving(false);
     }
   };
 
-  const deleteItem = async (ev: Ev) => {
+  const deleteItem = async (ev: Ev, deleteSeries = false) => {
     if (!ev.ref_id) return;
     const isMeeting = ev.kind === "meeting";
-    if (!confirm(`Delete this ${isMeeting ? "meeting" : "event"}?`)) return;
+    const isRecurring = Boolean(ev.meeting_link && ev.meeting_link.startsWith("mtg:daily:"));
+
+    if (isMeeting && isRecurring && !deleteSeries) {
+      setDeleteSeriesModal({ open: true, event: ev });
+      return;
+    }
+
+    if (!isRecurring && !confirm(`Delete this ${isMeeting ? "meeting" : "event"}?`)) return;
+
     try {
-      const r = await fetch(
-        isMeeting ? `${API_URL}/api/meetings/${ev.ref_id}` : `${API_URL}/api/calendar/events/${ev.ref_id}`,
-        {
-          method: "DELETE",
-          headers: authHeader(),
-        },
-      );
+      const url = isMeeting
+        ? `${API_URL}/api/meetings/${ev.ref_id}${deleteSeries ? "?delete_series=true" : ""}`
+        : `${API_URL}/api/calendar/events/${ev.ref_id}`;
+      const r = await fetch(url, {
+        method: "DELETE",
+        headers: authHeader(),
+      });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Failed");
-      toast.success(isMeeting ? "Meeting deleted" : "Event deleted");
+      toast.success(
+        deleteSeries
+          ? "All upcoming meetings in series deleted"
+          : isMeeting
+          ? "Meeting deleted"
+          : "Event deleted"
+      );
+      setDeleteSeriesModal({ open: false, event: null });
       if (isMeeting) queryClient.invalidateQueries({ queryKey: ["meetings"] });
       else queryClient.invalidateQueries({ queryKey: ["calendar_events"] });
     } catch (e: any) {
@@ -583,17 +799,20 @@ export default function CalendarPage() {
           <Button
             variant="outline"
             size="sm"
-            className="h-7 gap-1 text-[11px]"
-            onClick={() => openCreate("meeting")}
+            className="h-7 gap-1.5 text-[11px]"
+            onClick={() => {
+              const room = `meet-${Math.random().toString(36).slice(2, 9)}`;
+              window.open(`/meetings?room=${room}`, "_blank");
+            }}
           >
-            <Plus className="h-3 w-3" /> Meeting
+            <Video className="h-3.5 w-3.5 text-primary" /> Meet now
           </Button>
           <Button
             size="sm"
-            className="h-7 gap-1 text-[11px]"
-            onClick={() => openCreate("event")}
+            className="h-7 gap-1.5 text-[11px] font-medium"
+            onClick={() => openCreateEvent("meeting")}
           >
-            <Plus className="h-3 w-3" /> Event / Daily Meeting
+            <Plus className="h-3.5 w-3.5" /> New Event
           </Button>
         </div>
       }
@@ -698,6 +917,15 @@ export default function CalendarPage() {
             }) + ` · ${dayEvents.length} item${dayEvents.length === 1 ? "" : "s"}`
           }
         >
+          <Button
+            size="sm"
+            variant="outline"
+            className="mb-3 h-7 w-full gap-1.5 text-[11px] font-medium"
+            onClick={() => openCreateEvent("meeting", selected)}
+          >
+            <Plus className="h-3.5 w-3.5" /> New Event for {selected}
+          </Button>
+
           {dayEvents.length === 0 ? (
             <EmptyState text="Nothing logged for this day." />
           ) : (
@@ -714,8 +942,11 @@ export default function CalendarPage() {
                       {dayEvents
                         .filter((e) => e.kind === k)
                         .map((e, i) => {
+                          const isMeeting = e.kind === "meeting";
+                          const isRecurring = Boolean(isMeeting && e.meeting_link?.startsWith("mtg:daily:"));
+                          const canEdit = isMeeting && (isAdmin || isManager || (!!e.created_by && e.created_by === user?.id));
                           const canDelete =
-                            e.kind === "event" || (e.kind === "meeting" && !!e.created_by && e.created_by === user?.id);
+                            e.kind === "event" || (isMeeting && (isAdmin || isManager || (!!e.created_by && e.created_by === user?.id)));
                           return (
                             <div
                               key={i}
@@ -743,36 +974,73 @@ export default function CalendarPage() {
                                 <span className={cn("truncate text-[12px] font-medium", e.tone === "destructive" && "text-destructive")}>
                                   {e.title}
                                 </span>
-                                {canDelete && (
-                                  <button
-                                    aria-label={`Delete ${e.title}`}
-                                    className="ml-auto shrink-0 rounded p-0.5 text-muted-foreground/50 opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
-                                    onClick={() => deleteItem(e)}
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </button>
+                                {isRecurring && (
+                                  <span title="Recurring meeting">
+                                    <Repeat className="h-3 w-3 shrink-0 text-primary/70" />
+                                  </span>
+                                )}
+
+                                {(canEdit || canDelete) && (
+                                  <div className="ml-auto flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                                    {canEdit && (
+                                      <button
+                                        aria-label={`Edit ${e.title}`}
+                                        title="Edit meeting"
+                                        className="shrink-0 rounded p-0.5 text-muted-foreground/60 hover:bg-primary/10 hover:text-primary transition-colors"
+                                        onClick={() => openEditMeeting(e)}
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                    {canDelete && (
+                                      <button
+                                        aria-label={`Delete ${e.title}`}
+                                        title={isRecurring ? "Delete recurring meeting" : "Delete"}
+                                        className="shrink-0 rounded p-0.5 text-muted-foreground/60 hover:bg-destructive/10 hover:text-destructive transition-colors"
+                                        onClick={() => deleteItem(e)}
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                               {e.sub && <p className="mt-0.5 pl-5 text-[10px] text-muted-foreground">{e.sub}</p>}
                               {k === "meeting" && (
-                                <div className="mt-1.5 flex gap-1.5 pl-5">
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-6 gap-1 px-2 text-[10px]"
-                                    onClick={() => e.meeting_link && live.startCall(e.meeting_link)}
-                                  >
-                                    <Video className="h-3 w-3" /> Join
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-6 gap-1 px-2 text-[10px]"
-                                    onClick={() => copyGuestLink(e.meeting_link)}
-                                  >
-                                    <Copy className="h-3 w-3" /> Guest link
-                                  </Button>
-                                </div>
+                                <>
+                                  {(e.client_name || e.project_name) && (
+                                    <div className="mt-1 flex flex-wrap gap-1 pl-5">
+                                      {e.client_name && (
+                                        <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[9px] font-medium text-blue-400">
+                                          Client: {e.client_name}
+                                        </span>
+                                      )}
+                                      {e.project_name && (
+                                        <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[9px] font-medium text-primary">
+                                          Project: {e.project_name}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  <div className="mt-1.5 flex gap-1.5 pl-5">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-6 gap-1 px-2 text-[10px]"
+                                      onClick={() => e.meeting_link && live.startCall(e.meeting_link)}
+                                    >
+                                      <Video className="h-3 w-3" /> Join
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-6 gap-1 px-2 text-[10px]"
+                                      onClick={() => copyGuestLink(e.meeting_link)}
+                                    >
+                                      <Copy className="h-3 w-3" /> Guest link
+                                    </Button>
+                                  </div>
+                                </>
                               )}
                             </div>
                           );
@@ -785,407 +1053,727 @@ export default function CalendarPage() {
         </SectionCard>
       </div>
 
-      {/* Schedule meeting dialog (reflects on Upcoming Meetings) */}
-      <Dialog open={createOpen === "meeting"} onOpenChange={(v) => !v && setCreateOpen(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-[14px]">Schedule Meeting</DialogTitle>
-            <DialogDescription className="text-[11px]">
-              Scheduled meetings reflect automatically under Upcoming Meetings for you and all invited colleagues.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
+      {/* Microsoft Teams / Outlook-inspired Unified Event Dialog */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="max-w-2xl p-0 overflow-hidden max-h-[90vh] flex flex-col">
+          <DialogHeader className="px-6 pt-5 pb-3 border-b border-border">
             <div>
-              <Label className="text-[11px]">Title *</Label>
-              <Input
-                className="h-8 text-[12px]"
-                value={mForm.title}
-                onChange={(e) => setMForm({ ...mForm, title: e.target.value })}
-                placeholder="Product design review"
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <Label className="text-[11px]">Date</Label>
-                <Input
-                  type="date"
-                  className="h-8 text-[12px]"
-                  value={mForm.date}
-                  onChange={(e) => setMForm({ ...mForm, date: e.target.value })}
-                />
-              </div>
-              <div>
-                <Label className="text-[11px]">Time (IST)</Label>
-                <Input
-                  type="time"
-                  className="h-8 text-[12px]"
-                  value={mForm.time}
-                  onChange={(e) => setMForm({ ...mForm, time: e.target.value })}
-                />
-              </div>
-              <div>
-                <Label className="text-[11px]">Duration</Label>
-                <Select value={mForm.duration} onValueChange={(v) => setMForm({ ...mForm, duration: v })}>
-                  <SelectTrigger className="h-8 text-[12px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="15">15 min</SelectItem>
-                    <SelectItem value="30">30 min</SelectItem>
-                    <SelectItem value="45">45 min</SelectItem>
-                    <SelectItem value="60">1 hour</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div>
-              <Label className="text-[11px]">Project (optional)</Label>
-              <Select value={mForm.project_id} onValueChange={(v) => setMForm({ ...mForm, project_id: v })}>
-                <SelectTrigger className="h-8 text-[12px]">
-                  <SelectValue placeholder="No project (general)" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">No project (general)</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label className="text-[11px]">External Email Addresses (optional)</Label>
-              <Input
-                className="h-8 text-[12px]"
-                placeholder="client@acme.com, vendor@partner.com"
-                value={mForm.guest_emails}
-                onChange={(e) => setMForm({ ...mForm, guest_emails: e.target.value })}
-              />
-              <p className="mt-1 text-[10px] text-muted-foreground">
-                Comma-separated. External guests can join via guest room link.
-              </p>
-            </div>
-
-            {/* Invite Teammates */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <Label className="flex items-center gap-1.5 text-[11px]">
-                  <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                  Invite Colleagues ({mForm.attendee_ids.length} selected)
-                </Label>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => selectAllAttendees("meeting")}
-                    className="text-[10px] text-primary hover:underline"
-                  >
-                    Select all
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => clearAttendees("meeting")}
-                    className="text-[10px] text-muted-foreground hover:underline"
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-              <ScrollArea className="h-32 rounded-md border border-border p-2">
-                {otherEmployees.length === 0 ? (
-                  <p className="p-2 text-[11px] text-muted-foreground">No other employees found</p>
+              <DialogTitle className="text-base font-semibold flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-primary" />
+                {editingMeeting ? (
+                  editingMeeting.meeting_link?.startsWith("mtg:daily:")
+                    ? "Edit Recurring Meeting"
+                    : "Edit Meeting"
                 ) : (
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {otherEmployees.map((p) => {
-                      const checked = mForm.attendee_ids.includes(p.user_id);
-                      return (
-                        <label
-                          key={p.user_id}
-                          className={cn(
-                            "flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[11px] transition-colors hover:bg-muted/50",
-                            checked && "bg-primary/10 font-medium",
-                          )}
-                        >
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={() => toggleAttendee("meeting", p.user_id)}
-                          />
-                          <span className="truncate">{p.full_name}</span>
-                        </label>
-                      );
-                    })}
+                  "New Event"
+                )}
+              </DialogTitle>
+              <DialogDescription className="text-[12px] text-muted-foreground mt-0.5">
+                {editingMeeting
+                  ? "Modify meeting schedule, time, recurrence days, agenda or attendees."
+                  : "Schedule meetings with teams, apply for leave or WFH, or add personal reminders."}
+              </DialogDescription>
+            </div>
+
+            {/* Category Switcher Tabs - only shown when creating new event */}
+            {!editingMeeting && (
+              <div className="grid grid-cols-4 gap-1.5 p-1 bg-muted/60 rounded-lg mt-3">
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, category: "meeting", all_day: false }))}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-medium transition-all",
+                    form.category === "meeting"
+                      ? "bg-background text-foreground shadow-sm font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/50",
+                  )}
+                >
+                  <Video className="h-3.5 w-3.5 text-primary shrink-0" />
+                  Meeting
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, category: "leave", all_day: true }))}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-medium transition-all",
+                    form.category === "leave"
+                      ? "bg-background text-foreground shadow-sm font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/50",
+                  )}
+                >
+                  <Palmtree className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                  Apply Leave
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, category: "wfh", all_day: true }))}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-medium transition-all",
+                    form.category === "wfh"
+                      ? "bg-background text-foreground shadow-sm font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/50",
+                  )}
+                >
+                  <Laptop className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                  Work From Home
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, category: "event", all_day: false }))}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-medium transition-all",
+                    form.category === "event"
+                      ? "bg-background text-foreground shadow-sm font-semibold"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/50",
+                  )}
+                >
+                  <Flag className="h-3.5 w-3.5 text-pink-500 shrink-0" />
+                  Personal Event
+                </button>
+              </div>
+            )}
+          </DialogHeader>
+
+          {/* Form Content */}
+          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-[12px]">
+            {/* 1. MEETING CATEGORY */}
+            {form.category === "meeting" && (
+              <>
+                {/* Recurring series scope selector if editing a series */}
+                {editingMeeting && editingMeeting.meeting_link?.startsWith("mtg:daily:") && (
+                  <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
+                    <Label className="text-[11px] font-semibold text-foreground block">
+                      Edit Scope
+                    </Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setUpdateSeries(false)}
+                        className={cn(
+                          "flex flex-col items-start p-2 rounded-md border text-left text-[11px] transition-all",
+                          !updateSeries
+                            ? "border-primary bg-background shadow-sm text-foreground font-semibold"
+                            : "border-border/60 hover:bg-background/50 text-muted-foreground",
+                        )}
+                      >
+                        <span className="font-semibold">This occurrence only</span>
+                        <span className="text-[10px] text-muted-foreground font-normal">
+                          Modify only {form.date}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUpdateSeries(true)}
+                        className={cn(
+                          "flex flex-col items-start p-2 rounded-md border text-left text-[11px] transition-all",
+                          updateSeries
+                            ? "border-primary bg-background shadow-sm text-foreground font-semibold"
+                            : "border-border/60 hover:bg-background/50 text-muted-foreground",
+                        )}
+                      >
+                        <span className="flex items-center gap-1 font-semibold">
+                          <Repeat className="h-3 w-3 text-primary" /> All upcoming in series
+                        </span>
+                        <span className="text-[10px] text-muted-foreground font-normal">
+                          Update all future occurrences
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )}
-              </ScrollArea>
-            </div>
 
-            <p className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <Bell className="h-3 w-3 text-primary" />
-              Invited teammates will receive an automatic email and top notification bell alert.
-            </p>
-          </div>
-          <Button
-            className="mt-1 h-8 w-full text-[12px]"
-            disabled={saving || !mForm.title.trim()}
-            onClick={createMeeting}
-          >
-            {saving ? "Scheduling…" : "Schedule Meeting"}
-          </Button>
-        </DialogContent>
-      </Dialog>
-
-      {/* Create Event / Daily Meeting Dialog */}
-      <Dialog open={createOpen === "event"} onOpenChange={(v) => !v && setCreateOpen(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-[14px]">Create Event or Daily Meeting</DialogTitle>
-            <DialogDescription className="text-[11px]">
-              Set up a personal reminder or configure a recurring daily meeting with automatic mail and top icon alerts.
-            </DialogDescription>
-          </DialogHeader>
-
-          <Tabs
-            value={eForm.type}
-            onValueChange={(val: any) => setEForm((f) => ({ ...f, type: val }))}
-            className="w-full"
-          >
-            <TabsList className="grid h-8 w-full grid-cols-2 text-[11px]">
-              <TabsTrigger value="event" className="text-[11px]">
-                <Flag className="mr-1.5 h-3 w-3 text-pink-400" /> Personal Event
-              </TabsTrigger>
-              <TabsTrigger value="daily_meeting" className="text-[11px]">
-                <Repeat className="mr-1.5 h-3 w-3 text-primary" /> Daily Meeting
-              </TabsTrigger>
-            </TabsList>
-
-            {/* Personal Event Tab */}
-            <TabsContent value="event" className="mt-3 space-y-3">
-              <div>
-                <Label className="text-[11px]">Event Title *</Label>
-                <Input
-                  className="h-8 text-[12px]"
-                  value={eForm.title}
-                  onChange={(e) => setEForm({ ...eForm, title: e.target.value })}
-                  placeholder="Dentist appointment, personal reminder"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
+                {/* Title */}
                 <div>
-                  <Label className="text-[11px]">Date</Label>
+                  <Label className="text-[11px]">Meeting Title *</Label>
                   <Input
-                    type="date"
-                    className="h-8 text-[12px]"
-                    value={eForm.date}
-                    onChange={(e) => setEForm({ ...eForm, date: e.target.value })}
+                    className="h-8 text-[12px] mt-1"
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    placeholder="e.g. Engineering Standup, Sprint Planning, Team Catchup"
                   />
                 </div>
-                <div>
-                  <Label className="text-[11px]">Time (optional)</Label>
-                  <Input
-                    type="time"
-                    className="h-8 text-[12px]"
-                    value={eForm.time}
-                    onChange={(e) => setEForm({ ...eForm, time: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div>
-                <Label className="text-[11px]">Notes (optional)</Label>
-                <Textarea
-                  className="min-h-[60px] text-[12px]"
-                  value={eForm.notes}
-                  onChange={(e) => setEForm({ ...eForm, notes: e.target.value })}
-                  placeholder="Add any additional details or notes"
-                />
-              </div>
-              <Button
-                className="mt-1 h-8 w-full text-[12px]"
-                disabled={saving || !eForm.title.trim() || !eForm.date}
-                onClick={createEvent}
-              >
-                {saving ? "Adding…" : "Add Personal Event"}
-              </Button>
-            </TabsContent>
 
-            {/* Daily Meeting Tab */}
-            <TabsContent value="daily_meeting" className="mt-3 space-y-3">
-              <div>
-                <Label className="text-[11px]">Meeting Title *</Label>
-                <Input
-                  className="h-8 text-[12px]"
-                  value={eForm.title}
-                  onChange={(e) => setEForm({ ...eForm, title: e.target.value })}
-                  placeholder="Daily Engineering Standup, Morning Sync"
-                />
-              </div>
+                {/* Date, Time, Duration */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <Label className="text-[11px]">Date *</Label>
+                    <Input
+                      type="date"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.date}
+                      onChange={(e) => setForm({ ...form, date: e.target.value, to_date: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">Time *</Label>
+                    <Input
+                      type="time"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.time}
+                      onChange={(e) => setForm({ ...form, time: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">Duration</Label>
+                    <Select
+                      value={form.duration}
+                      onValueChange={(v) => setForm({ ...form, duration: v })}
+                    >
+                      <SelectTrigger className="h-8 text-[12px] mt-1">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="15">15 min</SelectItem>
+                        <SelectItem value="30">30 min</SelectItem>
+                        <SelectItem value="45">45 min</SelectItem>
+                        <SelectItem value="60">1 hour</SelectItem>
+                        <SelectItem value="90">1.5 hours</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <Label className="text-[11px]">Start Date</Label>
-                  <Input
-                    type="date"
-                    className="h-8 text-[12px]"
-                    value={eForm.date}
-                    onChange={(e) => setEForm({ ...eForm, date: e.target.value })}
-                  />
+                {/* Custom Recurring Days Section */}
+                <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Repeat className="h-4 w-4 text-primary shrink-0" />
+                      <div>
+                        <Label htmlFor="recurring-toggle" className="text-[12px] font-medium leading-none cursor-pointer">
+                          Recurring Meeting
+                        </Label>
+                        <p className="text-[10px] text-muted-foreground mt-0.5">
+                          Repeat this meeting on custom selected days of the week
+                        </p>
+                      </div>
+                    </div>
+                    <Checkbox
+                      id="recurring-toggle"
+                      checked={form.is_recurring}
+                      onCheckedChange={(checked) =>
+                        setForm({ ...form, is_recurring: Boolean(checked) })
+                      }
+                    />
+                  </div>
+
+                  {form.is_recurring && (
+                    <div className="pt-2 border-t border-border/60 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-[11px] font-medium text-foreground">
+                          Select Meeting Days:
+                        </Label>
+                        <div className="flex items-center gap-1.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, custom_days: [0, 1, 2, 3, 4] })}
+                            className="text-primary hover:underline font-medium"
+                          >
+                            Mon–Fri
+                          </button>
+                          <span className="text-muted-foreground/40">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, custom_days: [0, 2, 4] })}
+                            className="text-primary hover:underline font-medium"
+                          >
+                            MWF
+                          </button>
+                          <span className="text-muted-foreground/40">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, custom_days: [1, 3] })}
+                            className="text-primary hover:underline font-medium"
+                          >
+                            Tue/Thu
+                          </button>
+                          <span className="text-muted-foreground/40">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, custom_days: [0, 1, 2, 3, 4, 5, 6] })}
+                            className="text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            All 7
+                          </button>
+                          <span className="text-muted-foreground/40">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, custom_days: [] })}
+                            className="text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 7 Day Chips */}
+                      <div className="grid grid-cols-7 gap-1.5">
+                        {RECURRING_DAYS.map((d) => {
+                          const isSelected = form.custom_days.includes(d.id);
+                          return (
+                            <button
+                              key={d.id}
+                              type="button"
+                              onClick={() => toggleRecurringDay(d.id)}
+                              className={cn(
+                                "flex flex-col items-center justify-center py-2 px-1 rounded-md border text-center transition-all",
+                                isSelected
+                                  ? "border-primary bg-primary text-primary-foreground font-bold shadow-sm"
+                                  : d.isOff
+                                  ? "border-border/60 bg-background/50 text-muted-foreground hover:border-border hover:bg-background"
+                                  : "border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted/40 font-medium",
+                              )}
+                            >
+                              <span className="text-[11px] leading-none">{d.label}</span>
+                              {d.isOff && (
+                                <span
+                                  className={cn(
+                                    "text-[8px] mt-0.5 uppercase tracking-wider font-semibold",
+                                    isSelected ? "text-primary-foreground/90" : "text-amber-500/90",
+                                  )}
+                                >
+                                  Off
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Recurrence Summary Badge */}
+                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <Clock className="h-3 w-3 text-primary shrink-0" />
+                        {form.custom_days.length === 0 ? (
+                          <span className="text-destructive font-medium">Please select at least one day</span>
+                        ) : (
+                          <span>
+                            Repeats every{" "}
+                            <strong className="text-foreground font-semibold">
+                              {form.custom_days.length === 7
+                                ? "day (all 7 days)"
+                                : form.custom_days.length === 5 &&
+                                  [0, 1, 2, 3, 4].every((x) => form.custom_days.includes(x))
+                                ? "weekday (Mon–Fri)"
+                                : form.custom_days.map((id) => RECURRING_DAYS[id].label).join(", ")}
+                            </strong>{" "}
+                            at <strong className="text-foreground font-semibold">{form.time}</strong>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
+
+                {/* Project (optional) */}
                 <div>
-                  <Label className="text-[11px]">Meeting Time *</Label>
-                  <Input
-                    type="time"
-                    className="h-8 text-[12px]"
-                    value={eForm.time}
-                    onChange={(e) => setEForm({ ...eForm, time: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label className="text-[11px]">Duration</Label>
+                  <Label className="text-[11px] flex items-center gap-1">
+                    <Briefcase className="h-3 w-3 text-muted-foreground" />
+                    Project (optional)
+                  </Label>
                   <Select
-                    value={eForm.duration}
-                    onValueChange={(v) => setEForm({ ...eForm, duration: v })}
+                    value={form.project_id}
+                    onValueChange={handleProjectSelect}
                   >
-                    <SelectTrigger className="h-8 text-[12px]">
-                      <SelectValue />
+                    <SelectTrigger className="h-8 text-[12px] mt-1">
+                      <SelectValue placeholder="No project (general)" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="15">15 min</SelectItem>
-                      <SelectItem value="30">30 min</SelectItem>
-                      <SelectItem value="45">45 min</SelectItem>
-                      <SelectItem value="60">1 hour</SelectItem>
+                      <SelectItem value="none">No project (general)</SelectItem>
+                      {projects.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
-              </div>
 
-              <div>
-                <Label className="text-[11px]">Recurrence Days</Label>
-                <Select
-                  value={eForm.weekdays_only ? "weekdays" : "all"}
-                  onValueChange={(v) => setEForm((f) => ({ ...f, weekdays_only: v === "weekdays" }))}
-                >
-                  <SelectTrigger className="h-8 text-[12px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="weekdays">Weekdays only (Mon–Fri · Sat & Sun Off)</SelectItem>
-                    <SelectItem value="all">Every day (All 7 days)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+                {/* External Guest Emails */}
+                <div>
+                  <Label className="text-[11px]">External Email Addresses (optional)</Label>
+                  <Input
+                    className="h-8 text-[12px] mt-1"
+                    placeholder="guest@partner.com, client@external.com"
+                    value={form.guest_emails}
+                    onChange={(e) => setForm({ ...form, guest_emails: e.target.value })}
+                  />
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    Comma-separated. External guests will receive an invitation email and direct join link.
+                  </p>
+                </div>
 
-              <div>
-                <Label className="text-[11px]">Project (optional)</Label>
-                <Select
-                  value={eForm.project_id}
-                  onValueChange={(v) => setEForm({ ...eForm, project_id: v })}
-                >
-                  <SelectTrigger className="h-8 text-[12px]">
-                    <SelectValue placeholder="No project (general)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No project (general)</SelectItem>
-                    {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                {/* Invite Colleagues */}
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <Label className="flex items-center gap-1.5 text-[11px]">
+                      <Users className="h-3.5 w-3.5 text-muted-foreground" />
+                      Invite Colleagues ({form.attendee_ids.length} selected)
+                    </Label>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={selectAllAttendees}
+                        className="text-[10px] text-primary hover:underline"
+                      >
+                        Select all
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearAttendees}
+                        className="text-[10px] text-muted-foreground hover:underline"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <ScrollArea className="h-28 rounded-md border border-border p-2">
+                    {otherEmployees.length === 0 ? (
+                      <p className="p-2 text-[11px] text-muted-foreground">No other employees found</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {otherEmployees.map((p) => {
+                          const checked = form.attendee_ids.includes(p.user_id);
+                          return (
+                            <label
+                              key={p.user_id}
+                              className={cn(
+                                "flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[11px] transition-colors hover:bg-muted/50",
+                                checked && "bg-primary/10 font-medium",
+                              )}
+                            >
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={() => toggleAttendee(p.user_id)}
+                              />
+                              <span className="truncate">{p.full_name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </ScrollArea>
+                </div>
 
-              <div>
-                <Label className="text-[11px]">External Email Addresses (optional)</Label>
-                <Input
-                  className="h-8 text-[12px]"
-                  placeholder="client@acme.com, vendor@partner.com"
-                  value={eForm.guest_emails}
-                  onChange={(e) => setEForm({ ...eForm, guest_emails: e.target.value })}
-                />
-                <p className="mt-1 text-[10px] text-muted-foreground">
-                  Comma-separated. External guests will receive an invitation email.
-                </p>
-              </div>
+                {/* Meeting Agenda */}
+                <div>
+                  <Label className="text-[11px]">Agenda / Notes (optional)</Label>
+                  <Textarea
+                    className="min-h-[55px] text-[12px] mt-1"
+                    value={form.notes}
+                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                    placeholder="Discussion points, deliverables, project status, meeting link notes"
+                  />
+                </div>
 
-              {/* Invite Colleagues */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <Label className="flex items-center gap-1.5 text-[11px]">
-                    <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                    Invite Colleagues ({eForm.attendee_ids.length} selected)
-                  </Label>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => selectAllAttendees("event")}
-                      className="text-[10px] text-primary hover:underline"
-                    >
-                      Select all
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => clearAttendees("event")}
-                      className="text-[10px] text-muted-foreground hover:underline"
-                    >
-                      Clear
-                    </button>
+                {/* Notification Info Callout */}
+                <div className="flex items-start gap-2 rounded-md border border-primary/20 bg-primary/5 p-2 text-[11px] text-muted-foreground">
+                  <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span>
+                    <strong>Auto notifications:</strong> When scheduled, an invitation is sent immediately to mail and the top notification bell. Reminders trigger before the meeting.
+                  </span>
+                </div>
+              </>
+            )}
+
+            {/* 2. LEAVE APPLICATION CATEGORY */}
+            {form.category === "leave" && (
+              <div className="space-y-3">
+                <div>
+                  <Label className="text-[11px]">Leave Type *</Label>
+                  <Select
+                    value={form.leave_type_id}
+                    onValueChange={(v) => setForm({ ...form, leave_type_id: v })}
+                  >
+                    <SelectTrigger className="h-8 text-[12px] mt-1">
+                      <SelectValue placeholder="Select leave category" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {leaveTypes.map((lt) => (
+                        <SelectItem key={lt.id} value={lt.id}>
+                          {lt.name} {lt.default_annual_quota ? `(${lt.default_annual_quota} days/yr)` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {selectedBalance && (
+                  <div className="flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-300">
+                    <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <span>
+                      Quota Balance: <strong>{Math.max(0, selectedBalance.total - selectedBalance.used)} days available</strong>
+                      {" "}(Allocated: {selectedBalance.total}, Used: {selectedBalance.used})
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-[11px]">From Date *</Label>
+                    <Input
+                      type="date"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.date}
+                      onChange={(e) => setForm({ ...form, date: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">To Date *</Label>
+                    <Input
+                      type="date"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.to_date}
+                      onChange={(e) => setForm({ ...form, to_date: e.target.value })}
+                    />
                   </div>
                 </div>
-                <ScrollArea className="h-28 rounded-md border border-border p-2">
-                  {otherEmployees.length === 0 ? (
-                    <p className="p-2 text-[11px] text-muted-foreground">No other employees found</p>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {otherEmployees.map((p) => {
-                        const checked = eForm.attendee_ids.includes(p.user_id);
-                        return (
-                          <label
-                            key={p.user_id}
-                            className={cn(
-                              "flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[11px] transition-colors hover:bg-muted/50",
-                              checked && "bg-primary/10 font-medium",
-                            )}
-                          >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={() => toggleAttendee("event", p.user_id)}
-                            />
-                            <span className="truncate">{p.full_name}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </ScrollArea>
-              </div>
 
-              <div>
-                <Label className="text-[11px]">Meeting Agenda / Notes (optional)</Label>
-                <Textarea
-                  className="min-h-[50px] text-[12px]"
-                  value={eForm.notes}
-                  onChange={(e) => setEForm({ ...eForm, notes: e.target.value })}
-                  placeholder="Daily updates, blockers, priorities"
-                />
-              </div>
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-1.5 text-[11px]">
+                  <span className="text-muted-foreground">Requested duration:</span>
+                  <Badge variant="outline" className="text-[11px] font-semibold">
+                    {durationDays} calendar day{durationDays === 1 ? "" : "s"}
+                  </Badge>
+                </div>
 
-              <div className="flex items-start gap-2 rounded-md border border-primary/20 bg-primary/5 p-2 text-[10px] text-muted-foreground">
-                <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                <span>
-                  <strong>Auto notification:</strong> When scheduled, an invitation is sent immediately to mail and the top notification bell. Reminders will also trigger daily before the meeting.
-                </span>
-              </div>
+                <div>
+                  <Label className="text-[11px]">Reason for Leave *</Label>
+                  <Textarea
+                    className="min-h-[70px] text-[12px] mt-1"
+                    value={form.notes}
+                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                    placeholder="Provide details for your manager approval..."
+                  />
+                </div>
 
-              <Button
-                className="mt-1 h-8 w-full text-[12px]"
-                disabled={saving || !eForm.title.trim() || !eForm.time}
-                onClick={createEvent}
-              >
-                {saving ? "Setting up Daily Meeting…" : "Setup Daily Meeting"}
-              </Button>
-            </TabsContent>
-          </Tabs>
+                <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2 text-[11px] text-muted-foreground">
+                  <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span>
+                    <strong>Manager Approval:</strong> Your leave application will be routed to your reporting manager. Once approved, it will automatically appear in your calendar and attendance record.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* 3. WORK FROM HOME (WFH) CATEGORY */}
+            {form.category === "wfh" && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-[11px]">From Date *</Label>
+                    <Input
+                      type="date"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.date}
+                      onChange={(e) => setForm({ ...form, date: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">To Date *</Label>
+                    <Input
+                      type="date"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.to_date}
+                      onChange={(e) => setForm({ ...form, to_date: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-md bg-muted/40 px-3 py-1.5 text-[11px]">
+                  <span className="text-muted-foreground">Requested WFH duration:</span>
+                  <Badge variant="outline" className="text-[11px] font-semibold">
+                    {durationDays} day{durationDays === 1 ? "" : "s"}
+                  </Badge>
+                </div>
+
+                <div>
+                  <Label className="text-[11px]">Reason / Work Plan (optional)</Label>
+                  <Textarea
+                    className="min-h-[70px] text-[12px] mt-1"
+                    value={form.notes}
+                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                    placeholder="Remote work schedule, availability, and key deliverables..."
+                  />
+                </div>
+
+                <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-2 text-[11px] text-muted-foreground">
+                  <Laptop className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <span>
+                    <strong>Remote Transparency:</strong> WFH days reflect in your team calendar so colleagues know you are available remotely.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* 4. PERSONAL EVENT CATEGORY */}
+            {form.category === "event" && (
+              <div className="space-y-3">
+                <div>
+                  <Label className="text-[11px]">Event Title *</Label>
+                  <Input
+                    className="h-8 text-[12px] mt-1"
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    placeholder="Doctor appointment, certification exam, personal reminder"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-[11px]">Date *</Label>
+                    <Input
+                      type="date"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.date}
+                      onChange={(e) => setForm({ ...form, date: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px]">Time (optional)</Label>
+                    <Input
+                      type="time"
+                      className="h-8 text-[12px] mt-1"
+                      value={form.time}
+                      onChange={(e) => setForm({ ...form, time: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-[11px]">Notes (optional)</Label>
+                  <Textarea
+                    className="min-h-[60px] text-[12px] mt-1"
+                    value={form.notes}
+                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                    placeholder="Add any additional details, links, or notes..."
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Modal Footer */}
+          <div className="flex items-center justify-between border-t border-border px-6 py-3 bg-muted/20">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-[11px]"
+              onClick={() => {
+                setCreateOpen(false);
+                setEditingMeeting(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 text-[11px] gap-1.5"
+              disabled={
+                saving ||
+                (form.category === "meeting" &&
+                  (!form.title.trim() ||
+                    !form.date ||
+                    !form.time ||
+                    (form.is_recurring && form.custom_days.length === 0))) ||
+                (form.category === "leave" && (!form.leave_type_id || !form.date)) ||
+                (form.category === "wfh" && !form.date) ||
+                (form.category === "event" && (!form.title.trim() || !form.date))
+              }
+              onClick={submitEvent}
+            >
+              {saving ? (
+                "Processing…"
+              ) : editingMeeting ? (
+                updateSeries && editingMeeting.meeting_link?.startsWith("mtg:daily:") ? (
+                  <>
+                    <Repeat className="h-3.5 w-3.5" /> Save & Update Series
+                  </>
+                ) : (
+                  <>
+                    <Pencil className="h-3.5 w-3.5" /> Save Changes
+                  </>
+                )
+              ) : form.category === "meeting" ? (
+                form.is_recurring ? (
+                  <>
+                    <Repeat className="h-3.5 w-3.5" /> Schedule Recurring Meeting
+                  </>
+                ) : (
+                  <>
+                    <Video className="h-3.5 w-3.5" /> Schedule Meeting
+                  </>
+                )
+              ) : form.category === "leave" ? (
+                <>
+                  <Palmtree className="h-3.5 w-3.5" /> Submit Leave Application
+                </>
+              ) : form.category === "wfh" ? (
+                <>
+                  <Laptop className="h-3.5 w-3.5" /> Submit WFH Request
+                </>
+              ) : (
+                <>
+                  <Flag className="h-3.5 w-3.5" /> Add Personal Event
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Recurring Meeting Series Confirmation Dialog */}
+      <Dialog
+        open={deleteSeriesModal.open}
+        onOpenChange={(open) => {
+          if (!open) setDeleteSeriesModal({ open: false, event: null });
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base flex items-center gap-2">
+              <Trash2 className="h-4 w-4 text-destructive" />
+              Delete Recurring Meeting
+            </DialogTitle>
+            <DialogDescription className="text-[12px] text-muted-foreground pt-1">
+              &ldquo;{deleteSeriesModal.event?.title}&rdquo; is part of a recurring meeting series. Which meetings would you like to delete?
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-2 space-y-2 text-[12px]">
+            <p className="text-muted-foreground text-[11px]">
+              You can choose to delete just this single occurrence on{" "}
+              <strong className="text-foreground">{selected}</strong> or delete all upcoming meetings in this series.
+            </p>
+          </div>
+          <DialogFooter className="flex-col sm:flex-row gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-[11px]"
+              onClick={() => setDeleteSeriesModal({ open: false, event: null })}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-[11px] text-destructive hover:bg-destructive/10"
+              onClick={() => {
+                if (deleteSeriesModal.event) {
+                  deleteItem(deleteSeriesModal.event, false);
+                }
+              }}
+            >
+              Delete This Occurrence Only
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-8 text-[11px]"
+              onClick={() => {
+                if (deleteSeriesModal.event) {
+                  deleteItem(deleteSeriesModal.event, true);
+                }
+              }}
+            >
+              Delete All Upcoming Meetings
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </PageShell>
