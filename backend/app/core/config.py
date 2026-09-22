@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     resend_from_email: str = "Markom Workplace <onboarding@resend.dev>"
     app_url: str = "http://localhost:8080"
     gemini_api_key: str = ""
-    startup_db_init: bool = True
+    startup_db_init: bool = False
 
     # Database Pool
     db_pool_size: int = 20
