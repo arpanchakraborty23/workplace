@@ -454,11 +454,10 @@ async def list_meetings(
     def _is_upcoming(m: Meeting) -> bool:
         if m.status not in ("scheduled", "ringing", "ongoing"):
             return False
-        if m.status in ("ringing", "ongoing"):
-            return True
         m_dt = to_ist_naive(m.scheduled_at)
         dur = int(getattr(m, "duration_minutes", 30) or 30)
-        return (m_dt + timedelta(minutes=dur)) >= now_dt
+        # Give a 2-hour buffer for meetings that might run long, but don't keep them forever.
+        return (m_dt + timedelta(minutes=dur + 120)) >= now_dt
 
     def _is_history(m: Meeting) -> bool:
         if m.status in ("ended", "cancelled"):
@@ -852,22 +851,53 @@ async def get_meeting(
     return {"meeting": mt, "attendees": attendees, "is_host": mt.created_by == user["user_id"]}
 
 
-@router.post("/meetings/{meeting_id}/end")
+@router.post("/meetings/{meeting_id_or_link:path}/end")
 async def end_meeting(
-    meeting_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+    meeting_id_or_link: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    clean_link = meeting_id_or_link.strip()
+    colon_link = clean_link.replace("-", ":")
+    mt = (
+        (await db.execute(
+            select(Meeting).where(
+                or_(
+                    Meeting.id == clean_link,
+                    Meeting.meeting_link == clean_link,
+                    Meeting.meeting_link == colon_link
+                )
+            )
+        )).scalars().first()
+    )
     if not mt:
         raise HTTPException(status_code=404, detail="Meeting not found")
-    if mt.created_by != user["user_id"]:
-        raise HTTPException(status_code=403, detail="Only host (creator) can end meeting")
-    mt.status = "ended"
-    # Compute durations for attendees who joined
+
+    uid = user["user_id"]
     attendees = (
-        (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id)))
+        (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == mt.id)))
         .scalars()
         .all()
     )
+
+    is_attendee = any(a.user_id == uid for a in attendees)
+    if mt.created_by != uid and (mt.kind != "call" or not is_attendee):
+        raise HTTPException(status_code=403, detail="Only host (creator) can end meeting")
+
+    # Missed call logic
+    if mt.kind == "call" and len(attendees) == 2 and mt.status != "ended":
+        host_id = mt.created_by
+        callee = next((a for a in attendees if a.user_id != host_id), None)
+        if callee and not callee.joined_at:
+            from app.models.workplace import Channel, Message
+            all_ids = sorted([host_id, callee.user_id])
+            dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
+            db.add(Message(
+                channel_id=dm_id,
+                sender_id=host_id,
+                content="\u274c Missed call"
+            ))
+            await event_bus.broadcast("chat", "message", dm_id)
+
+    mt.status = "ended"
     now = now_ist().isoformat()
     for at in attendees:
         if at.joined_at and not at.left_at:
@@ -881,9 +911,9 @@ async def end_meeting(
             except Exception:
                 pass
     await db.commit()
-    await event_bus.broadcast("meetings", "update", meeting_id)
-    await invalidate_table("meetings", user["user_id"], meeting_id)
-    return {"ok": True, "meeting_id": meeting_id}
+    await event_bus.broadcast("meetings", "update", str(mt.id) or "")
+    await invalidate_table("meetings", user["user_id"], str(mt.id))
+    return {"ok": True, "meeting_id": mt.id}
 
 
 @router.get("/meetings/{meeting_id}/attendance")

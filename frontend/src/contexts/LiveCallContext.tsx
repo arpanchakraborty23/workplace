@@ -107,10 +107,22 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const leave = useCallback(() => {
+  const leave = useCallback(async () => {
+    if (session?.roomName) {
+      try {
+        const t = localStorage.getItem("mk_token");
+        const h = t ? { Authorization: `Bearer ${t}` } : {};
+        await fetch(`${API_URL}/api/meetings/by-link/${encodeURIComponent(session.roomName)}/end`, {
+          method: "POST",
+          headers: h
+        });
+      } catch (err) {
+        console.error("Failed to end meeting on backend:", err);
+      }
+    }
     setSession(null);
     setMinimized(false);
-  }, []);
+  }, [session]);
 
   return (
     <Ctx.Provider value={{ session, joining, error, minimized, startCall, leave, minimize: () => setMinimized(true), restore: () => setMinimized(false) }}>

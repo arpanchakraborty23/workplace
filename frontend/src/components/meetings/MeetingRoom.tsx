@@ -5,6 +5,7 @@ import {
   useLocalParticipant,
   useTrackToggle,
   useRoomContext,
+  useIsRecording,
   VideoTrack,
   AudioTrack,
 } from "@livekit/components-react";
@@ -490,10 +491,33 @@ export default function MeetingRoom({
   }, []);
 
   // ---- Server-Side Egress Recording ----
-  const [isRecording, setIsRecording] = useState(false);
+  const livekitIsRecording = useIsRecording();
+  const [localIsRecording, setLocalIsRecording] = useState(false);
+  const isRecording = livekitIsRecording || localIsRecording;
+  
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [egressId, setEgressId] = useState<string | null>(null);
   const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Sync local override when livekit state catches up
+  useEffect(() => {
+    if (livekitIsRecording) setLocalIsRecording(true);
+  }, [livekitIsRecording]);
+
+  useEffect(() => {
+    if (isRecording) {
+      setRecordingSeconds(0);
+      recTimerRef.current = setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } else {
+      if (recTimerRef.current) clearInterval(recTimerRef.current);
+      setRecordingSeconds(0);
+    }
+    return () => {
+      if (recTimerRef.current) clearInterval(recTimerRef.current);
+    };
+  }, [isRecording]);
 
   // Cleanup timer on unmount
   useEffect(() => {
@@ -540,13 +564,13 @@ export default function MeetingRoom({
     const t = localStorage.getItem("mk_token");
     if (!t) return toast.error("Not authenticated");
 
-    if (isRecording && egressId) {
+    if (isRecording) {
       // STOP recording
       try {
         const r = await fetch(`${API_URL}/api/livekit/recording/stop`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
-          body: JSON.stringify({ egress_id: egressId, room_name: roomName }),
+          body: JSON.stringify({ egress_id: egressId || "", room_name: roomName }),
         });
         if (r.ok) {
           const data = await r.json();
@@ -566,13 +590,12 @@ export default function MeetingRoom({
       } catch {
         toast.error("Failed to stop recording");
       }
-      if (recTimerRef.current) clearInterval(recTimerRef.current);
-      setIsRecording(false);
-      setRecordingSeconds(0);
+      setLocalIsRecording(false);
       setEgressId(null);
       playMeetingAdminTone();
     } else {
       // START recording via server-side composite egress using active layout
+      setLocalIsRecording(true);
       try {
         const lkLayout =
           layoutMode === "spotlight" ? "single-speaker" : layoutMode === "sidebar" ? "speaker" : "grid";
@@ -582,19 +605,16 @@ export default function MeetingRoom({
           body: JSON.stringify({ room_name: roomName, layout: lkLayout }),
         });
         if (!r.ok) {
+          setLocalIsRecording(false);
           const err = await r.json().catch(() => ({}));
           return toast.error(err.detail || "Failed to start recording");
         }
         const data = await r.json();
         setEgressId(data.egress_id);
-        setIsRecording(true);
-        setRecordingSeconds(0);
-        recTimerRef.current = setInterval(() => {
-          setRecordingSeconds((s) => s + 1);
-        }, 1000);
         playMeetingAdminTone();
         toast.success(`Recording started (${lkLayout} layout) — saved to cloud`);
       } catch {
+        setLocalIsRecording(false);
         toast.error("Failed to start recording");
       }
     }

@@ -13,9 +13,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { apiList, apiCreate, buildQuery, apiSignedUrl, apiDelete } from "@/lib/api";
+import { initials as nameInitials } from "@/hooks/use-workplace";
 import { Video, Loader2, Phone, CalendarDays, History, Users, Clock, Eye, RotateCcw, Trash2, Lock, Globe, Share2, Play, Check, ShieldCheck } from "lucide-react";
 import { FilePreview, type FileLike } from "@/components/FilePreview";
 import {
@@ -345,13 +347,26 @@ export default function Meetings() {
                 <Input className="h-8 text-[12px]" placeholder="client@acme.com, candidate@gmail.com" value={form.guests} onChange={(e) => setForm({ ...form, guests: e.target.value })} />
                 <p className="mt-1 text-[10px] text-muted-foreground">Comma-separated. They join via the guest link on the meeting row.</p>
               </div>
-              <div><Label className="text-[11px]">Attendees</Label>
-                <div className="max-h-28 overflow-auto border rounded p-2 space-y-1">
-                  {people.filter((p) => p.user_id !== user?.id).map((p) => (
-                    <label key={p.user_id} className="flex items-center gap-2 text-[12px]"><input type="checkbox" checked={form.attendee_ids.includes(p.user_id)} onChange={(e) => setForm({ ...form, attendee_ids: e.target.checked ? [...form.attendee_ids, p.user_id] : form.attendee_ids.filter((id) => id !== p.user_id) })} /> {p.full_name}</label>
-                  ))}
+                <div className="space-y-1.5 pt-1">
+                  <Label className="text-[11px]">Attendees</Label>
+                  <div className="max-h-40 overflow-y-auto border border-border rounded-lg p-2 space-y-1 divide-y divide-border/30">
+                    {people.filter((p) => p.user_id !== user?.id).map((p) => {
+                      const isSelected = form.attendee_ids.includes(p.user_id);
+                      return (
+                        <label key={p.user_id} className="flex items-center justify-between py-1.5 px-2 hover:bg-muted/50 rounded cursor-pointer text-[12px] transition-colors">
+                          <div className="flex items-center gap-2.5">
+                            <Avatar className="h-6 w-6 border"><AvatarFallback className="text-[10px]">{nameInitials(p.full_name)}</AvatarFallback></Avatar>
+                            <span className="font-medium text-foreground">{p.full_name}</span>
+                          </div>
+                          <Checkbox 
+                            checked={isSelected}
+                            onCheckedChange={(checked) => setForm({ ...form, attendee_ids: checked ? [...form.attendee_ids, p.user_id] : form.attendee_ids.filter((id) => id !== p.user_id) })}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
             </div>
             <DialogFooter><Button size="sm" className="h-8 text-[12px]" onClick={createMeeting}>Schedule & notify</Button></DialogFooter>
           </DialogContent>
