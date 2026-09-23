@@ -1,6 +1,12 @@
+from __future__ import annotations
+
+import resend
+
+from app.core.events import event_bus
+from app.services.cache import invalidate_table
+
 """Shared notification helper — pushes in-app + optional Resend email."""
 
-from __future__ import annotations
 
 import asyncio
 import logging
@@ -78,7 +84,6 @@ def _send_resend_email(to: str, subject: str, html: str) -> dict:
         logger.info(f"[dev email] to={to} subject={subject}")
         return {"id": "dev-mock", "to": to}
     try:
-        import resend
 
         resend.api_key = settings.resend_api_key
         resp = resend.Emails.send(
@@ -169,8 +174,6 @@ async def create_notification(
     await db.flush()
 
     try:
-        from app.core.events import event_bus
-        from app.services.cache import invalidate_table
 
         await invalidate_table("notifications", user_id)
         await event_bus.broadcast("notifications", "insert", n.id)

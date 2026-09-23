@@ -15,8 +15,18 @@ from app.db.session import get_db
 from app.models.hr import Attendance, LeaveRequest
 from app.models.project import Project, ProjectMember
 from app.models.task import Task, TaskAssignee
-from app.models.workplace import Meeting, MeetingAttendee
+from app.models.workplace import (
+    CalendarEvent,
+    Channel,
+    ChannelMember,
+    Meeting,
+    MeetingAttendee,
+    MeetingKnock,
+    Message,
+)
+from app.routers.livekit import _mint_token
 from app.services.cache import invalidate_table
+from app.utils.notifications import create_notification
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
@@ -183,7 +193,6 @@ async def create_meeting(
             MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="invited", is_host=is_host)
         )
     # Auto-notifications dict-driven
-    from app.utils.notifications import create_notification
 
     actor_name = getattr(user.get("profile"), "full_name", None) or "A colleague"
     for uid in attendees:
@@ -356,7 +365,6 @@ async def direct_call(
                     exists.joined_at = now_iso if is_host else None
 
         # Post to DM channel
-        from app.models.workplace import Channel, ChannelMember, Message
         if len(all_ids) == 2:
             dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
             ch = (await db.execute(select(Channel).where(Channel.id == dm_id))).scalars().first()
@@ -378,7 +386,6 @@ async def direct_call(
         caller_name = getattr(user["profile"], "full_name", None) or "A colleague"
 
     # Ringtone notifications dict
-    from app.utils.notifications import create_notification
 
     call_title = payload.title or (meeting.title if meeting else "Meeting")
     for uid in payload.callee_ids:
@@ -418,7 +425,7 @@ async def list_meetings(
     user=Depends(get_current_user),
 ):
     # Scope filter dict — IST
-    now = now_ist().isoformat()
+    now_ist().isoformat()
     uid = user["user_id"]
 
     # Get attendee meeting_ids for user
@@ -887,7 +894,6 @@ async def end_meeting(
         host_id = mt.created_by
         callee = next((a for a in attendees if a.user_id != host_id), None)
         if callee and not callee.joined_at:
-            from app.models.workplace import Channel, Message
             all_ids = sorted([host_id, callee.user_id])
             dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
             db.add(Message(
@@ -955,9 +961,7 @@ class KnockDecision(_BM):
 async def list_knocks(
     room: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    from datetime import datetime
 
-    from app.models.workplace import MeetingKnock
 
     clean = room.strip()
     room_variants = {
@@ -1000,8 +1004,6 @@ async def decide_knock(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    from app.core.ist import now_ist
-    from app.models.workplace import MeetingKnock
 
     k = (
         (await db.execute(select(MeetingKnock).where(MeetingKnock.id == knock_id)))
@@ -1017,7 +1019,6 @@ async def decide_knock(
     if payload.decision == "admitted":
         identity = f"guest:{k.id[:8]}{uuid.uuid4().hex[:4]}"
         try:
-            from app.routers.livekit import _mint_token
 
             k.guest_token = _mint_token(k.meeting_link, identity, k.guest_name)
         except Exception as e:
@@ -1134,7 +1135,6 @@ async def create_daily_meeting(
             )
 
     # In-app notifications and email dispatch to all attendees
-    from app.utils.notifications import create_notification
 
     actor_name = getattr(user.get("profile"), "full_name", None) or "A colleague"
     day_abbrs = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -1190,7 +1190,6 @@ async def list_events(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    from app.models.workplace import CalendarEvent
 
     y, m = map(int, month.split("-"))
     nm = m + 1 if m < 12 else 1
@@ -1221,7 +1220,6 @@ async def list_events(
 async def create_event(
     payload: EventCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    from app.models.workplace import CalendarEvent
 
     if not payload.title.strip() or not payload.event_date:
         raise HTTPException(status_code=400, detail="Title and date required")
@@ -1273,7 +1271,6 @@ async def create_event(
 async def delete_event(
     event_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    from app.models.workplace import CalendarEvent
 
     ev = (
         (await db.execute(select(CalendarEvent).where(CalendarEvent.id == event_id)))
@@ -1322,8 +1319,7 @@ async def update_meeting(
 
     # Client verification if client_id is updated
     target_client_id = payload.client_id if payload.client_id is not None else mt.client_id
-    if target_client_id and target_client_id != "none" and target_client_id != mt.client_id:
-        if not await _can_access_client(db, user, target_client_id):
+    if target_client_id and target_client_id != "none" and target_client_id != mt.client_id and not await _can_access_client(db, user, target_client_id):
             raise HTTPException(
                 status_code=403,
                 detail="Forbidden: only users dealing with this client or managers can access client information",
@@ -1555,7 +1551,6 @@ async def delete_meeting(
             status_code=403, detail="Only the host or admin can delete this meeting"
         )
 
-    from app.models.workplace import MeetingKnock
 
     # If delete_series is requested and it's a recurring series:
     if delete_series and mt.meeting_link and mt.meeting_link.startswith("mtg:daily:"):

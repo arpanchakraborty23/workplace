@@ -1,3 +1,16 @@
+import asyncio as _aio
+import re
+import uuid as _m_uuid
+import uuid as _uuid
+
+from app.core.ist import now_ist
+from app.db.session import async_session
+from app.models.workplace import Message as WorkplaceMessage
+from app.services.ai_studio import execute_ai_request
+from app.services.attendance import run_auto_checkout
+from app.services.chat_stream import add_pending_message, get_pending_messages
+from app.services.policy_ai import process_policy_channel_message
+
 """Generic CRUD router using dict-driven dispatch — no if/else chains.
 Provides PostgREST-like query params for the frontend adapter.
 """
@@ -194,7 +207,6 @@ async def generic_list(
         # even if the background scheduler was down at 21:00.
         if table == "attendance":
             try:
-                from app.services.attendance import run_auto_checkout
 
                 await run_auto_checkout(db)
             except Exception as ae:
@@ -481,7 +493,6 @@ async def generic_list(
             # Fetch pending in-flight messages from Redis Stream buffer
             cid = q.get("eq__channel_id") or q.get("channel_id")
             if cid:
-                from app.services.chat_stream import get_pending_messages
 
                 pending = await get_pending_messages(str(cid))
                 for pmsg in pending:
@@ -655,7 +666,6 @@ async def generic_insert(
                                 )
                             )
                             if not m_exists:
-                                import uuid as _m_uuid
 
                                 db.add(
                                     ChannelMember(
@@ -675,7 +685,6 @@ async def generic_insert(
                 # generate id now so frontend gets real id even while queued (worker reuses it)
                 cols = {c.name for c in model.__table__.columns}
                 if "id" in cols and not clean.get("id"):
-                    import uuid as _uuid
 
                     clean["id"] = str(_uuid.uuid4())
                 # quick local cache for instant GET before worker commits (handles multiple hits)
@@ -685,11 +694,9 @@ async def generic_insert(
                     queued_row = {**clean}
                     # ensure audit fields for preview
                     if "created_at" not in queued_row:
-                        from app.core.ist import now_ist
 
                         queued_row["created_at"] = now_ist().isoformat()
                     # we don't block on cache set
-                    import asyncio as _aio
 
                     # fire-and-forget cache warm
                     _aio.create_task(cache.set(f"queued:{clean.get('id')}", queued_row, ttl=10))
@@ -698,8 +705,6 @@ async def generic_insert(
 
                 # Chat real-time buffer: store in Redis with 120s TTL and broadcast immediately (<15ms)
                 if table == "messages" and clean.get("channel_id"):
-                    from app.core.ist import now_ist
-                    from app.services.chat_stream import add_pending_message
 
                     msg_preview = {**clean}
                     if "created_at" not in msg_preview:
@@ -779,12 +784,7 @@ async def generic_insert(
 
                 async def _reply_ai_task():
                     try:
-                        import re
 
-                        from app.db.session import async_session
-                        from app.models.workplace import Message as WorkplaceMessage
-                        from app.services.ai_studio import execute_ai_request
-                        from app.services.policy_ai import process_policy_channel_message
 
                         async with async_session() as s:
                             if channel_id.startswith("policy:"):

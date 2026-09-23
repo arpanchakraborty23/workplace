@@ -1,3 +1,15 @@
+import asyncio
+
+from sqlalchemy import select
+
+from app.core.security import hash_password
+from app.db.session import async_session
+from app.models.hr import LeaveBalance, LeaveType
+from app.models.project import Client, Project
+from app.models.task import Task, TaskAssignee
+from app.models.user import Profile, UserAccount, UserRole
+from app.models.workplace import Channel, ChannelMember
+
 """Seed demo data — port of client.ts seedDemoData + seedWorksheet using dict-driven configs."""
 
 import uuid
@@ -72,14 +84,7 @@ seed_days = [
 
 
 async def seed(db):
-    from sqlalchemy import select
 
-    from app.core.security import hash_password
-    from app.models.hr import LeaveBalance, LeaveType
-    from app.models.project import Client, Project
-    from app.models.task import Task, TaskAssignee
-    from app.models.user import Profile, UserAccount, UserRole
-    from app.models.workplace import Channel, ChannelMember
 
     # Guard
     existing = await db.execute(select(Profile))
@@ -265,8 +270,6 @@ async def seed(db):
 
 
 if __name__ == "__main__":
-    import asyncio
 
-    from app.db.session import async_session
 
     asyncio.run(seed(async_session()))

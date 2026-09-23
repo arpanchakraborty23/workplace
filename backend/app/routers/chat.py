@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -7,9 +8,9 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
+from app.core.ist import now_ist
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.core.ist import now_ist
 from app.models.project import Project, ProjectMember
 from app.models.workplace import Channel, ChannelMember, ChannelRead, Message, WorkplaceFile
 from app.services.cache import CacheKeys, cache
@@ -215,7 +216,6 @@ async def create_channel(
         if not payload.name or not payload.name.strip():
             raise HTTPException(status_code=400, detail="Group name is required")
         # use uuid for private groups to avoid collisions
-        import uuid
 
         ch_id = f"private:{uuid.uuid4()}"
         # normalize type to 'private' for storage

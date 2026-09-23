@@ -1,3 +1,19 @@
+import base64
+import io
+from urllib.parse import quote as _quote
+
+import docx
+import google.auth
+import openpyxl
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.cloud import storage
+from google.oauth2 import service_account
+
+from app.models.workplace import AIUserMemory
+from app.services import video_engine as _ve
+from app.services.media_watermark import apply_image_watermark
+from app.services.policy_ai import generate_policy_answer
+
 """AI Studio Service — powers multi-modal chat, web search, image, and video generation.
 
 Supports:
@@ -40,8 +56,6 @@ def get_gcp_access_token() -> tuple[str | None, str | None]:
     """Obtain valid OAuth2 access token and project ID using GCP service account credentials or ADC."""
     global _cached_creds
     try:
-        import google.auth
-        from google.auth.transport.requests import Request as GoogleAuthRequest
 
         creds_path = settings.resolved_credentials_path
         if creds_path and os.path.exists(creds_path):
@@ -188,7 +202,6 @@ async def _persist_ai_bytes(
     Returns (storage_path, proxy_url, record). storage_path is relative like
     ``files/ai_generated/<file>`` so the storage content-proxy can serve it.
     """
-    from urllib.parse import quote as _quote
 
     _AI_FILES_DIR.mkdir(parents=True, exist_ok=True)
     try:
@@ -200,12 +213,10 @@ async def _persist_ai_bytes(
 
     # Best-effort GCS mirror (Cloud Run durability); local file is authoritative.
     try:
-        from google.cloud import storage
 
         creds_path = settings.resolved_credentials_path
         client_kwargs: dict[str, Any] = {"project": settings.gcp_project_id or None}
         if creds_path and os.path.exists(creds_path):
-            from google.oauth2 import service_account
 
             client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
                 creds_path
@@ -327,7 +338,6 @@ async def _save_docs_to_storage(
             file_size=len(data),
         )
         # Build a content proxy URL that the frontend can download from
-        from urllib.parse import quote as _quote
 
         url = f"/api/storage/workplace-files/content?path={_quote(storage_path, safe='')}"
         exported.append({"format": ext, "file_name": file_name, "url": url, "file_id": rec.id})
@@ -375,15 +385,12 @@ async def _call_vertex_ai_generate(
                 else:
                     text_content = None
                     try:
-                        import base64
-                        import io
 
                         raw_bytes = base64.b64decode(data_b64)
                         if (
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         ):
-                            import docx
 
                             doc = docx.Document(io.BytesIO(raw_bytes))
                             text_content = "\n".join([p.text for p in doc.paragraphs])
@@ -391,7 +398,6 @@ async def _call_vertex_ai_generate(
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         ):
-                            import openpyxl
 
                             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
                             rows = []
@@ -466,15 +472,12 @@ async def _call_gemini_api_generate(
                 else:
                     text_content = None
                     try:
-                        import base64
-                        import io
 
                         raw_bytes = base64.b64decode(data_b64)
                         if (
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         ):
-                            import docx
 
                             doc = docx.Document(io.BytesIO(raw_bytes))
                             text_content = "\n".join([p.text for p in doc.paragraphs])
@@ -482,7 +485,6 @@ async def _call_gemini_api_generate(
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         ):
-                            import openpyxl
 
                             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
                             rows = []
@@ -612,7 +614,6 @@ async def execute_ai_request(
 
     # ── Inject User Memory ───────────────────────────────────────────────────
     if user_id:
-        from app.models.workplace import AIUserMemory
 
         res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
         mem = res_mem.scalars().first()
@@ -1098,7 +1099,6 @@ async def stream_ai_request(
     prompt_to_stream = prompt
 
     if user_id and db is not None:
-        from app.models.workplace import AIUserMemory
 
         res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
         mem = res_mem.scalars().first()
@@ -1183,7 +1183,6 @@ async def stream_ai_request(
                         user_parts.append({"inlineData": {"mimeType": mime_type, "data": data_b64}})
                     else:
                         try:
-                            import base64
 
                             text_content = base64.b64decode(data_b64).decode("utf-8")
                             user_parts.append(
@@ -1445,7 +1444,6 @@ async def _generate_image(
     attribution survives downloads. Returns a storage-proxy URL (same-origin,
     no CORS issues) with the remote render kept as ``source_url``.
     """
-    from app.services.media_watermark import apply_image_watermark
 
     clean_prompt = prompt.strip()
 
@@ -1548,8 +1546,6 @@ async def _generate_video(
     To remove the experiment: delete ``video_engine.py`` and restore this
     function from git history.
     """
-    from app.services import video_engine as _ve
-    from app.services.media_watermark import apply_image_watermark
 
     clean_prompt = prompt.strip()
 
@@ -1626,7 +1622,6 @@ async def _generate_video(
 
 
 async def _chat_with_policy_rag(db: AsyncSession, prompt: str) -> dict[str, Any]:
-    from app.services.policy_ai import generate_policy_answer
 
     res = await db.execute(select(Policy).where(Policy.published == 1))
     policies = res.scalars().all()
@@ -1677,12 +1672,10 @@ async def save_markdown_report_to_bucket(
     stored = False
 
     try:
-        from google.cloud import storage
 
         creds_path = settings.resolved_credentials_path
         client_kwargs = {"project": settings.gcp_project_id or None}
         if creds_path and os.path.exists(creds_path):
-            from google.oauth2 import service_account
 
             client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
                 creds_path

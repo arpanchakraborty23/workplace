@@ -1,8 +1,10 @@
 import random
+import secrets
 import string
 import uuid
 from datetime import date
 
+import resend
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
@@ -15,6 +17,8 @@ from app.db.session import get_db
 from app.models.user import Profile, UserAccount, UserRole
 from app.schemas.auth import AuthResponse, AuthUser, SignInRequest, SignUpRequest
 from app.services.cache import CacheKeys, cache
+from app.services.cache import cache as _c
+from app.services.cache import cache as _c2
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -78,7 +82,6 @@ def _send_email(to: str, kind: str, vars: dict[str, str]) -> dict:
         print(f"[dev email] to={to} subject={subject} html={html[:120]}")
         return {"id": "dev-mock", "to": to, "subject": subject}
     try:
-        import resend
 
         resend.api_key = settings.resend_api_key
         resp = resend.Emails.send(
@@ -267,7 +270,6 @@ async def signout(cur=Depends(get_current_user)):
     try:
         await cache.delete(CacheKeys.user(cur["user_id"]))
         # Also clear L1
-        from app.services.cache import cache as _c
 
         _c.clear_l1()
     except Exception:
@@ -338,8 +340,6 @@ async def reset_password(
     )
     if not acc:
         raise HTTPException(status_code=404, detail="User not found")
-    import secrets
-    import string
 
     new_pw = payload.new_password or "".join(
         secrets.choice(string.ascii_letters + string.digits) for _ in range(10)
@@ -386,7 +386,6 @@ async def block_user(
     # Session end for this user: clear cached profile/roles so next request re-reads is_blocked from DB
     try:
         await cache.delete(CacheKeys.user(payload.user_id))
-        from app.services.cache import cache as _c2
 
         _c2.clear_l1()
     except Exception:

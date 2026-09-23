@@ -1,3 +1,5 @@
+from app.services.cache import invalidate_table
+
 """Attendance auto-checkout — fills missing check_out at 21:00 IST (9 PM).
 
 - run_auto_checkout() : scan + fix any rows where check_in exists but
@@ -97,7 +99,6 @@ async def run_auto_checkout(db: AsyncSession, now: datetime | None = None) -> in
             logger.info(f"auto-checkout: fixed {fixed} row(s) at {now_aware.isoformat()} IST")
             # Invalidate attendance cache so next reads see the fix
             try:
-                from app.services.cache import invalidate_table
 
                 await invalidate_table("attendance", "", "")
             except Exception:

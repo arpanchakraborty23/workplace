@@ -1,3 +1,11 @@
+from datetime import date as _date
+
+from sqlalchemy import select as sa_select
+
+from app.models.hr import LeaveType
+from app.models.user import Profile
+from app.utils.notifications import create_notification
+
 """Leave & WFH application endpoint — validates, auto-provisions yearly balance, creates request.
 
 Approval routing stays reporting-based: requests are approved by the requester's
@@ -5,7 +13,6 @@ direct manager_id (team_lead/manager) with admin fallback for top-of-org.
 """
 
 from datetime import datetime
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -15,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.events import event_bus
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.hr import LeaveBalance, LeaveRequest, LeaveType
+from app.models.hr import LeaveBalance, LeaveRequest
 from app.services.cache import invalidate_table
 
 router = APIRouter(prefix="/api/leaves", tags=["leaves"])
@@ -25,7 +32,7 @@ router = APIRouter(prefix="/api/leaves", tags=["leaves"])
 
 @router.get("")
 async def list_leaves(
-    user_id: Optional[str] = Query(None, description="Filter by employee user_id (admin/manager/HR only)"),
+    user_id: str | None = Query(None, description="Filter by employee user_id (admin/manager/HR only)"),
     limit: int = Query(50, le=200),
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
@@ -113,10 +120,7 @@ async def apply_leave(
 
         # Notify the reporting person so they see it in approvals
         try:
-            from sqlalchemy import select as sa_select
 
-            from app.models.user import Profile
-            from app.utils.notifications import create_notification
 
             me_prof = (
                 (await db.execute(sa_select(Profile).where(Profile.user_id == uid)))
@@ -241,10 +245,7 @@ async def apply_leave(
 
     # Notify the reporting person so they see it in approvals
     try:
-        from sqlalchemy import select as sa_select
 
-        from app.models.user import Profile
-        from app.utils.notifications import create_notification
 
         me_prof = (
             (await db.execute(sa_select(Profile).where(Profile.user_id == uid))).scalars().first()
@@ -299,11 +300,7 @@ async def decide_leave(
     if payload.status not in ("approved", "rejected"):
         raise HTTPException(status_code=400, detail="Status must be 'approved' or 'rejected'")
 
-    from sqlalchemy import select as sa_select
 
-    from app.models.hr import LeaveType
-    from app.models.user import Profile
-    from app.utils.notifications import create_notification
 
     uid = user["user_id"]
     req = (
@@ -482,7 +479,6 @@ async def cancel_leave(
             .first()
         )
         if balance:
-            from datetime import date as _date
 
             days = (_date.fromisoformat(req.to_date) - _date.fromisoformat(req.from_date)).days + 1
             balance.used = max(0, balance.used - days)
