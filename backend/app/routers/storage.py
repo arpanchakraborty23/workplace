@@ -19,7 +19,7 @@ from app.models.hr import CompanySettings
 from app.models.user import Profile
 from app.models.workplace import UserStorageQuota, WorkplaceFile
 from app.services.cache import cache
-from app.utils.storage import _categorize, _get_gcs_bucket, _prefix
+from app.utils.storage import FILE_CATEGORIES, LOCAL_FALLBACK, _categorize, _get_gcs_bucket, _prefix
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 

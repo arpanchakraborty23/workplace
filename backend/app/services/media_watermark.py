@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import tempfile
 
-import imageio_ffmpeg  # type: ignore
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
+
+from app.utils.media_watermark import _ffmpeg_exe, _load_font
 
 """Burned-in watermark + real MP4 synthesis for AI Studio media.
 
@@ -51,15 +52,6 @@ def find_logo_path() -> Path | None:
     return None
 
 
-def _load_font(size: int):
-    """Best-effort truetype font, falling back to PIL's bitmap default."""
-
-    for name in ("arial.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans.ttf"):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
 
 
 def apply_image_watermark(image_bytes: bytes) -> bytes:
@@ -122,16 +114,6 @@ def apply_image_watermark(image_bytes: bytes) -> bytes:
         return image_bytes
 
 
-def _ffmpeg_exe() -> str | None:
-    """imageio-ffmpeg static binary first, then system ffmpeg on PATH."""
-    try:
-
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and Path(exe).is_file():
-            return exe
-    except Exception:
-        pass
-    return shutil.which("ffmpeg")
 
 
 def synthesize_video_from_image(
