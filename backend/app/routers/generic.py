@@ -45,6 +45,8 @@ logger = logging.getLogger("markom")
 router = APIRouter(prefix="/api", tags=["generic"])
 
 # Dict maps table name -> model class
+import contextlib
+
 from app.models.audit import AuditLog
 from app.models.hr import (
     Attendance,
@@ -78,7 +80,6 @@ from app.models.workplace import (
     WorkplaceFile,
 )
 from app.utils.generic import _apply_filters, _audit, _serialize_row
-import contextlib
 
 TABLE_MAP: dict[str, Any] = {
     "clients": Client,

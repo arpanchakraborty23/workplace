@@ -1,16 +1,15 @@
-﻿from app.services.cache import invalidate_table
-from app.utils.attendance import _auto_checkout_iso, _should_auto_checkout
-
-import asyncio
+﻿import asyncio
+import contextlib
 import logging
 from datetime import datetime, timedelta, timezone
-import contextlib
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import async_session
 from app.models.hr import Attendance
+from app.services.cache import invalidate_table
+from app.utils.attendance import _auto_checkout_iso, _should_auto_checkout
 
 logger = logging.getLogger("markom")
 

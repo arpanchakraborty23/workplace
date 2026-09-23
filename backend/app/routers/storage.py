@@ -1,3 +1,4 @@
+import contextlib
 import mimetypes
 import ssl as _ssl
 import uuid
@@ -20,7 +21,6 @@ from app.models.user import Profile
 from app.models.workplace import UserStorageQuota, WorkplaceFile
 from app.services.cache import cache
 from app.utils.storage import FILE_CATEGORIES, LOCAL_FALLBACK, _categorize, _get_gcs_bucket, _prefix
-import contextlib
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 

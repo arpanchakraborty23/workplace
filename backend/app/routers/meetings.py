@@ -1,3 +1,4 @@
+import contextlib
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
@@ -26,7 +27,6 @@ from app.models.workplace import (
 from app.routers.livekit import _mint_token
 from app.services.cache import invalidate_table
 from app.utils.notifications import create_notification
-import contextlib
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 

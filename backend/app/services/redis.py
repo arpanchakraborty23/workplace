@@ -4,12 +4,12 @@ Usage:
     from app.services.redis import init_redis, close_redis, get_redis
 """
 
+import contextlib
 import logging
 
 import redis.asyncio as aioredis
 
 from app.core.config import settings
-import contextlib
 
 logger = logging.getLogger(__name__)
 

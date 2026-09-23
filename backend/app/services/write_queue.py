@@ -10,12 +10,12 @@ Usage:
     # fallback to direct DB
 """
 
+import contextlib
 import json
 import logging
 import uuid
 
 from app.services.redis import get_redis
-import contextlib
 
 logger = logging.getLogger("markom.write_queue")
 

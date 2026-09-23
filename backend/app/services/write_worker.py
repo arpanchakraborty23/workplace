@@ -19,8 +19,8 @@ from app.services.write_queue import GROUP, STREAM, ensure_group
 logger = logging.getLogger("markom.write_worker")
 
 # reuse TABLE_MAP from generic
-import uuid
 import contextlib
+import uuid
 
 CONSUMER = f"worker-{uuid.uuid4().hex[:8]}"
 BATCH = 20

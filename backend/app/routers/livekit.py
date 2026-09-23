@@ -97,8 +97,9 @@ async def get_token_get(
 
 
 # ---- Recording (RoomCompositeEgress) — dict-driven request models ----
-from pydantic import BaseModel
 import contextlib
+
+from pydantic import BaseModel
 
 
 class RecordingStartRequest(BaseModel):

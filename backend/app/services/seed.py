@@ -1,5 +1,9 @@
 ﻿import asyncio
+import uuid
+from datetime import datetime
+
 from sqlalchemy import select
+
 from app.core.security import hash_password
 from app.db.session import async_session
 from app.models.hr import LeaveBalance, LeaveType
@@ -7,8 +11,6 @@ from app.models.project import Client, Project
 from app.models.task import Task, TaskAssignee
 from app.models.user import Profile, UserAccount, UserRole
 from app.models.workplace import Channel, ChannelMember
-import uuid
-from datetime import datetime
 
 colleagues = [
     {"full_name": "Priya Patel", "email": "priya@markom.app", "role": "manager", "department": "Engineering", "designation": "Engineering Manager"},
