@@ -14,6 +14,7 @@ from app.db.session import get_db
 from app.models.project import Project, ProjectMember
 from app.models.workplace import Channel, ChannelMember, ChannelRead, Message, WorkplaceFile
 from app.services.cache import CacheKeys, cache
+from app.utils.chat import _is_member
 
 logger = logging.getLogger("markom.chat")
 
@@ -47,13 +48,6 @@ VISIBILITY: dict[str, str] = {
 }
 
 
-async def _is_member(db: AsyncSession, channel_id: str, user_id: str) -> bool:
-    r = await db.execute(
-        select(ChannelMember).where(
-            ChannelMember.channel_id == channel_id, ChannelMember.user_id == user_id
-        )
-    )
-    return r.scalars().first() is not None
 
 
 @router.get("/channels")

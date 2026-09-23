@@ -4,6 +4,7 @@ from sqlalchemy import select as sa_select
 
 from app.models.hr import LeaveType
 from app.models.user import Profile
+from app.utils.leaves import _days
 from app.utils.notifications import create_notification
 
 """Leave & WFH application endpoint — validates, auto-provisions yearly balance, creates request.
@@ -85,13 +86,6 @@ class ApplyPayload(BaseModel):
     reason: str = ""
 
 
-def _days(a: str, b: str) -> int:
-    try:
-        d1 = datetime.strptime(a, "%Y-%m-%d")
-        d2 = datetime.strptime(b, "%Y-%m-%d")
-        return max(1, (d2 - d1).days + 1)
-    except Exception:
-        return 1
 
 
 @router.post("/apply", status_code=201)

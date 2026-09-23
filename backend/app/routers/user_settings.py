@@ -10,7 +10,6 @@ Endpoints:
   PATCH /api/settings/me       -> upsert data_saver / preferences
   GET  /api/settings/{user_id} (admin only) -> inspect any user's settings
 """
-
 import json
 from datetime import datetime
 
@@ -22,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.user_settings import UserSettings
+from app.utils.user_settings import _row_to_resp
 
 router = APIRouter(prefix="/api/settings", tags=["user-settings"])
 
@@ -38,19 +38,6 @@ class SettingsPatch(BaseModel):
     preferences: dict | None = None
 
 
-def _row_to_resp(row: UserSettings) -> dict:
-    prefs = None
-    if row.preferences:
-        try:
-            prefs = json.loads(row.preferences)
-        except Exception:
-            prefs = None
-    return {
-        "user_id": row.user_id,
-        "data_saver": bool(row.data_saver),
-        "preferences": prefs,
-        "updated_at": row.updated_at,
-    }
 
 
 @router.get("/me", response_model=SettingsResponse)
