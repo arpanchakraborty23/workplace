@@ -98,6 +98,7 @@ async def get_token_get(
 
 # ---- Recording (RoomCompositeEgress) — dict-driven request models ----
 from pydantic import BaseModel
+import contextlib
 
 
 class RecordingStartRequest(BaseModel):
@@ -135,7 +136,7 @@ async def start_recording(
         filepath=f"recordings/{room}-{stamp}.mp4",
     )
     if gcp_creds:
-        try:
+        with contextlib.suppress(Exception):
             file_output = lk_api.EncodedFileOutput(
                 filepath=f"recordings/{room}-{stamp}.mp4",
                 gcp=lk_api.GCPUpload(
@@ -143,8 +144,6 @@ async def start_recording(
                     bucket=settings.gcp_bucket_files or "markom-workplace",
                 ),
             )
-        except Exception:
-            pass
     req = lk_api.RoomCompositeEgressRequest(
         room_name=room,
         layout=payload.layout or "grid",
@@ -197,10 +196,8 @@ async def start_recording(
             await db.commit()
     except Exception:
         await db.rollback()
-    try:
+    with contextlib.suppress(Exception):
         await event_bus.broadcast("meetings", "update", "")
-    except Exception:
-        pass
     return {"egress_id": info.egress_id, "room": room}
 
 
@@ -303,10 +300,8 @@ async def stop_recording(
                     )
                 )
                 await db.commit()
-                try:
+                with contextlib.suppress(Exception):
                     await event_bus.broadcast("workplace_files", "insert", stored_path)
-                except Exception:
-                    pass
         except Exception:
             await db.rollback()
     try:

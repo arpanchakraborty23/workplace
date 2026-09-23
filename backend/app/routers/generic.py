@@ -78,6 +78,7 @@ from app.models.workplace import (
     WorkplaceFile,
 )
 from app.utils.generic import _apply_filters, _audit, _serialize_row
+import contextlib
 
 TABLE_MAP: dict[str, Any] = {
     "clients": Client,
@@ -401,10 +402,8 @@ async def generic_list(
                     stmt = stmt.order_by(asc(col) if direction == "asc" else desc(col))
         stmt = stmt.limit(limit)
         if offset:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 stmt = stmt.offset(max(int(offset), 0))
-            except (TypeError, ValueError):
-                pass
 
         if table == "messages":
             res = await db.execute(stmt)
@@ -990,16 +989,12 @@ async def generic_delete(
             for ch in rows:
                 cid = getattr(ch, "id", None)
                 if cid:
-                    try:
+                    with contextlib.suppress(Exception):
                         await db.execute(
                             sa_delete(ChannelMember).where(ChannelMember.channel_id == cid)
                         )
-                    except Exception:
-                        pass
-                    try:
+                    with contextlib.suppress(Exception):
                         await db.execute(sa_delete(Message).where(Message.channel_id == cid))
-                    except Exception:
-                        pass
 
         # Cascade delete for projects
         if table == "projects":
@@ -1056,12 +1051,10 @@ async def generic_delete(
                                 pass
                         await db.delete(proj)
                     # Delete client-level files
-                    try:
+                    with contextlib.suppress(Exception):
                         await db.execute(
                             sa_delete(WorkplaceFile).where(WorkplaceFile.client_id == cid)
                         )
-                    except Exception:
-                        pass
 
         for obj in rows:
             try:

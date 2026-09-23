@@ -172,7 +172,7 @@ class AIStudioService:
             return await _generate_image(db, prompt, user_id, aspect_ratio=aspect_ratio)
 
         # ── Video generation (persists watermarked MP4 + poster + records itself) ─
-        elif mode == "video":
+        if mode == "video":
             return await _generate_video(db, prompt, user_id)
 
         # ── Keyword-triggered media in chat mode ─────────────────────────────────

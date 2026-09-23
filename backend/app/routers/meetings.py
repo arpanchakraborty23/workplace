@@ -26,6 +26,7 @@ from app.models.workplace import (
 from app.routers.livekit import _mint_token
 from app.services.cache import invalidate_table
 from app.utils.notifications import create_notification
+import contextlib
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
@@ -547,10 +548,8 @@ async def share_recording(
 
     await db.commit()
     await invalidate_table("meetings")
-    try:
+    with contextlib.suppress(Exception):
         await event_bus.broadcast("meetings", "update", meeting_id)
-    except Exception:
-        pass
 
     return {
         "ok": True,

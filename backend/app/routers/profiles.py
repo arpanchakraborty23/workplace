@@ -49,8 +49,7 @@ UPDATABLE_FIELDS = {
 
 @router.get("/profiles")
 async def list_profiles(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    rows = (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
-    return rows
+    return (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
 
 
 @router.get("/profiles/{user_id}")

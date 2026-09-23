@@ -36,7 +36,7 @@ def _date_range_for_period(
             )
         return start_d, end_d, sub_periods
 
-    elif period_type == "monthly":
+    if period_type == "monthly":
         try:
             m = int(period) if period else datetime.now().month
         except Exception:
@@ -75,22 +75,22 @@ def _date_range_for_period(
         ]
         return start_d, end_d, sub_periods
 
-    else:  # yearly (default)
-        start_d = f"{year}-01-01"
-        end_d = f"{year}-12-31"
-        sub_periods = []
-        for m in range(1, 13):
-            m_name = datetime(year, m, 1).strftime("%b")
-            _, last_day = monthrange(year, m)
-            sub_periods.append(
-                {
-                    "key": f"{m}",
-                    "label": m_name,
-                    "start": f"{year}-{m:02d}-01",
-                    "end": f"{year}-{m:02d}-{last_day:02d}",
-                }
-            )
-        return start_d, end_d, sub_periods
+    # yearly (default)
+    start_d = f"{year}-01-01"
+    end_d = f"{year}-12-31"
+    sub_periods = []
+    for m in range(1, 13):
+        m_name = datetime(year, m, 1).strftime("%b")
+        _, last_day = monthrange(year, m)
+        sub_periods.append(
+            {
+                "key": f"{m}",
+                "label": m_name,
+                "start": f"{year}-{m:02d}-01",
+                "end": f"{year}-{m:02d}-{last_day:02d}",
+            }
+        )
+    return start_d, end_d, sub_periods
 
 def _calc_score(
     completion_rate: float, on_time_rate: float, punctuality_rate: float, hours_fulfillment: float

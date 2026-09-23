@@ -20,6 +20,7 @@ from app.models.user import Profile
 from app.models.workplace import UserStorageQuota, WorkplaceFile
 from app.services.cache import cache
 from app.utils.storage import FILE_CATEGORIES, LOCAL_FALLBACK, _categorize, _get_gcs_bucket, _prefix
+import contextlib
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
@@ -335,7 +336,7 @@ async def upload(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
     # Temp store in Redis with TTL 2h — for fast preview/list before DB, auto-expire or removed when done
-    try:
+    with contextlib.suppress(Exception):
         await cache.set(
             f"temp:file:{dest_path}",
             {
@@ -346,8 +347,6 @@ async def upload(
             },
             ttl=7200,
         )
-    except Exception:
-        pass
     return {"path": dest_path, "fullPath": dest_path}
 
 
@@ -374,10 +373,8 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
             # expires is seconds from now — must be timedelta, int is treated as absolute timestamp (1970)
             url = blob.generate_signed_url(expiration=timedelta(seconds=expires), method="GET")
             result = {"signedUrl": url, "publicUrl": url}
-            try:
+            with contextlib.suppress(Exception):
                 await cache.set(cache_key, result, ttl=expires)
-            except Exception:
-                pass
             return result
         except Exception as exc:
             proxy_url = build_content_proxy_url(bucket, path)
@@ -387,19 +384,15 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
                 "fallback": True,
                 "reason": str(exc),
             }
-            try:
+            with contextlib.suppress(Exception):
                 await cache.set(cache_key, result, ttl=60)
-            except Exception:
-                pass
             return result
     else:
         # Local fallback: ensure prefix so DB paths without prefix still resolve (fix for old records)
         normalized = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
         result = {"signedUrl": f"/media/{normalized}", "publicUrl": f"/media/{normalized}"}
-        try:
+        with contextlib.suppress(Exception):
             await cache.set(cache_key, result, ttl=expires)
-        except Exception:
-            pass
         return result
 
 
@@ -590,10 +583,8 @@ async def remove(bucket: str, paths: list[str] = Query(...), user=Depends(get_cu
     backend, _, mode = _get_gcs_bucket(bucket)
     for p in paths:
         if mode == "gcs":
-            try:
+            with contextlib.suppress(Exception):
                 backend.blob(p).delete()
-            except Exception:
-                pass
         else:
             fp = Path(backend) / p
             if fp.exists():

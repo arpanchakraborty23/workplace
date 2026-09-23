@@ -9,6 +9,7 @@ import logging
 import redis.asyncio as aioredis
 
 from app.core.config import settings
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +39,8 @@ async def init_redis() -> aioredis.Redis | None:
 async def close_redis() -> None:
     global _client
     if _client is not None:
-        try:
+        with contextlib.suppress(Exception):
             await _client.aclose()
-        except Exception:
-            pass
         _client = None
         logger.info("redis: connection closed")
 

@@ -250,7 +250,7 @@ async def list_messages(
         ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
         if not ch or VISIBILITY.get(ch.type) != "all_authenticated":
             raise HTTPException(status_code=403, detail="Not a member of this channel")
-    msgs = (
+    return (
         (
             await db.execute(
                 select(Message).where(Message.channel_id == channel_id).order_by(Message.created_at)
@@ -259,7 +259,6 @@ async def list_messages(
         .scalars()
         .all()
     )
-    return msgs
 
 
 @router.post("/messages")
@@ -355,12 +354,11 @@ async def list_channel_members(
         ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
         if not ch or VISIBILITY.get(ch.type, "member_only") != "all_authenticated":
             raise HTTPException(status_code=403, detail="Not a member of this channel")
-    rows = (
+    return (
         (await db.execute(select(ChannelMember).where(ChannelMember.channel_id == channel_id)))
         .scalars()
         .all()
     )
-    return rows
 
 
 @router.get("/files")

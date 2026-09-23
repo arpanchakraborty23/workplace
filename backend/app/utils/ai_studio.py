@@ -29,6 +29,7 @@ from app.services.cache import CacheKeys
 from app.services.doc_export import generate_all_docs
 from app.services.media_watermark import apply_image_watermark
 from app.services.policy_ai import generate_policy_answer
+import contextlib
 
 
 def _make_cache_key(mode: str, prompt: str) -> str:
@@ -569,12 +570,10 @@ async def _duckduckgo_search(query: str) -> tuple[str, list[dict[str, str]]]:
                     cleaned = re.sub(r"<[^>]+>", "", snippet).strip()
                     display_url = raw_url
                     if "uddg=" in raw_url:
-                        try:
+                        with contextlib.suppress(Exception):
                             display_url = urllib.parse.unquote(
                                 raw_url.split("uddg=")[1].split("&")[0]
                             )
-                        except Exception:
-                            pass
                     domain = display_url.split("/")[2] if "://" in display_url else display_url
                     title = f"Result from {domain}"
                     if idx < len(titles):

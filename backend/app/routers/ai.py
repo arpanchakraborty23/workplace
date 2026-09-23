@@ -303,19 +303,19 @@ def normalize_model_name(raw_model: str, mode: str = "") -> str:
     m = (raw_model or "").lower()
     if "research" in m or mode == "research":
         return "Research Agent"
-    elif "3.6" in m:
+    if "3.6" in m:
         return "Gemini 3.6 Flash"
-    elif "latest" in m:
+    if "latest" in m:
         return "Gemini Flash Latest"
-    elif "2.5" in m or "2.0" in m or "local" in m:
+    if "2.5" in m or "2.0" in m or "local" in m:
         return "Gemini 2.5 Flash"
-    elif "imagen" in m or mode == "image":
+    if "imagen" in m or mode == "image":
         return "Imagen 3 Studio"
-    elif "veo" in m or mode == "video":
+    if "veo" in m or mode == "video":
         return "Veo 2 Video Studio"
-    elif "policy" in m or mode == "policy":
+    if "policy" in m or mode == "policy":
         return "Policy & HR RAG"
-    elif mode == "web":
+    if mode == "web":
         return "Google Search Grounding"
     return raw_model or "Gemini 3.6 Flash"
 
@@ -834,10 +834,9 @@ async def save_markdown_file(
     """Save an AI response or chat transcript as a .md file directly in GCS bucket."""
     await _require_ai_studio_access(db, user)
     user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", None)
-    result = await save_markdown_report_to_bucket(
+    return await save_markdown_report_to_bucket(
         db=db,
         title=payload.title,
         content=payload.content,
         user_id=user_id,
     )
-    return result

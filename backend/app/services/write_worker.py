@@ -20,6 +20,7 @@ logger = logging.getLogger("markom.write_worker")
 
 # reuse TABLE_MAP from generic
 import uuid
+import contextlib
 
 CONSUMER = f"worker-{uuid.uuid4().hex[:8]}"
 BATCH = 20
@@ -61,10 +62,8 @@ async def write_worker_loop() -> None:
                     except Exception as e:
                         logger.error("write_worker: process %s failed: %s", entry_id, e)
                         # still ack to avoid loop, move to DLQ already
-                        try:
+                        with contextlib.suppress(Exception):
                             await client.xack(STREAM, GROUP, entry_id)
-                        except Exception:
-                            pass
         except asyncio.CancelledError:
             logger.info("write_worker: cancelled")
             break

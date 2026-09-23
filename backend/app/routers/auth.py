@@ -17,6 +17,7 @@ from app.services.cache import CacheKeys, cache
 from app.services.cache import cache as _c
 from app.services.cache import cache as _c2
 from app.utils.auth import _generate_emp_no, _send_email
+import contextlib
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -78,7 +79,7 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
     await db.commit()
     token = create_access_token(user_id, role.role)
     # Prime cache for new session (same as signin) — ensures first /me hits cache with correct role
-    try:
+    with contextlib.suppress(Exception):
         await cache.set(
             CacheKeys.user(user_id),
             {
@@ -105,8 +106,6 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
             },
             ttl=300,
         )
-    except Exception:
-        pass
     return AuthResponse(
         user=AuthUser(id=user_id, email=payload.email, full_name=profile.full_name),
         access_token=token,
