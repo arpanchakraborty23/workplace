@@ -69,7 +69,7 @@ class PolicyAIService:
 
 
     @staticmethod
-    async def PolicyAIService.generate_policy_answer(policy: Policy, query: str) -> str:
+    async def generate_policy_answer(policy: Policy, query: str) -> str:
         """Generate an AI response for an employee query grounded on the policy document."""
         clean_query = query.strip()
         if not clean_query:
@@ -143,7 +143,7 @@ class PolicyAIService:
         if not policy:
             return None
 
-        answer = await PolicyAIService.generate_policy_answer(policy, query)
+        answer = await PolicyAIService.PolicyAIService.generate_policy_answer(policy, query)
         ai_msg = Message(
             channel_id=channel_id,
             sender_id="agent:policy-ai",

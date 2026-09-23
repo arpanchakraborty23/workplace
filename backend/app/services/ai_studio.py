@@ -61,7 +61,7 @@ _cached_creds = None
 
 class AIStudioService:
     @staticmethod
-    def AIStudioService.get_gcp_access_token() -> tuple[str | None, str | None]:
+    def get_gcp_access_token() -> tuple[str | None, str | None]:
         """Obtain valid OAuth2 access token and project ID using GCP service account credentials or ADC."""
         global _cached_creds
         try:

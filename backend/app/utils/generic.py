@@ -1,3 +1,15 @@
+import operator
+
+_OPERATOR_MAP = {
+    "eq": operator.eq,
+    "neq": operator.ne,
+    "gt": operator.gt,
+    "gte": operator.ge,
+    "lt": operator.lt,
+    "lte": operator.le,
+    "in": lambda col, val: col.in_(val),
+    "ilike": lambda col, val: col.ilike(f"%{val}%")
+}
 import json
 from typing import Any
 
@@ -52,29 +64,17 @@ def _apply_filters(stmt, model, params: dict):
     for k, v in params.items():
         if k in ("order", "limit", "offset", "single", "select"):
             continue
-        if "__" in k:
-            op, col = k.split("__", 1)
-        else:
-            op, col = "eq", k
-        if not hasattr(model, col):
+        op, col = k.split("__", 1) if "__" in k else ("eq", k)
+        if not hasattr(model, col) or op not in _OPERATOR_MAP:
             continue
+        
         colattr = getattr(model, col)
+        
         if op == "in":
             vals = v.split(",") if isinstance(v, str) else (v if isinstance(v, list) else [v])
             vals = [_coerce(colattr, x) for x in vals]
-            stmt = stmt.where(colattr.in_(vals))
-        elif op == "eq":
-            stmt = stmt.where(colattr == _coerce(colattr, v))
-        elif op == "neq":
-            stmt = stmt.where(colattr != _coerce(colattr, v))
-        elif op == "gt":
-            stmt = stmt.where(colattr > _coerce(colattr, v))
-        elif op == "gte":
-            stmt = stmt.where(colattr >= _coerce(colattr, v))
-        elif op == "lt":
-            stmt = stmt.where(colattr < _coerce(colattr, v))
-        elif op == "lte":
-            stmt = stmt.where(colattr <= _coerce(colattr, v))
-        elif op == "ilike":
-            stmt = stmt.where(colattr.ilike(f"%{v}%"))
+            stmt = stmt.where(_OPERATOR_MAP[op](colattr, vals))
+        else:
+            stmt = stmt.where(_OPERATOR_MAP[op](colattr, _coerce(colattr, v)))
+            
     return stmt

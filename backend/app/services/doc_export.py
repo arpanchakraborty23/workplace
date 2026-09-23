@@ -27,7 +27,7 @@ logger = logging.getLogger("markom")
 
 class DocExportService:
     @staticmethod
-    def DocExportService.generate_txt(title: str, content: str, sources=None) -> bytes:
+    def generate_txt(title: str, content: str, sources=None) -> bytes:
         lines = [
             "=" * 60,
             f"  {title}",
@@ -45,7 +45,7 @@ class DocExportService:
 
 
     @staticmethod
-    def DocExportService.generate_docx(title: str, content: str, sources=None) -> bytes:
+    def generate_docx(title: str, content: str, sources=None) -> bytes:
         try:
 
             doc = Document()
@@ -93,7 +93,7 @@ class DocExportService:
 
 
     @staticmethod
-    def DocExportService.generate_xlsx(title: str, content: str, sources=None) -> bytes:
+    def generate_xlsx(title: str, content: str, sources=None) -> bytes:
         try:
 
             wb = openpyxl.Workbook()
@@ -145,7 +145,7 @@ class DocExportService:
 
 
     @staticmethod
-    def DocExportService.generate_pptx(title: str, content: str, sources=None) -> bytes:
+    def generate_pptx(title: str, content: str, sources=None) -> bytes:
         try:
 
             prs = Presentation()

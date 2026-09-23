@@ -1,3 +1,5 @@
+from app.services.policy_ai import PolicyAIService
+
 """Corporate policy channels (HR, Attendance, ...) — admin-authored announcement content.
 
 Admins create/publish policy content + optionally attach a PDF from Settings. All
@@ -20,7 +22,7 @@ from app.core.ist import now_ist
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.workplace import Channel, Message, Policy
-from app.services.policy_ai import ensure_policy_channel, generate_policy_answer
+from app.services.policy_ai import ensure_policy_channel
 from app.utils.policies import _audit, _slugify
 
 logger = logging.getLogger("markom")
@@ -244,7 +246,7 @@ async def ask_policy(
     if not p:
         raise HTTPException(status_code=404, detail="Policy not found")
 
-    answer = await generate_policy_answer(p, payload.question)
+    answer = await PolicyAIService.generate_policy_answer(p, payload.question)
     return {
         "policy_id": p.id,
         "policy_title": p.title,

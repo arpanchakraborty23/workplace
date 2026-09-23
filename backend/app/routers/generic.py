@@ -6,7 +6,7 @@ import uuid as _uuid
 from app.core.ist import now_ist
 from app.db.session import async_session
 from app.models.workplace import Message as WorkplaceMessage
-from app.services.ai_studio import execute_ai_request
+from app.services.ai_studio import AIStudioService
 from app.services.attendance import run_auto_checkout
 from app.services.chat_stream import add_pending_message, get_pending_messages
 from app.services.policy_ai import process_policy_channel_message
@@ -721,7 +721,7 @@ async def generic_insert(
                                 query_text = re.sub(
                                     r"^@ai\s*", "", msg_content, flags=re.IGNORECASE
                                 ).strip()
-                                ai_res = await execute_ai_request(s, query_text, model_mode="chat")
+                                ai_res = await AIStudioService.execute_ai_request(s, query_text, model_mode="chat")
                                 answer_text = ai_res.get("text", "")
                                 reply = WorkplaceMessage(
                                     channel_id=channel_id,

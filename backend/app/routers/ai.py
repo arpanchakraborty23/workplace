@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.models.workplace import AISession
 from app.services.ai_studio import (
+    AIStudioService,
     _check_instant_reply,
     _make_cache_key,
     _save_docs_to_storage,
@@ -43,9 +44,7 @@ from app.db.session import get_db
 from app.models.user import Profile
 from app.models.workplace import AIUsageLog
 from app.services.ai_studio import (
-    execute_ai_request,
     save_markdown_report_to_bucket,
-    stream_ai_request,
 )
 from app.services.model_pricing import (
     CURRENCY,
@@ -614,7 +613,7 @@ async def ai_chat(
             else []
         )
 
-        result = await execute_ai_request(
+        result = await AIStudioService.execute_ai_request(
             db=db,
             message=payload.message,
             model_mode=payload.model_mode,
@@ -743,7 +742,7 @@ async def ai_stream_endpoint(
         sources = None
         user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", None)
         try:
-            async for item in stream_ai_request(
+            async for item in AIStudioService.stream_ai_request(
                 message=prompt,
                 model_mode=payload.model_mode,
                 history=history_list,
