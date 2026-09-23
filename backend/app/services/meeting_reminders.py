@@ -4,11 +4,10 @@ sending automatic notifications to top bell icon and email.
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
-from app.core.ist import IST, now_ist, to_ist_naive
+from app.core.ist import now_ist, to_ist_naive
 from app.db.session import async_session
 from app.models.workplace import Meeting, MeetingAttendee
 from app.utils.notifications import create_notification
@@ -23,7 +22,6 @@ async def check_and_send_meeting_reminders() -> int:
     """Scan today's upcoming meetings and dispatch reminders 15 minutes prior."""
     now = now_ist()
     today_str = now.strftime("%Y-%m-%d")
-    lookahead = now + timedelta(minutes=20)
 
     count = 0
     try:

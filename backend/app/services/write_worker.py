@@ -1,3 +1,13 @@
+import re
+from datetime import datetime as _dt
+
+from app.models.hr import Attendance, CompanyHoliday
+from app.models.workplace import Message as WorkplaceMessage
+from app.routers.generic import _audit
+from app.services.ai_studio import execute_ai_request
+from app.services.chat_stream import remove_pending_message
+from app.services.policy_ai import process_policy_channel_message
+
 """Background worker that drains Redis Stream and writes to PG.
 Started in lifespan; checks Redis connection first.
 """
@@ -59,8 +69,7 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
         try:
             # minimal guards already done before enqueue; re-check attendance dup for safety
             if table == "attendance":
-                from datetime import datetime as _dt
-                from app.models.hr import Attendance, CompanyHoliday
+
 
                 uid = clean.get("user_id")
                 wdate = clean.get("work_date")
@@ -111,7 +120,6 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
             await db.flush()
             # audit
             try:
-                from app.routers.generic import _audit
 
                 # fake request-like for audit ip
                 class _Req:
@@ -146,7 +154,6 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                 channel_id = str(getattr(obj, "channel_id", "") or "")
                 # Remove from Redis pending chat buffer now that it's committed to DB
                 try:
-                    from app.services.chat_stream import remove_pending_message
 
                     await remove_pending_message(channel_id, rid)
                     await event_bus.broadcast(
@@ -164,11 +171,7 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                     channel_id.startswith("policy:") or content.lower().startswith("@ai")
                 ):
                     try:
-                        import re
 
-                        from app.models.workplace import Message as WorkplaceMessage
-                        from app.services.ai_studio import execute_ai_request
-                        from app.services.policy_ai import process_policy_channel_message
 
                         async with async_session() as s2:
                             if channel_id.startswith("policy:"):

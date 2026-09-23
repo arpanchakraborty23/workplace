@@ -3,23 +3,32 @@ import logging
 import sys
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
+from fastapi import HTTPException as FastHTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func as _func
 from sqlalchemy import select as _select
+from sqlalchemy import text
 
 from app import models as _models  # noqa: F401 — ensure all models register with Base.metadata
 from app.core.config import settings
 from app.core.exceptions import CustomException
+from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
+from app.core.roles import PAGE_KEYS as _PAGE_KEYS
+from app.core.roles import ROLES as _ROLES
 from app.db.base import Base
 from app.db.session import async_session, engine
 from app.models.hr import CompanySettings as _CompanySettings
+from app.models.hr import LeaveBalance as _LB
 from app.models.hr import LeaveType
+from app.models.user import Profile as _Profile
+from app.models.user import RolePermission as _RolePermission
 from app.routers import (
     ai,
     audit,
@@ -39,7 +48,11 @@ from app.routers import (
     storage,
     user_settings,
 )
+from app.services.attendance import attendance_auto_checkout_loop
+from app.services.cache import cache
+from app.services.meeting_reminders import meeting_reminders_loop
 from app.services.redis import close_redis, init_redis
+from app.services.write_worker import write_worker_loop
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,10 +73,7 @@ async def seed_default_data() -> None:
                 await s.commit()
                 logger.info("background: seeded default leave types")
 
-        from datetime import datetime
 
-        from app.models.hr import LeaveBalance as _LB
-        from app.models.user import Profile as _Profile
 
         year = datetime.utcnow().year
         async with async_session() as s:
@@ -97,7 +107,6 @@ async def seed_default_data() -> None:
         logger.warning("background: leave type seed skipped", exc_info=True)
 
     try:
-        from sqlalchemy import text
 
         async with async_session() as s:
             await s.execute(
@@ -114,10 +123,6 @@ async def seed_default_data() -> None:
         logger.warning("meetings: alter table columns skipped: %s", e)
 
     try:
-        from app.core.roles import DEFAULT_PERMISSIONS as _DEFAULTS
-        from app.core.roles import PAGE_KEYS as _PAGE_KEYS
-        from app.core.roles import ROLES as _ROLES
-        from app.models.user import RolePermission as _RolePermission
 
         async with async_session() as s:
             existing_rps = (
@@ -192,7 +197,6 @@ async def lifespan(app: FastAPI):
 
             # Phase 1b: incremental migrations (idempotent IF NOT EXISTS)
             async with engine.begin() as conn:
-                from sqlalchemy import text
 
                 await conn.execute(
                     text(
@@ -297,7 +301,6 @@ async def lifespan(app: FastAPI):
     async def _flush_stale_cache():
         try:
             await asyncio.sleep(2)  # wait for redis init
-            from app.services.cache import cache
 
             await cache.delete_pattern("user:*")
             cache.clear_l1()
@@ -309,7 +312,6 @@ async def lifespan(app: FastAPI):
 
     # Auto-checkout at 21:00 IST for anyone who forgot to check out
     try:
-        from app.services.attendance import attendance_auto_checkout_loop
 
         asyncio.create_task(attendance_auto_checkout_loop())
         logger.info("startup: attendance auto-checkout scheduler started (21:00 IST)")
@@ -318,7 +320,6 @@ async def lifespan(app: FastAPI):
 
     # Redis Stream write-behind worker (checks connection first, handles bursts)
     try:
-        from app.services.write_worker import write_worker_loop
 
         asyncio.create_task(write_worker_loop())
         logger.info("startup: write_worker started (Redis Stream, checks connection first)")
@@ -327,7 +328,6 @@ async def lifespan(app: FastAPI):
 
     # Meeting auto-reminders (upcoming & daily meetings notification & email)
     try:
-        from app.services.meeting_reminders import meeting_reminders_loop
 
         asyncio.create_task(meeting_reminders_loop())
         logger.info("startup: meeting_reminders scheduler started")
@@ -425,7 +425,6 @@ except Exception as me:
 # Global single handler — CustomException handles all at once (no multiple exception classes)
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    from fastapi import HTTPException as FastHTTPException
 
     origin = request.headers.get("origin") or "*"
     headers = {

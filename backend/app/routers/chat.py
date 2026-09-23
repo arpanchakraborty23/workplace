@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -7,10 +8,11 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
+from app.core.ist import now_ist
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.project import Project, ProjectMember
-from app.models.workplace import Channel, ChannelMember, Message, WorkplaceFile
+from app.models.workplace import Channel, ChannelMember, ChannelRead, Message, WorkplaceFile
 from app.services.cache import CacheKeys, cache
 
 logger = logging.getLogger("markom.chat")
@@ -81,6 +83,112 @@ async def list_channels(db: AsyncSession = Depends(get_db), user=Depends(get_cur
     return visible
 
 
+@router.get("/overview")
+async def chat_overview(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    """Messenger-style inbox overview: one row per visible channel with the
+    latest message preview + accurate unread count for the current user.
+
+    Unread = messages in channel with created_at > last_read_at
+    (or all messages if never opened) and sender_id != me.
+    """
+    uid = user["user_id"]
+
+    member_res = await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid))
+    member_ids = set(member_res.scalars().all())
+    all_channels = (await db.execute(select(Channel))).scalars().all()
+    visible = [c for c in all_channels if VISIBILITY.get(c.type, "member_only") == "all_authenticated" or c.id in member_ids]
+    if not visible:
+        return []
+
+    read_res = await db.execute(select(ChannelRead).where(ChannelRead.user_id == uid))
+    reads: dict[str, object] = {r.channel_id: r.last_read_at for r in read_res.scalars().all()}
+
+    overview: list[dict] = []
+    for ch in visible:
+        last_read = reads.get(ch.id)
+        # Latest message for preview
+        last_msg = (
+            (
+                await db.execute(
+                    select(Message)
+                    .where(Message.channel_id == ch.id)
+                    .order_by(desc(Message.created_at))
+                    .limit(1)
+                )
+            )
+            .scalars()
+            .first()
+        )
+        # Unread count (exclude own messages)
+        count_stmt = select(func.count()).select_from(Message).where(
+            Message.channel_id == ch.id, Message.sender_id != uid
+        )
+        if last_read is not None:
+            count_stmt = count_stmt.where(Message.created_at > last_read)
+        unread = (await db.execute(count_stmt)).scalar() or 0
+        overview.append(
+            {
+                "channel_id": ch.id,
+                "unread_count": int(unread),
+                "last_message_at": last_msg.created_at.isoformat() if last_msg and last_msg.created_at else None,
+                "last_message_preview": (last_msg.content or "")[:160] if last_msg else "",
+                "last_sender_id": last_msg.sender_id if last_msg else None,
+            }
+        )
+    # Most recent activity first (channels without messages sink to bottom)
+    overview.sort(key=lambda r: r["last_message_at"] or "", reverse=True)
+    return overview
+
+
+@router.post("/channels/{channel_id}/read")
+async def mark_channel_read(
+    channel_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+):
+    """Mark a channel as read up to now (clears its unread badge)."""
+    uid = user["user_id"]
+    if not await _is_member(db, channel_id, uid):
+        ch = (await db.execute(select(Channel).where(Channel.id == channel_id))).scalars().first()
+        if not ch or VISIBILITY.get(ch.type) != "all_authenticated":
+            raise HTTPException(status_code=403, detail="Not a member of this channel")
+    existing = (
+        (await db.execute(select(ChannelRead).where(ChannelRead.channel_id == channel_id, ChannelRead.user_id == uid)))
+        .scalars()
+        .first()
+    )
+    now = now_ist()
+    if existing:
+        existing.last_read_at = now
+    else:
+        db.add(ChannelRead(channel_id=channel_id, user_id=uid, last_read_at=now))
+    await db.commit()
+    await event_bus.broadcast("chat_overview", "update", channel_id, {"channel_id": channel_id})
+    return {"ok": True, "channel_id": channel_id}
+
+
+@router.post("/read-all")
+async def mark_all_read(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    """Mark every visible channel as read (clears all badges)."""
+    uid = user["user_id"]
+    member_res = await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid))
+    member_ids = set(member_res.scalars().all())
+    all_channels = (await db.execute(select(Channel))).scalars().all()
+    visible_ids = [c.id for c in all_channels if VISIBILITY.get(c.type, "member_only") == "all_authenticated" or c.id in member_ids]
+    now = now_ist()
+    for cid in visible_ids:
+        existing = (
+            (await db.execute(select(ChannelRead).where(ChannelRead.channel_id == cid, ChannelRead.user_id == uid)))
+            .scalars()
+            .first()
+        )
+        if existing:
+            existing.last_read_at = now
+        else:
+            db.add(ChannelRead(channel_id=cid, user_id=uid, last_read_at=now))
+    await db.commit()
+    await event_bus.broadcast("chat_overview", "update", "all")
+    return {"ok": True, "marked": len(visible_ids)}
+
+
 @router.post("/channels")
 async def create_channel(
     payload: CreateChannelRequest,
@@ -108,7 +216,6 @@ async def create_channel(
         if not payload.name or not payload.name.strip():
             raise HTTPException(status_code=400, detail="Group name is required")
         # use uuid for private groups to avoid collisions
-        import uuid
 
         ch_id = f"private:{uuid.uuid4()}"
         # normalize type to 'private' for storage
@@ -182,6 +289,20 @@ async def send_message(
     db.add(msg)
     await db.commit()
     await db.refresh(msg)
+    # Sender has seen their own message — keep their badge at 0 for this channel
+    try:
+        existing_read = (
+            (await db.execute(select(ChannelRead).where(ChannelRead.channel_id == payload.channel_id, ChannelRead.user_id == user["user_id"])))
+            .scalars()
+            .first()
+        )
+        if existing_read:
+            existing_read.last_read_at = now_ist()
+        else:
+            db.add(ChannelRead(channel_id=payload.channel_id, user_id=user["user_id"], last_read_at=now_ist()))
+        await db.commit()
+    except Exception:
+        pass
     logger.info(
         f"[CHAT] Message sent: channel={payload.channel_id} sender={user['user_id']} id={msg.id} has_file={bool(payload.file_id)} file_id={payload.file_id}"
     )

@@ -15,7 +15,7 @@ from app.core.roles import (
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.user import Profile, RolePermission, UserPermission, UserRole
-from app.services.cache import invalidate_table
+from app.services.cache import CacheKeys, cache, invalidate_table
 
 router = APIRouter(prefix="/api", tags=["profiles"])
 
@@ -85,7 +85,6 @@ async def update_profile(
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
     await invalidate_table("profiles", str(user_id))
     try:
-        from app.services.cache import CacheKeys, cache
 
         await cache.delete(CacheKeys.user(user_id))
         cache.clear_l1()
@@ -127,7 +126,6 @@ async def update_role(
     await invalidate_table("user_roles", str(user_id))
     # Session cache: force re-read from DB on next request (Option 3 — session ends -> DB)
     try:
-        from app.services.cache import CacheKeys, cache
 
         await cache.delete(CacheKeys.user(user_id))
         cache.clear_l1()

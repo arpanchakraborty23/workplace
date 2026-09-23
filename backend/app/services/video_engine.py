@@ -1,3 +1,10 @@
+from __future__ import annotations
+
+import math
+
+import imageio_ffmpeg  # type: ignore
+from PIL import Image, ImageDraw, ImageFont
+
 """Video Generation Engine — EXPERIMENT (single-file, self-contained).
 
 Goal: real *semantic* video under a hard **₹20 max per-request budget** using
@@ -26,7 +33,6 @@ so the marginal render cost is ₹0 and the billed flat fee (₹15 in the price
 book) always stays inside the ₹20 budget cap.
 """
 
-from __future__ import annotations
 
 import io
 import logging
@@ -349,7 +355,6 @@ def build_plan(user_prompt: str) -> MotionPlan:
 
 def _find_ffmpeg() -> str | None:
     try:
-        import imageio_ffmpeg  # type: ignore
 
         exe = imageio_ffmpeg.get_ffmpeg_exe()
         if exe and Path(exe).is_file():
@@ -360,7 +365,6 @@ def _find_ffmpeg() -> str | None:
 
 
 def _load_font(size: int):
-    from PIL import ImageFont
 
     for name in ("arial.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans.ttf"):
         try:
@@ -372,7 +376,6 @@ def _load_font(size: int):
 
 def _draw_watermark(frame) -> None:
     """Burn the Markom Production pill into a frame (in place)."""
-    from PIL import ImageDraw
 
     w, h = frame.size
     draw = ImageDraw.Draw(frame)
@@ -390,7 +393,6 @@ def _draw_watermark(frame) -> None:
 
 def _crop_window(kind: str, cover, w: int, h: int, t: float, frame_idx: int):
     """Compute the (left, top) crop for frame progress t in [0, 1]."""
-    import math
 
     cw, ch = cover.size
     if kind == ZOOM_IN:
@@ -448,7 +450,6 @@ def render_video(poster_bytes: bytes, plan: MotionPlan) -> bytes:
 
     Raises RuntimeError instead of ever returning a stock/sample clip.
     """
-    from PIL import Image
 
     exe = _find_ffmpeg()
     if not exe:

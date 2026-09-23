@@ -59,6 +59,18 @@ class ChannelMember(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
 
 
+class ChannelRead(Base):
+    """Per-user read receipt — tracks the last time a user opened a channel.
+
+    Unread count for (user, channel) = messages in channel with
+    created_at > last_read_at and sender_id != user. No row = never read."""
+
+    __tablename__ = "channel_reads"
+    channel_id: Mapped[str] = mapped_column(String, primary_key=True, index=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True, index=True)
+    last_read_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
+
+
 class Message(Base):
     __tablename__ = "messages"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))

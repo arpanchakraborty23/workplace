@@ -1,3 +1,5 @@
+from app.services.ai_studio import _call_vertex_ai_generate
+
 """Policy AI Service — powers conversational Q&A for policy channels.
 
 Supports:
@@ -85,7 +87,6 @@ async def generate_policy_answer(policy: Policy, query: str) -> str:
 
     # ── Option 1: Vertex AI (with Service Account Credentials) ──
     try:
-        from app.services.ai_studio import _call_vertex_ai_generate
 
         prompt = (
             "You are the official Policy AI Assistant for Markom Workplace.\n"

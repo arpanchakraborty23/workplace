@@ -15,8 +15,18 @@ from app.db.session import get_db
 from app.models.hr import Attendance, LeaveRequest
 from app.models.project import Project, ProjectMember
 from app.models.task import Task, TaskAssignee
-from app.models.workplace import Meeting, MeetingAttendee
+from app.models.workplace import (
+    CalendarEvent,
+    Channel,
+    ChannelMember,
+    Meeting,
+    MeetingAttendee,
+    MeetingKnock,
+    Message,
+)
+from app.routers.livekit import _mint_token
 from app.services.cache import invalidate_table
+from app.utils.notifications import create_notification
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
@@ -183,7 +193,6 @@ async def create_meeting(
             MeetingAttendee(meeting_id=meeting.id, user_id=uid, status="invited", is_host=is_host)
         )
     # Auto-notifications dict-driven
-    from app.utils.notifications import create_notification
 
     actor_name = getattr(user.get("profile"), "full_name", None) or "A colleague"
     for uid in attendees:
@@ -291,40 +300,92 @@ async def direct_call(
                     exists.status = "ringing"
     else:
         all_ids = sorted({*payload.callee_ids, host_id})
-        short = uuid.uuid4().hex[:6]
-        room = f"call:{':'.join(all_ids)}:{short}"
+        room = f"call:{':'.join(all_ids)}"
         title = payload.title or f"Call with {', '.join(payload.callee_ids[:2])}"
         now_iso = now_ist().isoformat()
-        meeting = Meeting(
-            created_by=host_id,
-            title=title,
-            project_id=None,
-            kind="call",
-            status="ringing",
-            scheduled_at=now_iso,
-            duration_minutes=30,
-            meeting_link=room,
+        
+        # Look for existing meeting for this pair
+        meeting = (
+            (await db.execute(select(Meeting).where(Meeting.meeting_link == room)))
+            .scalars()
+            .first()
         )
-        db.add(meeting)
-        await db.flush()
-        for uid in all_ids:
-            is_host = 1 if uid == host_id else 0
-            db.add(
-                MeetingAttendee(
-                    meeting_id=meeting.id,
-                    user_id=uid,
-                    status="ringing" if uid != host_id else "joined",
-                    joined_at=now_iso if is_host else None,
-                    is_host=is_host,
-                )
+        
+        if not meeting:
+            meeting = Meeting(
+                created_by=host_id,
+                title=title,
+                project_id=None,
+                kind="call",
+                status="ringing",
+                scheduled_at=now_iso,
+                duration_minutes=30,
+                meeting_link=room,
             )
+            db.add(meeting)
+            await db.flush()
+            for uid in all_ids:
+                is_host = 1 if uid == host_id else 0
+                db.add(
+                    MeetingAttendee(
+                        meeting_id=meeting.id,
+                        user_id=uid,
+                        status="ringing" if uid != host_id else "joined",
+                        joined_at=now_iso if is_host else None,
+                        is_host=is_host,
+                    )
+                )
+        else:
+            meeting.scheduled_at = now_iso
+            meeting.status = "ringing"
+            meeting.title = title
+            # Update attendees
+            for uid in all_ids:
+                is_host = 1 if uid == host_id else 0
+                exists = (
+                    (await db.execute(
+                        select(MeetingAttendee).where(
+                            MeetingAttendee.meeting_id == meeting.id,
+                            MeetingAttendee.user_id == uid
+                        )
+                    ))
+                    .scalars()
+                    .first()
+                )
+                if not exists:
+                    db.add(MeetingAttendee(
+                        meeting_id=meeting.id,
+                        user_id=uid,
+                        status="ringing" if uid != host_id else "joined",
+                        joined_at=now_iso if is_host else None,
+                        is_host=is_host
+                    ))
+                else:
+                    exists.status = "ringing" if uid != host_id else "joined"
+                    exists.joined_at = now_iso if is_host else None
+
+        # Post to DM channel
+        if len(all_ids) == 2:
+            dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
+            ch = (await db.execute(select(Channel).where(Channel.id == dm_id))).scalars().first()
+            if not ch:
+                ch = Channel(id=dm_id, name="DM", type="dm")
+                db.add(ch)
+                db.add(ChannelMember(channel_id=dm_id, user_id=all_ids[0]))
+                db.add(ChannelMember(channel_id=dm_id, user_id=all_ids[1]))
+                await db.flush()
+            
+            db.add(Message(
+                channel_id=dm_id,
+                sender_id=host_id,
+                content=f"\U0001f4de Call started. [Join Call](/meetings?room={room})"
+            ))
 
     caller_name = "A colleague"
     if user.get("profile"):
         caller_name = getattr(user["profile"], "full_name", None) or "A colleague"
 
     # Ringtone notifications dict
-    from app.utils.notifications import create_notification
 
     call_title = payload.title or (meeting.title if meeting else "Meeting")
     for uid in payload.callee_ids:
@@ -345,6 +406,13 @@ async def direct_call(
     await invalidate_table("meetings", user["user_id"], str(meeting.id))
     for uid in payload.callee_ids:
         await invalidate_table("notifications", uid)
+    
+    if not payload.room_override:
+        all_ids = sorted({*payload.callee_ids, host_id})
+        if len(all_ids) == 2:
+            dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
+            await event_bus.broadcast("chat", "message", dm_id)
+            
     return {"meeting_id": meeting.id, "room": room, "title": call_title}
 
 
@@ -357,7 +425,7 @@ async def list_meetings(
     user=Depends(get_current_user),
 ):
     # Scope filter dict — IST
-    now = now_ist().isoformat()
+    now_ist().isoformat()
     uid = user["user_id"]
 
     # Get attendee meeting_ids for user
@@ -393,11 +461,10 @@ async def list_meetings(
     def _is_upcoming(m: Meeting) -> bool:
         if m.status not in ("scheduled", "ringing", "ongoing"):
             return False
-        if m.status in ("ringing", "ongoing"):
-            return True
         m_dt = to_ist_naive(m.scheduled_at)
         dur = int(getattr(m, "duration_minutes", 30) or 30)
-        return (m_dt + timedelta(minutes=dur)) >= now_dt
+        # Give a 2-hour buffer for meetings that might run long, but don't keep them forever.
+        return (m_dt + timedelta(minutes=dur + 120)) >= now_dt
 
     def _is_history(m: Meeting) -> bool:
         if m.status in ("ended", "cancelled"):
@@ -791,22 +858,52 @@ async def get_meeting(
     return {"meeting": mt, "attendees": attendees, "is_host": mt.created_by == user["user_id"]}
 
 
-@router.post("/meetings/{meeting_id}/end")
+@router.post("/meetings/{meeting_id_or_link:path}/end")
 async def end_meeting(
-    meeting_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
+    meeting_id_or_link: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    mt = (await db.execute(select(Meeting).where(Meeting.id == meeting_id))).scalars().first()
+    clean_link = meeting_id_or_link.strip()
+    colon_link = clean_link.replace("-", ":")
+    mt = (
+        (await db.execute(
+            select(Meeting).where(
+                or_(
+                    Meeting.id == clean_link,
+                    Meeting.meeting_link == clean_link,
+                    Meeting.meeting_link == colon_link
+                )
+            )
+        )).scalars().first()
+    )
     if not mt:
         raise HTTPException(status_code=404, detail="Meeting not found")
-    if mt.created_by != user["user_id"]:
-        raise HTTPException(status_code=403, detail="Only host (creator) can end meeting")
-    mt.status = "ended"
-    # Compute durations for attendees who joined
+
+    uid = user["user_id"]
     attendees = (
-        (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == meeting_id)))
+        (await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == mt.id)))
         .scalars()
         .all()
     )
+
+    is_attendee = any(a.user_id == uid for a in attendees)
+    if mt.created_by != uid and (mt.kind != "call" or not is_attendee):
+        raise HTTPException(status_code=403, detail="Only host (creator) can end meeting")
+
+    # Missed call logic
+    if mt.kind == "call" and len(attendees) == 2 and mt.status != "ended":
+        host_id = mt.created_by
+        callee = next((a for a in attendees if a.user_id != host_id), None)
+        if callee and not callee.joined_at:
+            all_ids = sorted([host_id, callee.user_id])
+            dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
+            db.add(Message(
+                channel_id=dm_id,
+                sender_id=host_id,
+                content="\u274c Missed call"
+            ))
+            await event_bus.broadcast("chat", "message", dm_id)
+
+    mt.status = "ended"
     now = now_ist().isoformat()
     for at in attendees:
         if at.joined_at and not at.left_at:
@@ -820,9 +917,9 @@ async def end_meeting(
             except Exception:
                 pass
     await db.commit()
-    await event_bus.broadcast("meetings", "update", meeting_id)
-    await invalidate_table("meetings", user["user_id"], meeting_id)
-    return {"ok": True, "meeting_id": meeting_id}
+    await event_bus.broadcast("meetings", "update", str(mt.id) or "")
+    await invalidate_table("meetings", user["user_id"], str(mt.id))
+    return {"ok": True, "meeting_id": mt.id}
 
 
 @router.get("/meetings/{meeting_id}/attendance")
@@ -864,9 +961,7 @@ class KnockDecision(_BM):
 async def list_knocks(
     room: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    from datetime import datetime
 
-    from app.models.workplace import MeetingKnock
 
     clean = room.strip()
     room_variants = {
@@ -909,8 +1004,6 @@ async def decide_knock(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    from app.core.ist import now_ist
-    from app.models.workplace import MeetingKnock
 
     k = (
         (await db.execute(select(MeetingKnock).where(MeetingKnock.id == knock_id)))
@@ -926,7 +1019,6 @@ async def decide_knock(
     if payload.decision == "admitted":
         identity = f"guest:{k.id[:8]}{uuid.uuid4().hex[:4]}"
         try:
-            from app.routers.livekit import _mint_token
 
             k.guest_token = _mint_token(k.meeting_link, identity, k.guest_name)
         except Exception as e:
@@ -1043,7 +1135,6 @@ async def create_daily_meeting(
             )
 
     # In-app notifications and email dispatch to all attendees
-    from app.utils.notifications import create_notification
 
     actor_name = getattr(user.get("profile"), "full_name", None) or "A colleague"
     day_abbrs = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -1099,7 +1190,6 @@ async def list_events(
     db: AsyncSession = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    from app.models.workplace import CalendarEvent
 
     y, m = map(int, month.split("-"))
     nm = m + 1 if m < 12 else 1
@@ -1130,7 +1220,6 @@ async def list_events(
 async def create_event(
     payload: EventCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    from app.models.workplace import CalendarEvent
 
     if not payload.title.strip() or not payload.event_date:
         raise HTTPException(status_code=400, detail="Title and date required")
@@ -1182,7 +1271,6 @@ async def create_event(
 async def delete_event(
     event_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-    from app.models.workplace import CalendarEvent
 
     ev = (
         (await db.execute(select(CalendarEvent).where(CalendarEvent.id == event_id)))
@@ -1231,8 +1319,7 @@ async def update_meeting(
 
     # Client verification if client_id is updated
     target_client_id = payload.client_id if payload.client_id is not None else mt.client_id
-    if target_client_id and target_client_id != "none" and target_client_id != mt.client_id:
-        if not await _can_access_client(db, user, target_client_id):
+    if target_client_id and target_client_id != "none" and target_client_id != mt.client_id and not await _can_access_client(db, user, target_client_id):
             raise HTTPException(
                 status_code=403,
                 detail="Forbidden: only users dealing with this client or managers can access client information",
@@ -1464,7 +1551,6 @@ async def delete_meeting(
             status_code=403, detail="Only the host or admin can delete this meeting"
         )
 
-    from app.models.workplace import MeetingKnock
 
     # If delete_series is requested and it's a recurring series:
     if delete_series and mt.meeting_link and mt.meeting_link.startswith("mtg:daily:"):

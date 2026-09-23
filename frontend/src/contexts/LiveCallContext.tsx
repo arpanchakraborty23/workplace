@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { LiveKitRoom, useTracks, useParticipants, useLocalParticipant, VideoTrack } from "@livekit/components-react";
 import { Track } from "livekit-client";
 import "@livekit/components-styles";
@@ -40,6 +41,23 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
+  const location = useLocation();
+  const prevPath = useRef(location.pathname);
+
+  useEffect(() => {
+    if (!session) {
+      prevPath.current = location.pathname;
+      return;
+    }
+    if (location.pathname !== prevPath.current) {
+      if (location.pathname === "/meetings") {
+        setMinimized(false);
+      } else {
+        setMinimized(true);
+      }
+      prevPath.current = location.pathname;
+    }
+  }, [location.pathname, session]);
 
   const startCall = useCallback(async (rawRoom: string, initialTitle?: string) => {
     const room = sanitizeRoom(rawRoom);
@@ -89,10 +107,22 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const leave = useCallback(() => {
+  const leave = useCallback(async () => {
+    if (session?.roomName) {
+      try {
+        const t = localStorage.getItem("mk_token");
+        const h = t ? { Authorization: `Bearer ${t}` } : {};
+        await fetch(`${API_URL}/api/meetings/by-link/${encodeURIComponent(session.roomName)}/end`, {
+          method: "POST",
+          headers: h
+        });
+      } catch (err) {
+        console.error("Failed to end meeting on backend:", err);
+      }
+    }
     setSession(null);
     setMinimized(false);
-  }, []);
+  }, [session]);
 
   return (
     <Ctx.Provider value={{ session, joining, error, minimized, startCall, leave, minimize: () => setMinimized(true), restore: () => setMinimized(false) }}>

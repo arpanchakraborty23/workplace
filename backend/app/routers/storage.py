@@ -1,11 +1,17 @@
+import logging
 import mimetypes
 import os
+import ssl as _ssl
 import uuid
+from datetime import datetime as _dt
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
+from google.cloud import storage  # noqa
+from google.oauth2 import service_account
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,11 +76,9 @@ def _get_gcs_bucket(bucket_key: str):
     if cache_key in _gcs_client_cache:
         return _gcs_client_cache[cache_key], bucket_name, "gcs"
     try:
-        from google.cloud import storage
 
         client_kwargs = {"project": settings.gcp_project_id or None}
         if has_creds:
-            from google.oauth2 import service_account
 
             client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
                 credentials_path
@@ -84,7 +88,6 @@ def _get_gcs_bucket(bucket_key: str):
         _gcs_client_cache[cache_key] = bucket
         return bucket, bucket_name, "gcs"
     except Exception as exc:
-        import logging
 
         logging.warning("GCS client initialization failed: %s. Falling back to local.", exc)
         LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
@@ -460,9 +463,7 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
     prefix = _prefix(bucket)
     full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
     if mode == "gcs":
-        from datetime import timedelta
 
-        from google.cloud import storage  # noqa
 
         blob = backend.blob(full_path)
         try:
@@ -727,11 +728,9 @@ def store_recording_from_url(src_url: str, room: str) -> dict:
     Returns {path, mode, kind, size}. The caller stores the object path in the
     meeting row; the frontend resolves it to a signed/media URL exactly like
     avatars and files."""
-    import ssl as _ssl
 
     backend, _, mode = _get_gcs_bucket("recordings")
     stamp = int(uuid.uuid4().hex[:8], 16)
-    from datetime import datetime as _dt
 
     safe_room = "".join(c if c.isalnum() or c in "-_" else "_" for c in room) or "meeting"
     dest = f"recordings/{safe_room}-{_dt.now().strftime('%Y%m%d-%H%M%S')}-{stamp}.mp4"

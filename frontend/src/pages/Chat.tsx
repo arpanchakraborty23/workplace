@@ -6,6 +6,7 @@ import { AppLayout } from "@/components/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveCall } from "@/contexts/LiveCallContext";
 import { useDirectory, initials } from "@/hooks/use-workplace";
+import { useChatUnread, previewText } from "@/hooks/use-chat-unread";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,6 +50,32 @@ function fmtDateTime(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
   return d.toLocaleString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function fmtPreviewTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { day: "2-digit", month: "short" });
+}
+
+function UnreadBadge({ count }: { count: number }) {
+  if (!count || count <= 0) return null;
+  const label = count > 99 ? "99+" : String(count);
+  return (
+    <span
+      className="ml-auto shrink-0 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-primary text-primary-foreground text-[10px] font-semibold leading-none"
+      title={`${count} unread message${count === 1 ? "" : "s"}`}
+    >
+      {label}
+    </span>
+  );
 }
 
 export default function Chat() {
@@ -245,6 +272,16 @@ export default function Chat() {
 
   const selfId = user?.id;
   const selfName = user?.user_metadata?.full_name || user?.email || "You";
+
+  const { unreadOf, totalUnread, markRead, markAllRead, byChannel: overviewByChannel } = useChatUnread();
+
+  // Mark the open channel read whenever its messages load / change
+  useEffect(() => {
+    if (activeId && unreadOf(activeId) > 0) {
+      void markRead(activeId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, messages.length]);
 
   const peers = useMemo(() => people.filter((p) => p.user_id !== selfId), [people, selfId]);
 
@@ -552,17 +589,41 @@ export default function Chat() {
         {/* ── Sidebar (hideable to make chat bigger) ── */}
         <aside className={`w-60 shrink-0 flex-col border-r border-border bg-card ${sidebarCollapsed ? "hidden" : activeId ? "hidden md:flex" : "flex"}`}>
           <div className="px-3 h-11 flex items-center justify-between border-b border-border">
-            <span className="text-[13px] font-medium">Chat</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={() => setSidebarCollapsed(true)}
-              title="Hide sidebar — expand chat"
-              aria-label="Hide sidebar"
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </Button>
+            <span className="text-[13px] font-medium flex items-center gap-1.5">
+              Chat
+              {totalUnread > 0 && (
+                <span
+                  className="min-w-[16px] h-4 px-1 grid place-items-center rounded-full bg-primary text-primary-foreground text-[10px] font-semibold leading-none"
+                  title={`${totalUnread} unread message${totalUnread === 1 ? "" : "s"} across conversations`}
+                >
+                  {totalUnread > 99 ? "99+" : totalUnread}
+                </span>
+              )}
+            </span>
+            <div className="flex items-center">
+              {totalUnread > 0 && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7"
+                  onClick={() => void markAllRead()}
+                  title="Mark all as read"
+                  aria-label="Mark all messages as read"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                onClick={() => setSidebarCollapsed(true)}
+                title="Hide sidebar — expand chat"
+                aria-label="Hide sidebar"
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto py-2">
             {/* Favorites — pinned to top */}
@@ -578,19 +639,32 @@ export default function Chat() {
                     <Star className="h-3 w-3 fill-amber-500 text-amber-500" /> Favorites
                   </div>
                   <div className="space-y-px px-1">
-                    {favPrivate.map((c) => (
+                    {favPrivate.map((c) => {
+                      const unread = unreadOf(c.id);
+                      const row = overviewByChannel[c.id];
+                      return (
                       <button
                         key={`fav-${c.id}`}
                         onClick={() => openChannel(c.id)}
-                        className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
+                        className={`flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-[12px] transition-colors ${
                           activeId === c.id ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20" : "text-foreground hover:bg-muted"
                         }`}
                       >
-                        <Users className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                        <span className="truncate">{c.name}</span>
-                        <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
+                        <span className="flex w-full items-center gap-2 min-w-0">
+                          <Users className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span className="truncate">{c.name}</span>
+                          <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
+                          {unread > 0 && <UnreadBadge count={unread} />}
+                        </span>
+                        {unread > 0 && row?.last_message_preview && (
+                          <span className="flex w-full items-center gap-2 pl-6 text-[10px] text-muted-foreground truncate">
+                            <span className="truncate">{previewText(row.last_message_preview)}</span>
+                            <span className="ml-auto shrink-0 text-[9px]">{fmtPreviewTime(row.last_message_at)}</span>
+                          </span>
+                        )}
                       </button>
-                    ))}
+                      );
+                    })}
                     {favPolicies.map((p) => (
                       <button
                         key={`fav-policy-${p.id}`}
@@ -607,19 +681,30 @@ export default function Chat() {
                     {favPeers.map((p) => {
                       const dmId = `dm:${[selfId, p.user_id].sort().join(":")}`;
                       const isActive = activeId === dmId;
+                      const unread = unreadOf(dmId);
+                      const row = overviewByChannel[dmId];
                       return (
                         <button
                           key={`fav-dm-${p.user_id}`}
                           onClick={() => openDm(p.user_id)}
-                          className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors ${
+                          className={`flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-[12px] transition-colors ${
                             isActive ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20" : "text-foreground hover:bg-muted"
                           }`}
                         >
-                          <Avatar className="h-5 w-5">
-                            <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
-                          </Avatar>
-                          <span className="truncate">{p.full_name || "Contact"}</span>
-                          <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
+                          <span className="flex w-full items-center gap-2 min-w-0">
+                            <Avatar className="h-5 w-5">
+                              <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
+                            </Avatar>
+                            <span className="truncate">{p.full_name || "Contact"}</span>
+                            <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
+                            {unread > 0 && <UnreadBadge count={unread} />}
+                          </span>
+                          {unread > 0 && row?.last_message_preview && (
+                            <span className="flex w-full items-center gap-2 pl-7 text-[10px] text-muted-foreground truncate">
+                              <span className="truncate">{previewText(row.last_message_preview)}</span>
+                              <span className="ml-auto shrink-0 text-[9px]">{fmtPreviewTime(row.last_message_at)}</span>
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -650,20 +735,31 @@ export default function Chat() {
               )}
               {privateChannels.map((c) => {
                 const fav = isFavorite(c.id);
+                const unread = unreadOf(c.id);
+                const row = overviewByChannel[c.id];
                 return (
                 <div
                   key={c.id}
-                  className={`group flex w-full items-center gap-1 rounded px-1.5 py-1 transition-colors ${
-                    activeId === c.id ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-muted"
+                  className={`group flex w-full items-start gap-1 rounded px-1.5 py-1 transition-colors ${
+                    activeId === c.id ? "bg-sidebar-accent text-sidebar-accent-foreground" : unread > 0 ? "text-foreground" : "text-muted-foreground hover:bg-muted"
                   }`}
                 >
                   <button
                     onClick={() => openChannel(c.id)}
-                    className="flex flex-1 items-center gap-2 min-w-0 text-left"
+                    className="flex flex-1 flex-col gap-0.5 min-w-0 text-left"
                   >
-                    <Users className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate text-[12px]">{c.name}</span>
-                    <span className="ml-auto hidden sm:inline text-[9px] px-1 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">private</span>
+                    <span className="flex w-full items-center gap-2 min-w-0">
+                      <Users className="h-3.5 w-3.5 shrink-0" />
+                      <span className={`truncate text-[12px] ${unread > 0 ? "font-medium text-foreground" : ""}`}>{c.name}</span>
+                      <span className="ml-auto hidden sm:inline text-[9px] px-1 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">private</span>
+                      {unread > 0 && <UnreadBadge count={unread} />}
+                    </span>
+                    {unread > 0 && row?.last_message_preview && (
+                      <span className="flex w-full items-center gap-2 pl-6 text-[10px] text-muted-foreground truncate">
+                        <span className="truncate">{previewText(row.last_message_preview)}</span>
+                        <span className="ml-auto shrink-0 text-[9px]">{fmtPreviewTime(row.last_message_at)}</span>
+                      </span>
+                    )}
                   </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleFavorite(c.id); }}
@@ -731,16 +827,27 @@ export default function Chat() {
                 const dmId = `dm:${[selfId, p.user_id].sort().join(":")}`;
                 const isDmActive = activeId === dmId;
                 const fav = isFavorite(dmId);
+                const unread = unreadOf(dmId);
+                const row = overviewByChannel[dmId];
                 return (
-                  <div key={p.user_id} className={`group flex w-full items-center gap-1 rounded transition-colors ${isDmActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-muted"}`}>
+                  <div key={p.user_id} className={`group flex w-full items-start gap-1 rounded transition-colors ${isDmActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : unread > 0 ? "text-foreground" : "hover:bg-muted"}`}>
                     <button
                       onClick={() => openDm(p.user_id)}
-                      className={`flex flex-1 items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors text-left ${isDmActive ? "text-sidebar-accent-foreground" : "text-muted-foreground"}`}
+                      className={`flex flex-1 flex-col gap-0.5 min-w-0 rounded px-2 py-1.5 text-[12px] transition-colors text-left ${isDmActive ? "text-sidebar-accent-foreground" : "text-muted-foreground"}`}
                     >
-                      <Avatar className="h-5 w-5">
-                        <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
-                      </Avatar>
-                      <span className="truncate">{p.full_name || "Contact"}</span>
+                      <span className="flex w-full items-center gap-2 min-w-0">
+                        <Avatar className="h-5 w-5">
+                          <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
+                        </Avatar>
+                        <span className={`truncate ${unread > 0 ? "font-medium text-foreground" : ""}`}>{p.full_name || "Contact"}</span>
+                        <UnreadBadge count={unread} />
+                      </span>
+                      {unread > 0 && row?.last_message_preview && (
+                        <span className="flex w-full items-center gap-2 pl-7 text-[10px] text-muted-foreground truncate">
+                          <span className="truncate">{previewText(row.last_message_preview)}</span>
+                          <span className="ml-auto shrink-0 text-[9px]">{fmtPreviewTime(row.last_message_at)}</span>
+                        </span>
+                      )}
                     </button>
                     <button
                       onClick={(e) => { e.stopPropagation(); toggleFavorite(dmId); }}

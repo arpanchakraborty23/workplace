@@ -1,3 +1,20 @@
+import asyncio as _asyncio
+import json
+import logging
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.db.session import async_session
+from app.models.workplace import AISession, AIUserMemory
+from app.services.ai_studio import (
+    _call_gemini_api_generate,
+    _check_instant_reply,
+    _make_cache_key,
+    _save_docs_to_storage,
+)
+from app.services.cache import cache
+
 """AI Studio Router — full ChatGPT / Gemini chatbot API with multi-modal capabilities.
 
 Endpoints:
@@ -8,8 +25,6 @@ Endpoints:
 - GET /api/ai/usage: Aggregated usage statistics, token analytics, and cost metrics for settings.
 """
 
-import json
-import logging
 import re
 import time
 import uuid
@@ -19,7 +34,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -173,7 +188,6 @@ class SaveSessionRequest(BaseModel):
 @router.get("/sessions")
 async def get_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     result = await db.execute(
         select(AISession).where(AISession.user_id == user_id).order_by(desc(AISession.updated_at))
@@ -187,7 +201,6 @@ async def get_session(
 ):
     """Retrieve full conversation history for a specific thread."""
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     result = await db.execute(
         select(AISession).where(AISession.id == session_id, AISession.user_id == user_id)
@@ -206,12 +219,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends
 async def _extract_memory_background(user_id: str, history_json: str):
     """Run an LLM extraction to pull key facts from the conversation history."""
     try:
-        import json
 
-        from sqlalchemy import select
 
-        from app.db.session import async_session
-        from app.models.workplace import AIUserMemory
 
         history = json.loads(history_json)
         if not history or len(history) < 2:
@@ -225,7 +234,6 @@ async def _extract_memory_background(user_id: str, history_json: str):
             f"Conversation:\n{json.dumps(history[-4:])}"
         )
 
-        from app.services.ai_studio import _call_gemini_api_generate
 
         res = await _call_gemini_api_generate(
             prompt=prompt,
@@ -258,7 +266,6 @@ async def _extract_memory_background(user_id: str, history_json: str):
                 db.add(mem_row)
             await db.commit()
     except Exception as e:
-        import logging
 
         logging.getLogger("markom").warning(f"Memory extraction failed: {e}")
 
@@ -271,11 +278,9 @@ async def save_session(
     user=Depends(get_current_user),
 ):
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     now = now_ist()
     try:
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         stmt = (
             pg_insert(AISession)
@@ -333,7 +338,6 @@ async def delete_session(
     session_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     result = await db.execute(
         select(AISession).where(AISession.id == session_id, AISession.user_id == user_id)
@@ -764,10 +768,7 @@ async def ai_stream_endpoint(
     On a cache hit (Redis or instant-reply), the cached text is fake-streamed word-by-word
     so the UI experience is identical — no new tokens burned.
     """
-    import asyncio as _asyncio
 
-    from app.services.ai_studio import _check_instant_reply, _make_cache_key
-    from app.services.cache import cache
 
     await _require_ai_studio_access(db, user)
 
@@ -850,7 +851,6 @@ async def ai_stream_endpoint(
                     )
 
                     if wants_docs and len(accumulated_text) > 50:
-                        from app.services.ai_studio import _save_docs_to_storage
 
                         doc_title = prompt[:80] if len(prompt) <= 80 else f"{prompt[:77]}..."
                         try:

@@ -1,7 +1,12 @@
 import os
+import time as _t
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from livekit import api as lk_api
+from sqlalchemy import or_
+from sqlalchemy import select as sa_select
+from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -9,6 +14,9 @@ from app.core.events import event_bus
 from app.core.ist import IST
 from app.core.security import get_current_user
 from app.db.session import get_db
+from app.models.notification import Notification
+from app.models.user import Profile
+from app.models.workplace import Meeting, MeetingKnock, WorkplaceFile
 from app.routers.storage import store_recording_from_url
 from app.schemas.livekit import TokenRequest, TokenResponse
 
@@ -34,7 +42,7 @@ async def get_token(payload: TokenRequest, user=Depends(get_current_user)):
         raise HTTPException(status_code=500, detail="LiveKit not configured")
 
     try:
-        from livekit import api as lk_api
+        pass
     except ImportError:
         raise HTTPException(
             status_code=500, detail="livekit-api not installed; run uv add livekit-api"
@@ -118,7 +126,7 @@ def _lk_creds() -> tuple[str, str, str]:
 async def _lkapi():
     """Create a LiveKitAPI instance (new SDK >=1.2 replaces EgressClient)."""
     try:
-        from livekit import api as lk_api
+        pass
     except ImportError:
         raise HTTPException(status_code=500, detail="livekit-api not installed")
     url, key, secret = _lk_creds()
@@ -173,6 +181,7 @@ async def start_recording(
         room_name=room,
         layout=payload.layout or "grid",
         file_outputs=[file_output],
+        preset=lk_api.EncodingOptionsPreset.H264_1080P_60,
     )
     try:
         info = await lkapi.egress.start_room_composite_egress(req)
@@ -182,10 +191,7 @@ async def start_recording(
         await lkapi.aclose()
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
-        from sqlalchemy import select as sa_select
-        from sqlalchemy import update as sa_update
 
-        from app.models.workplace import Meeting
 
         # Check if meeting exists
         mt = (
@@ -237,12 +243,22 @@ async def stop_recording(
     user=Depends(get_current_user),
 ):
     lk_api, lkapi = await _lkapi()
+    egress_id = payload.egress_id
     try:
-        info = await lkapi.egress.stop_egress(lk_api.StopEgressRequest(egress_id=payload.egress_id))
+        if not egress_id and payload.room_name:
+            res = await lkapi.egress.list_egress(lk_api.ListEgressRequest(room_name=payload.room_name, active=True))
+            if res.items:
+                egress_id = res.items[0].egress_id
+        
+        if not egress_id:
+            raise HTTPException(status_code=404, detail="No active recording found for this room")
+            
+        info = await lkapi.egress.stop_egress(lk_api.StopEgressRequest(egress_id=egress_id))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Stop failed: {e}")
     finally:
         await lkapi.aclose()
+    
     files = getattr(info, "file_results", []) or []
     url = ""
     stored_path = ""
@@ -251,31 +267,26 @@ async def stop_recording(
         src = getattr(f, "location", "") or getattr(f, "filename", "") or ""
         if src and not src.startswith("egress:"):
             if src.startswith(("recordings/", "files/")):
-                # Egress wrote straight into our bucket — the path IS the recording.
                 url = src
                 stored_path = src
             else:
-                # Recording lives on the egress target (HTTPS): move it into the
-                # shared bucket so recordings stay alongside avatars + files.
                 try:
                     room = payload.room_name or (getattr(info, "room_name", "") or "meeting")
                     res = store_recording_from_url(src, room)
                     url = res["path"]
                     stored_path = res["path"]
                 except Exception:
-                    url = src  # fall back to the egress-hosted URL if move fails
+                    url = src  # fall back
+    
     # Persist final recording url on any meeting row pointing at this egress
     try:
-        from sqlalchemy import select as sa_select
-        from sqlalchemy import update as sa_update
 
-        from app.models.workplace import Meeting
 
         mt = (
             (
                 await db.execute(
                     sa_select(Meeting).where(
-                        Meeting.recording_url.like(f"%egress:{payload.egress_id}%")
+                        Meeting.recording_url.like(f"%egress:{egress_id}%")
                     )
                 )
             )
@@ -285,7 +296,7 @@ async def stop_recording(
         if mt and mt.recording_url:
             urls = str(mt.recording_url).split(",")
             new_urls = [
-                url if u.strip() == f"egress:{payload.egress_id}" else u.strip() for u in urls
+                url if u.strip() == f"egress:{egress_id}" else u.strip() for u in urls
             ]
             await db.execute(
                 sa_update(Meeting)
@@ -301,9 +312,7 @@ async def stop_recording(
     # This lets recordings be opened from Meetings → History → Recordings *and* from Files (videos).
     if stored_path and stored_path.startswith("recordings/"):
         try:
-            from sqlalchemy import select as sa_select
 
-            from app.models.workplace import WorkplaceFile
 
             exists = (
                 (
@@ -379,7 +388,6 @@ _guest_rate: dict[str, list[float]] = {}
 
 
 def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
-    import time as _t
 
     now = _t.time()
     hits = [t for t in _guest_rate.get(ip, []) if now - t < window]
@@ -394,7 +402,7 @@ def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
 def _mint_token(room: str, identity: str, name: str) -> str:
     """Issue a participant JWT — shared by member + guest flows."""
     try:
-        from livekit import api as lk_api
+        pass
     except ImportError:
         raise HTTPException(status_code=500, detail="livekit-api not installed")
     _, key, secret = _lk_creds()
@@ -433,17 +441,13 @@ async def guest_knock(
     name = (payload.name or "").strip()[:40] or "Guest"
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
-    from app.models.workplace import MeetingKnock
 
     k = MeetingKnock(meeting_link=room, guest_name=name)
     db.add(k)
 
     # Try to notify meeting host if meeting exists in DB
     try:
-        from sqlalchemy import select as sa_select
 
-        from app.models.notification import Notification
-        from app.models.workplace import Meeting
 
         room_variants = {
             room,
@@ -479,10 +483,7 @@ async def guest_knock(
 async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
-    from sqlalchemy import or_
-    from sqlalchemy import select as sa_select
 
-    from app.models.workplace import Meeting
 
     clean_room = room.strip()
     colon_room = clean_room.replace("-", ":")
@@ -508,7 +509,6 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
         return {"room": room, "title": "", "host": "", "status": "open"}
     host_name = ""
     try:
-        from app.models.user import Profile
 
         p = (
             (await db.execute(sa_select(Profile).where(Profile.user_id == mt.created_by)))
@@ -523,9 +523,7 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/guest/knock/{knock_id}")
 async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
-    from sqlalchemy import select as sa_select
 
-    from app.models.workplace import MeetingKnock
 
     k = (
         (await db.execute(sa_select(MeetingKnock).where(MeetingKnock.id == knock_id)))
