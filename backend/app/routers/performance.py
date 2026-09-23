@@ -2,6 +2,7 @@
 Provides organization-wide performance scoring, quarterly/monthly/yearly metrics,
 and detailed per-employee drill-downs.
 """
+
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,12 +20,6 @@ from app.models.workplace import DailyLog, LogEntry
 from app.utils.performance import _calc_score, _check_performance_access, _date_range_for_period
 
 router = APIRouter(prefix="/api/performance", tags=["performance"])
-
-
-
-
-
-
 
 
 @router.get("/team-summary")

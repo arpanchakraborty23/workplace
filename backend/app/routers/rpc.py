@@ -13,8 +13,6 @@ router = APIRouter(prefix="/api/rpc", tags=["rpc"])
 # Dict-driven RPC dispatch — no if/else chain
 
 
-
-
 RPC_MAP: dict[str, Callable] = {
     "get_team_members": _get_team_members,
     "has_role": _has_role,

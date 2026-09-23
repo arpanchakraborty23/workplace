@@ -17,10 +17,10 @@ def _load_font(size: int):
             continue
     return ImageFont.load_default()
 
+
 def _ffmpeg_exe() -> str | None:
     """imageio-ffmpeg static binary first, then system ffmpeg on PATH."""
     try:
-
         exe = imageio_ffmpeg.get_ffmpeg_exe()
         if exe and Path(exe).is_file():
             return exe

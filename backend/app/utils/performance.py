@@ -92,6 +92,7 @@ def _date_range_for_period(
         )
     return start_d, end_d, sub_periods
 
+
 def _calc_score(
     completion_rate: float, on_time_rate: float, punctuality_rate: float, hours_fulfillment: float
 ) -> tuple[float, str]:
@@ -111,6 +112,7 @@ def _calc_score(
     else:
         tier = "Needs Attention"
     return score, tier
+
 
 async def _check_performance_access(
     cur: dict, db: AsyncSession, target_user_id: str | None = None

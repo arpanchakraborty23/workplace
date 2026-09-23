@@ -48,8 +48,6 @@ VISIBILITY: dict[str, str] = {
 }
 
 
-
-
 @router.get("/channels")
 async def list_channels(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     uid = user["user_id"]
@@ -87,10 +85,16 @@ async def chat_overview(db: AsyncSession = Depends(get_db), user=Depends(get_cur
     """
     uid = user["user_id"]
 
-    member_res = await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid))
+    member_res = await db.execute(
+        select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+    )
     member_ids = set(member_res.scalars().all())
     all_channels = (await db.execute(select(Channel))).scalars().all()
-    visible = [c for c in all_channels if VISIBILITY.get(c.type, "member_only") == "all_authenticated" or c.id in member_ids]
+    visible = [
+        c
+        for c in all_channels
+        if VISIBILITY.get(c.type, "member_only") == "all_authenticated" or c.id in member_ids
+    ]
     if not visible:
         return []
 
@@ -114,8 +118,10 @@ async def chat_overview(db: AsyncSession = Depends(get_db), user=Depends(get_cur
             .first()
         )
         # Unread count (exclude own messages)
-        count_stmt = select(func.count()).select_from(Message).where(
-            Message.channel_id == ch.id, Message.sender_id != uid
+        count_stmt = (
+            select(func.count())
+            .select_from(Message)
+            .where(Message.channel_id == ch.id, Message.sender_id != uid)
         )
         if last_read is not None:
             count_stmt = count_stmt.where(Message.created_at > last_read)
@@ -124,7 +130,9 @@ async def chat_overview(db: AsyncSession = Depends(get_db), user=Depends(get_cur
             {
                 "channel_id": ch.id,
                 "unread_count": int(unread),
-                "last_message_at": last_msg.created_at.isoformat() if last_msg and last_msg.created_at else None,
+                "last_message_at": last_msg.created_at.isoformat()
+                if last_msg and last_msg.created_at
+                else None,
                 "last_message_preview": (last_msg.content or "")[:160] if last_msg else "",
                 "last_sender_id": last_msg.sender_id if last_msg else None,
             }
@@ -145,7 +153,13 @@ async def mark_channel_read(
         if not ch or VISIBILITY.get(ch.type) != "all_authenticated":
             raise HTTPException(status_code=403, detail="Not a member of this channel")
     existing = (
-        (await db.execute(select(ChannelRead).where(ChannelRead.channel_id == channel_id, ChannelRead.user_id == uid)))
+        (
+            await db.execute(
+                select(ChannelRead).where(
+                    ChannelRead.channel_id == channel_id, ChannelRead.user_id == uid
+                )
+            )
+        )
         .scalars()
         .first()
     )
@@ -163,14 +177,26 @@ async def mark_channel_read(
 async def mark_all_read(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     """Mark every visible channel as read (clears all badges)."""
     uid = user["user_id"]
-    member_res = await db.execute(select(ChannelMember.channel_id).where(ChannelMember.user_id == uid))
+    member_res = await db.execute(
+        select(ChannelMember.channel_id).where(ChannelMember.user_id == uid)
+    )
     member_ids = set(member_res.scalars().all())
     all_channels = (await db.execute(select(Channel))).scalars().all()
-    visible_ids = [c.id for c in all_channels if VISIBILITY.get(c.type, "member_only") == "all_authenticated" or c.id in member_ids]
+    visible_ids = [
+        c.id
+        for c in all_channels
+        if VISIBILITY.get(c.type, "member_only") == "all_authenticated" or c.id in member_ids
+    ]
     now = now_ist()
     for cid in visible_ids:
         existing = (
-            (await db.execute(select(ChannelRead).where(ChannelRead.channel_id == cid, ChannelRead.user_id == uid)))
+            (
+                await db.execute(
+                    select(ChannelRead).where(
+                        ChannelRead.channel_id == cid, ChannelRead.user_id == uid
+                    )
+                )
+            )
             .scalars()
             .first()
         )
@@ -285,14 +311,25 @@ async def send_message(
     # Sender has seen their own message — keep their badge at 0 for this channel
     try:
         existing_read = (
-            (await db.execute(select(ChannelRead).where(ChannelRead.channel_id == payload.channel_id, ChannelRead.user_id == user["user_id"])))
+            (
+                await db.execute(
+                    select(ChannelRead).where(
+                        ChannelRead.channel_id == payload.channel_id,
+                        ChannelRead.user_id == user["user_id"],
+                    )
+                )
+            )
             .scalars()
             .first()
         )
         if existing_read:
             existing_read.last_read_at = now_ist()
         else:
-            db.add(ChannelRead(channel_id=payload.channel_id, user_id=user["user_id"], last_read_at=now_ist()))
+            db.add(
+                ChannelRead(
+                    channel_id=payload.channel_id, user_id=user["user_id"], last_read_at=now_ist()
+                )
+            )
         await db.commit()
     except Exception:
         pass

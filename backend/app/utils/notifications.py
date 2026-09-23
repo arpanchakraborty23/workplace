@@ -84,7 +84,6 @@ def _send_resend_email(to: str, subject: str, html: str) -> dict:
         logger.info(f"[dev email] to={to} subject={subject}")
         return {"id": "dev-mock", "to": to}
     try:
-
         resend.api_key = settings.resend_api_key
         resp = resend.Emails.send(
             {
@@ -174,7 +173,6 @@ async def create_notification(
     await db.flush()
 
     try:
-
         await invalidate_table("notifications", user_id)
         await event_bus.broadcast("notifications", "insert", n.id)
     except Exception as e:

@@ -1,4 +1,3 @@
-
 def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
     # Dict dispatch: admin and hr get full fields, self gets self set, else minimal
     if "admin" in requester_roles or "hr" in requester_roles:
@@ -6,6 +5,7 @@ def _allowed_fields(requester_roles: list[str], is_self: bool) -> set[str]:
     if is_self:
         return FIELD_POLICY["self"]
     return set()  # non-admin/hr editing others = forbidden
+
 
 FIELD_POLICY: dict[str, set[str]] = {
     "self": {

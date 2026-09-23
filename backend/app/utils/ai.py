@@ -17,9 +17,6 @@ from app.services.ai_studio import (
 async def _extract_memory_background(user_id: str, history_json: str):
     """Run an LLM extraction to pull key facts from the conversation history."""
     try:
-
-
-
         history = json.loads(history_json)
         if not history or len(history) < 2:
             return  # not enough context
@@ -31,7 +28,6 @@ async def _extract_memory_background(user_id: str, history_json: str):
             "If nothing new is worth saving, return {}.\n\n"
             f"Conversation:\n{json.dumps(history[-4:])}"
         )
-
 
         res = await _call_gemini_api_generate(
             prompt=prompt,
@@ -64,8 +60,8 @@ async def _extract_memory_background(user_id: str, history_json: str):
                 db.add(mem_row)
             await db.commit()
     except Exception as e:
-
         logging.getLogger("markom").warning(f"Memory extraction failed: {e}")
+
 
 def _audit_identity(user) -> tuple[str | None, str | None]:
     """Return (user_id, user_email) for AI cost-audit rows."""
@@ -75,6 +71,7 @@ def _audit_identity(user) -> tuple[str | None, str | None]:
         user_email = getattr(profile, "email", None) if profile is not None else None
         return user_id, user_email
     return getattr(user, "id", None), getattr(user, "email", None)
+
 
 async def _require_ai_studio_access(db: AsyncSession, user) -> dict:
     """Enforce AI Studio page permission (admin-only by default).

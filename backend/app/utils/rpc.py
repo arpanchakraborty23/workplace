@@ -21,6 +21,7 @@ async def _get_team_members(db: AsyncSession):
         if not p.is_blocked
     ]
 
+
 async def _has_role(db: AsyncSession, payload: dict):
     uid = payload.get("_user_id") or payload.get("user_id")
     role = payload.get("_role") or payload.get("role")

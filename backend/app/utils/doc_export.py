@@ -12,6 +12,7 @@ def _md_to_plaintext(markdown: str) -> str:
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
+
 def _split_into_sections(markdown: str) -> list:
     sections = []
     current_heading = "Overview"

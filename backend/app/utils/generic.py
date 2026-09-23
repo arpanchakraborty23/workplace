@@ -8,7 +8,7 @@ _OPERATOR_MAP = {
     "lt": operator.lt,
     "lte": operator.le,
     "in": lambda col, val: col.in_(val),
-    "ilike": lambda col, val: col.ilike(f"%{val}%")
+    "ilike": lambda col, val: col.ilike(f"%{val}%"),
 }
 import json
 from typing import Any
@@ -41,8 +41,10 @@ def _audit(
         ip_address=ip,
     )
 
+
 def _serialize_row(obj: Any, model: Any) -> dict[str, Any]:
     return {column.name: getattr(obj, column.name) for column in model.__table__.columns}
+
 
 def _coerce(colattr, v):
     """Best-effort coercion of a query-string value to the column's Python type
@@ -57,6 +59,7 @@ def _coerce(colattr, v):
             return v
     return v
 
+
 def _apply_filters(stmt, model, params: dict):
     # Canonical forms: `col=val` (eq) or `op__col=val` where op in
     # eq/neq/gt/gte/lt/lte/in/ilike. `in` values are comma-separated.
@@ -67,14 +70,14 @@ def _apply_filters(stmt, model, params: dict):
         op, col = k.split("__", 1) if "__" in k else ("eq", k)
         if not hasattr(model, col) or op not in _OPERATOR_MAP:
             continue
-        
+
         colattr = getattr(model, col)
-        
+
         if op == "in":
             vals = v.split(",") if isinstance(v, str) else (v if isinstance(v, list) else [v])
             vals = [_coerce(colattr, x) for x in vals]
             stmt = stmt.where(_OPERATOR_MAP[op](colattr, vals))
         else:
             stmt = stmt.where(_OPERATOR_MAP[op](colattr, _coerce(colattr, v)))
-            
+
     return stmt

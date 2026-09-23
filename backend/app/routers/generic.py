@@ -114,14 +114,8 @@ TABLE_MAP: dict[str, Any] = {
 }
 
 
-
-
 # Operator map — dict dispatch
 OP_MAP: dict[str, Any] = {}
-
-
-
-
 
 
 @router.get("/g/{table}")
@@ -137,7 +131,6 @@ async def generic_list(
         # even if the background scheduler was down at 21:00.
         if table == "attendance":
             try:
-
                 await run_auto_checkout(db)
             except Exception as ae:
                 logger.warning(f"lazy auto-checkout skipped: {ae}")
@@ -421,7 +414,6 @@ async def generic_list(
             # Fetch pending in-flight messages from Redis Stream buffer
             cid = q.get("eq__channel_id") or q.get("channel_id")
             if cid:
-
                 pending = await get_pending_messages(str(cid))
                 for pmsg in pending:
                     pid = str(pmsg.get("id", ""))
@@ -548,10 +540,10 @@ async def generic_insert(
 
                 # 2. Reject company holidays
                 hol = (
-                    await db.execute(
-                        select(CompanyHoliday).where(CompanyHoliday.date == wdate)
-                    )
-                ).scalars().first()
+                    (await db.execute(select(CompanyHoliday).where(CompanyHoliday.date == wdate)))
+                    .scalars()
+                    .first()
+                )
                 if hol:
                     raise HTTPException(
                         status_code=400,
@@ -594,7 +586,6 @@ async def generic_insert(
                                 )
                             )
                             if not m_exists:
-
                                 db.add(
                                     ChannelMember(
                                         id=str(_m_uuid.uuid4()),
@@ -613,7 +604,6 @@ async def generic_insert(
                 # generate id now so frontend gets real id even while queued (worker reuses it)
                 cols = {c.name for c in model.__table__.columns}
                 if "id" in cols and not clean.get("id"):
-
                     clean["id"] = str(_uuid.uuid4())
                 # quick local cache for instant GET before worker commits (handles multiple hits)
                 try:
@@ -622,7 +612,6 @@ async def generic_insert(
                     queued_row = {**clean}
                     # ensure audit fields for preview
                     if "created_at" not in queued_row:
-
                         queued_row["created_at"] = now_ist().isoformat()
                     # we don't block on cache set
 
@@ -633,7 +622,6 @@ async def generic_insert(
 
                 # Chat real-time buffer: store in Redis with 120s TTL and broadcast immediately (<15ms)
                 if table == "messages" and clean.get("channel_id"):
-
                     msg_preview = {**clean}
                     if "created_at" not in msg_preview:
                         msg_preview["created_at"] = now_ist().isoformat()
@@ -712,8 +700,6 @@ async def generic_insert(
 
                 async def _reply_ai_task():
                     try:
-
-
                         async with async_session() as s:
                             if channel_id.startswith("policy:"):
                                 await process_policy_channel_message(s, channel_id, msg_content)
@@ -721,7 +707,9 @@ async def generic_insert(
                                 query_text = re.sub(
                                     r"^@ai\s*", "", msg_content, flags=re.IGNORECASE
                                 ).strip()
-                                ai_res = await AIStudioService.execute_ai_request(s, query_text, model_mode="chat")
+                                ai_res = await AIStudioService.execute_ai_request(
+                                    s, query_text, model_mode="chat"
+                                )
                                 answer_text = ai_res.get("text", "")
                                 reply = WorkplaceMessage(
                                     channel_id=channel_id,
@@ -833,10 +821,14 @@ async def generic_update(
                     except ValueError:
                         pass
                     hol = (
-                        await db.execute(
-                            select(CompanyHoliday).where(CompanyHoliday.date == str(wd))
+                        (
+                            await db.execute(
+                                select(CompanyHoliday).where(CompanyHoliday.date == str(wd))
+                            )
                         )
-                    ).scalars().first()
+                        .scalars()
+                        .first()
+                    )
                     if hol:
                         raise HTTPException(
                             status_code=400,

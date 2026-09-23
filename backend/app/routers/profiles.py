@@ -85,7 +85,6 @@ async def update_profile(
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
     await invalidate_table("profiles", str(user_id))
     try:
-
         await cache.delete(CacheKeys.user(user_id))
         cache.clear_l1()
     except Exception:
@@ -126,7 +125,6 @@ async def update_role(
     await invalidate_table("user_roles", str(user_id))
     # Session cache: force re-read from DB on next request (Option 3 — session ends -> DB)
     try:
-
         await cache.delete(CacheKeys.user(user_id))
         cache.clear_l1()
     except Exception:
@@ -137,12 +135,6 @@ async def update_role(
 # ---------------------------------------------------------------------------
 # Dynamic page-level permissions
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
 
 
 @router.get("/permissions")

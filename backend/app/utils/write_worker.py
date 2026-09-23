@@ -1,4 +1,4 @@
-﻿import contextlib
+import contextlib
 import json
 import logging
 import re
@@ -22,6 +22,7 @@ from app.services.write_queue import enqueue_dlq
 
 logger = logging.getLogger(__name__)
 
+
 async def _guard_attendance(db, clean: dict) -> bool:
     """Return True if insertion should proceed, False if it should be skipped."""
     uid = clean.get("user_id")
@@ -34,26 +35,39 @@ async def _guard_attendance(db, clean: dict) -> bool:
         if d_val.weekday() in (5, 6):
             logger.info("write_worker: reject weekend attendance %s %s", uid, wdate)
             return False
-        
-    hol = (await db.execute(select(CompanyHoliday).where(CompanyHoliday.date == str(wdate)))).scalars().first()
+
+    hol = (
+        (await db.execute(select(CompanyHoliday).where(CompanyHoliday.date == str(wdate))))
+        .scalars()
+        .first()
+    )
     if hol:
         logger.info("write_worker: reject holiday attendance %s %s (%s)", uid, wdate, hol.name)
         return False
 
     if uid:
-        existing = (await db.execute(
-            select(Attendance).where(Attendance.user_id == uid, Attendance.work_date == wdate)
-        )).scalars().first()
+        existing = (
+            (
+                await db.execute(
+                    select(Attendance).where(
+                        Attendance.user_id == uid, Attendance.work_date == wdate
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
         if existing:
             logger.info("write_worker: skip dup attendance %s %s", uid, wdate)
             return False
-            
+
     return True
+
 
 async def _post_insert_messages(obj: Any) -> None:
     channel_id = str(getattr(obj, "channel_id", "") or "")
     rid = str(getattr(obj, "id", "") or "")
-    
+
     with contextlib.suppress(Exception):
         await remove_pending_message(channel_id, rid)
         await event_bus.broadcast(
@@ -65,7 +79,7 @@ async def _post_insert_messages(obj: Any) -> None:
 
     sender_id = str(getattr(obj, "sender_id", "") or "")
     content = str(getattr(obj, "content", "") or "").strip()
-    
+
     if not sender_id.startswith("agent:") and (
         channel_id.startswith("policy:") or content.lower().startswith("@ai")
     ):
@@ -86,13 +100,11 @@ async def _post_insert_messages(obj: Any) -> None:
                         "messages", "insert", str(reply.id), {"channel_id": channel_id}
                     )
 
-_PRE_INSERT_HOOKS = {
-    "attendance": _guard_attendance
-}
 
-_POST_INSERT_HOOKS = {
-    "messages": _post_insert_messages
-}
+_PRE_INSERT_HOOKS = {"attendance": _guard_attendance}
+
+_POST_INSERT_HOOKS = {"messages": _post_insert_messages}
+
 
 async def _process_entry(entry_id: str, fields: dict) -> None:
     table = str(fields.get("table", ""))
@@ -100,7 +112,7 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
     raw_data = fields.get("data", "{}")
     raw_user = fields.get("user", "{}")
     ip = str(fields.get("ip", ""))
-    
+
     try:
         clean = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
         user = json.loads(raw_user) if isinstance(raw_user, str) else raw_user
@@ -108,11 +120,11 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
         logger.error("write_worker: bad payload %s: %s", entry_id, e)
         await enqueue_dlq(entry_id, fields, f"bad_payload: {e}")
         return
-        
+
     if op != "insert":
         logger.warning("write_worker: unsupported op %s for %s", op, table)
         return
-        
+
     model = TABLE_MAP.get(table)
     if not model:
         await enqueue_dlq(entry_id, fields, f"unknown_table {table}")
@@ -130,8 +142,9 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
             obj = model(**clean)
             db.add(obj)
             await db.flush()
-            
+
             with contextlib.suppress(Exception):
+
                 class _Req:
                     client = type("c", (), {"host": ip})()
 
@@ -150,7 +163,7 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                         {"payload": clean, "queued": True},
                     )
                 )
-                
+
             await db.commit()
             await db.refresh(obj)
             rid = str(getattr(obj, "id", "") or "")

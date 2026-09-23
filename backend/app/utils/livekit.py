@@ -14,6 +14,7 @@ def _lk_creds() -> tuple[str, str, str]:
         settings.livekit_api_secret or os.getenv("LIVEKIT_API_SECRET", ""),
     )
 
+
 async def _lkapi():
     """Create a LiveKitAPI instance (new SDK >=1.2 replaces EgressClient)."""
     try:
@@ -24,6 +25,7 @@ async def _lkapi():
     if not url or not key or not secret:
         raise HTTPException(status_code=500, detail="LiveKit not configured")
     return lk_api, lk_api.LiveKitAPI(url=url, api_key=key, api_secret=secret)
+
 
 def _gcp_credentials_json() -> str | None:
     """Return the service-account JSON (string) used for egress GCS uploads, or
@@ -42,6 +44,7 @@ def _gcp_credentials_json() -> str | None:
     except Exception:
         return None
 
+
 def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
 
     now = _t.time()
@@ -52,6 +55,7 @@ def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
     hits.append(now)
     _guest_rate[ip] = hits
     return True
+
 
 def _mint_token(room: str, identity: str, name: str) -> str:
     """Issue a participant JWT — shared by member + guest flows."""
@@ -77,5 +81,6 @@ def _mint_token(room: str, identity: str, name: str) -> str:
         )
         .to_jwt()
     )
+
 
 _guest_rate: dict[str, list[float]] = {}

@@ -1,4 +1,3 @@
-
 from app.utils.write_worker import _process_entry
 
 """Background worker that drains Redis Stream and writes to PG.
@@ -25,8 +24,6 @@ import uuid
 CONSUMER = f"worker-{uuid.uuid4().hex[:8]}"
 BATCH = 20
 BLOCK_MS = 2000
-
-
 
 
 async def write_worker_loop() -> None:

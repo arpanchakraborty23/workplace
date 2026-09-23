@@ -10,6 +10,7 @@ Endpoints:
   PATCH /api/settings/me       -> upsert data_saver / preferences
   GET  /api/settings/{user_id} (admin only) -> inspect any user's settings
 """
+
 import json
 from datetime import datetime
 
@@ -36,8 +37,6 @@ class SettingsResponse(BaseModel):
 class SettingsPatch(BaseModel):
     data_saver: bool | None = None
     preferences: dict | None = None
-
-
 
 
 @router.get("/me", response_model=SettingsResponse)

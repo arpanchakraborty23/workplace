@@ -35,8 +35,6 @@ class EmployeeUpdate(BaseModel):
 ALLOWED_ROLES = set(ROLES)
 
 
-
-
 @router.get("")
 async def list_employees(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     # Single JOIN query: Profile + UserRole

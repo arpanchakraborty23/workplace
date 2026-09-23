@@ -18,6 +18,7 @@ async def _generate_emp_no(db: AsyncSession) -> str:
         if not exists.scalars().first():
             return emp_no
 
+
 def _send_email(to: str, kind: str, vars: dict[str, str]) -> dict:
     """Dict-driven Resend sender — graceful fallback if no API key (dev mode)."""
     tpl = EMAIL_TEMPLATES.get(kind, EMAIL_TEMPLATES["invite"])
@@ -28,7 +29,6 @@ def _send_email(to: str, kind: str, vars: dict[str, str]) -> dict:
         print(f"[dev email] to={to} subject={subject} html={html[:120]}")
         return {"id": "dev-mock", "to": to, "subject": subject}
     try:
-
         resend.api_key = settings.resend_api_key
         resp = resend.Emails.send(
             {"from": settings.resend_from_email, "to": [to], "subject": subject, "html": html}
@@ -37,6 +37,7 @@ def _send_email(to: str, kind: str, vars: dict[str, str]) -> dict:
     except Exception as e:
         print(f"[email error] {e}")
         return {"error": str(e), "to": to}
+
 
 EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
     "invite": {

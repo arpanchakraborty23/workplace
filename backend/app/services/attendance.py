@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import contextlib
 import logging
 from datetime import datetime, timedelta, timezone
@@ -17,20 +17,21 @@ IST = timezone(timedelta(hours=5, minutes=30))
 AUTO_HOUR = 21
 AUTO_MINUTE = 0
 
+
 def _get_valid_checkout_iso(r, now_aware: datetime) -> str | None:
     wd = (r.work_date or "").strip()
     if not wd or not _should_auto_checkout(wd, now_aware):
         return None
-        
+
     auto_iso = _auto_checkout_iso(wd)
-    
+
     with contextlib.suppress(Exception):
         ci_raw = (r.check_in or "").replace("+05:30", "").replace("Z", "")
         ci_dt = datetime.fromisoformat(ci_raw)
         co_dt = datetime.fromisoformat(auto_iso.replace("+05:30", ""))
         if ci_dt >= co_dt:
             return None
-            
+
     return auto_iso
 
 
@@ -59,19 +60,27 @@ class AttendanceService:
         for r, auto_iso in targets.items():
             r.check_out = auto_iso
             with contextlib.suppress(Exception):
-                r.notes = "Auto checkout at 9 PM" if not (r.notes or "").strip() else (
-                    r.notes if "Auto checkout" in r.notes else r.notes + " — Auto checkout at 9 PM"
+                r.notes = (
+                    "Auto checkout at 9 PM"
+                    if not (r.notes or "").strip()
+                    else (
+                        r.notes
+                        if "Auto checkout" in r.notes
+                        else r.notes + " — Auto checkout at 9 PM"
+                    )
                 )
 
         if targets:
             try:
                 await db.flush()
                 await db.commit()
-                logger.info(f"auto-checkout: fixed {len(targets)} row(s) at {now_aware.isoformat()} IST")
-                
+                logger.info(
+                    f"auto-checkout: fixed {len(targets)} row(s) at {now_aware.isoformat()} IST"
+                )
+
                 with contextlib.suppress(Exception):
                     await invalidate_table("attendance", "", "")
-                    
+
             except Exception as e:
                 logger.warning(f"auto-checkout commit failed: {e}")
                 with contextlib.suppress(Exception):
@@ -109,4 +118,3 @@ class AttendanceService:
             except Exception as e:
                 logger.error(f"auto-checkout scheduler err: {e}")
                 await asyncio.sleep(60)
-

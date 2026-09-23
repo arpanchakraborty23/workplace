@@ -1,15 +1,22 @@
 from __future__ import annotations
 
-import base64
+from typing import Any
+from app.utils.prompts import get_veo_director_prompt, BASE_SYSTEM_PROMPT
+
+from langchain_core.callbacks import AsyncCallbackHandler
+
+
+class ObservabilityMiddleware(AsyncCallbackHandler):
+    async def on_llm_start(self, serialized: dict[str, Any], prompts: list[str], **kwargs: Any) -> None:
+        logger.info(f"Agent Action Started: {serialized.get('id', ['Unknown'])[-1]}")
+    async def on_llm_end(self, response: Any, **kwargs: Any) -> None:
+        logger.info("Agent Action Completed.")
 
 import google.auth
-from google import genai
 from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.genai import types
 
 from app.models.workplace import AIUserMemory
 from app.utils.ai_studio import (
-    BASE_COT_SYSTEM_PROMPT,
     _call_gemini_api_generate,
     _chat_completion,
     _chat_with_policy_rag,
@@ -18,7 +25,6 @@ from app.utils.ai_studio import (
     _generate_image,
     _generate_video,
     _make_cache_key,
-    _perform_web_search,
     _research_agent,
     _save_docs_to_storage,
 )
@@ -39,7 +45,6 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -231,14 +236,20 @@ class AIStudioService:
                 return {**cached, "cache_hit": True}
 
         # ── Cache miss → call AI engine ──────────────────────────────────────────
-        if mode == "research":
-            result = await _research_agent(prompt, history)
-        elif mode == "web":
-            result = await _chat_with_web_search(prompt, history)
-        elif mode == "policy":
-            result = await _chat_with_policy_rag(db, prompt)
+
+        # --- Dispatch via Map ---
+        dispatch_map = {
+            "research": lambda: _research_agent(prompt, history),
+            "web": lambda: _chat_with_web_search(prompt, history),
+            "policy": lambda: _chat_with_policy_rag(db, prompt)
+        }
+        
+        handler = dispatch_map.get(mode)
+        if handler:
+            result = await handler()
         else:
             result = await _chat_completion(prompt, history, model_preference=mode, files=files)
+
 
         # ── Generate + save DOCX/XLSX/PPTX/TXT for all text responses ────────────
         text_content = result.get("text", "")
@@ -299,85 +310,49 @@ class AIStudioService:
     ):
         prompt = message.strip()
         mode = (model_mode or "chat").lower()
+        display_model = "Gemini 2.5 Flash Agent"
+        
+        db_url = getattr(settings, "database_url", None) or os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/markom")
+        db_url = db_url.replace("+asyncpg", "")
 
-        if "latest" in mode:
-            display_model = "Gemini Flash Latest"
-        elif "2.5" in mode:
-            display_model = "Gemini 2.5 Flash"
-        elif "web" in mode:
-            display_model = "Google Search Grounding"
-        elif "policy" in mode:
-            display_model = "Policy Workplace RAG"
-        else:
-            display_model = "Gemini 3.6 Flash"
-
-        prompt_to_stream = prompt
-
-        if user_id and db is not None:
-            res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
-            mem = res_mem.scalars().first()
-            if mem and mem.memory_json and mem.memory_json not in ("{}", "[]"):
-                prompt_to_stream = f"{prompt_to_stream}\n\n[System Note - User Memory Context: {mem.memory_json}]"
-
-        if mode == "web":
-            search_context, sources = await _perform_web_search(prompt)
-            if sources:
-                yield {"chunk": "", "done": False, "sources": sources}
-            if search_context:
-                prompt_to_stream = f"You are a web-connected assistant for MarKom Workplace.\n\nWeb Context:\n{search_context}\n\nQuery: {prompt}"
-
-        # Stream via official google-genai SDK
         try:
-            client = genai.Client()
-            contents = []
-            if history:
-                for h in history[-16:]:
-                    c_text = (h.get("content") or "").strip()
-                    if not c_text: continue
-                    role = "user" if h.get("role") == "user" else "model"
-                    contents.append(types.Content(role=role, parts=[types.Part.from_text(text=c_text)]))
+            from langchain_core.messages import HumanMessage
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+            from langgraph.prebuilt import create_react_agent
+            from psycopg_pool import AsyncConnectionPool
             
-            user_parts = []
-            if files:
-                for f in files:
-                    mime_type = f.get("mime_type", "")
-                    data_b64 = f.get("data", "")
-                    if mime_type.startswith("image/") or mime_type == "application/pdf":
-                        user_parts.append(types.Part.from_bytes(data=base64.b64decode(data_b64), mime_type=mime_type))
+            llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", streaming=True)
+            tools = []
             
-            user_parts.append(types.Part.from_text(text=prompt_to_stream))
-            contents.append(types.Content(role="user", parts=user_parts))
+            async with AsyncConnectionPool(conninfo=db_url) as pool:
+                checkpointer = AsyncPostgresSaver(pool)
+                await checkpointer.setup()
+                
+                agent = create_react_agent(
+                    llm,
+                    tools=tools,
+                    checkpointer=checkpointer,
+                    state_modifier=BASE_SYSTEM_PROMPT
+                )
+                
+                thread_id = user_id if user_id else "anonymous_thread"
+                config = {"configurable": {"thread_id": thread_id}, "callbacks": [ObservabilityMiddleware()]}
+                inputs = {"messages": [HumanMessage(content=prompt)]}
+                
+                async for event in agent.astream_events(inputs, config=config, version="v1"):
+                    if event["event"] == "on_chat_model_stream":
+                        chunk_text = event["data"]["chunk"].content
+                        if chunk_text:
+                            yield {"chunk": chunk_text, "done": False}
 
-            config = types.GenerateContentConfig(
-                system_instruction=BASE_COT_SYSTEM_PROMPT,
-                tools=[{"googleSearch": {}}]
-            )
-
-            response_stream = await client.aio.models.generate_content_stream(
-                model="gemini-2.5-flash",
-                contents=contents,
-                config=config
-            )
-
-            async for chunk in response_stream:
-                if chunk.text:
-                    yield {"chunk": chunk.text, "done": False}
-                    
             yield {"chunk": "", "done": True, "model": display_model}
-            return
-
+            
         except Exception as e:
-            logger.warning(f"GenAI SDK live streaming failed: {e}")
+            logger.error(f"LangGraph streaming failed: {e}")
+            yield {"chunk": "An error occurred with the AI agent stream.", "done": True, "model": "Error"}
 
-        # Fallback to intelligent local responses
-        for resp in _INSTANT_REPLIES:
-            if any(w in prompt.lower() for w in resp[0]):
-                yield {"chunk": resp[1], "done": False}
-                yield {"chunk": "", "done": True, "model": "Local Cache"}
-                return
-        yield {"chunk": "An error occurred with the AI stream. Please try again.", "done": True, "model": "Error"}
-
-# --- MIGRATED FROM services/video_engine.py ---
+    # --- MIGRATED FROM services/video_engine.py ---
 
 from PIL import Image
 

@@ -16,12 +16,14 @@ async def _load_permission_rows(db: AsyncSession):
     user_rows = [(u.user_id, u.page_key, u.granted) for u in up]
     return role_rows, user_rows
 
+
 def _role_effective_matrix(role_rows: list[tuple[str, str, bool]]) -> dict[str, dict[str, bool]]:
     """Effective per-role matrix (defaults merged with stored role overrides)."""
     matrix: dict[str, dict[str, bool]] = {}
     for role in ROLES:
         matrix[role] = resolve_permissions([role], role_rows, [], "")
     return matrix
+
 
 def _group_user_overrides(user_rows: list[tuple[str, str, bool]]) -> dict[str, dict[str, bool]]:
     out: dict[str, dict[str, bool]] = {}

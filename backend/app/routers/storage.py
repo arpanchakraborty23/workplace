@@ -28,20 +28,8 @@ router = APIRouter(prefix="/api/storage", tags=["storage"])
 # physical GCS bucket; a per-key path prefix keeps namespaces separate.
 
 
-
-
-
-
-
-
-
-
 def build_content_proxy_url(bucket: str, path: str) -> str:
     return f"/api/storage/{bucket}/content?path={quote(path, safe='')}"
-
-
-
-
 
 
 class UserQuotaPayload(BaseModel):
@@ -364,8 +352,6 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
     prefix = _prefix(bucket)
     full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
     if mode == "gcs":
-
-
         blob = backend.blob(full_path)
         try:
             if not blob.exists() and backend.blob(path).exists():

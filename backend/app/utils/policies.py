@@ -10,6 +10,7 @@ def _slugify(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return slug or "policy"
 
+
 def _audit(db: AsyncSession, user: dict, action: str, entity_id: str, details: dict | None = None):
     db.add(
         AuditLog(

@@ -52,8 +52,6 @@ def find_logo_path() -> Path | None:
     return None
 
 
-
-
 def apply_image_watermark(image_bytes: bytes) -> bytes:
     """Overlay logo + ``Markom Production`` pill onto PNG/JPEG bytes.
 
@@ -61,7 +59,6 @@ def apply_image_watermark(image_bytes: bytes) -> bytes:
     original bytes are returned so generation still succeeds.
     """
     try:
-
         img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
         w, h = img.size
         overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -114,8 +111,6 @@ def apply_image_watermark(image_bytes: bytes) -> bytes:
         return image_bytes
 
 
-
-
 def synthesize_video_from_image(
     image_bytes: bytes,
     duration_sec: int = 5,
@@ -141,7 +136,6 @@ def synthesize_video_from_image(
         (int(poster.size[0] * scale) + 1, int(poster.size[1] * scale) + 1),
         Image.Resampling.LANCZOS,
     )
-
 
     total_frames = max(1, duration_sec * fps)
     zoom_from, zoom_to = 1.0, 1.14  # slow cinematic push-in

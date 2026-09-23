@@ -22,11 +22,7 @@ from app.utils.auth import _generate_emp_no, _send_email
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-
-
 # Dict-driven email templates — no if/else chains
-
-
 
 
 class InviteRequest(BaseModel):

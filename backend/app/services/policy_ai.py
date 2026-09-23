@@ -67,7 +67,6 @@ class PolicyAIService:
 
         return ch
 
-
     @staticmethod
     async def generate_policy_answer(policy: Policy, query: str) -> str:
         """Generate an AI response for an employee query grounded on the policy document."""
@@ -89,7 +88,6 @@ class PolicyAIService:
 
         # ── Option 1: Vertex AI (with Service Account Credentials) ──
         try:
-
             prompt = (
                 "You are the official Policy AI Assistant for Markom Workplace.\n"
                 "Your role is to assist employees by answering questions strictly and accurately based on the corporate policy document provided below.\n"
@@ -119,11 +117,6 @@ class PolicyAIService:
 
         # ── Option 3: Grounded Local RAG Extractor ──
         return _grounded_local_answer(policy, clean_query)
-
-
-
-
-
 
     @staticmethod
     async def process_policy_channel_message(

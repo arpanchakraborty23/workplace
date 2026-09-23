@@ -5,6 +5,12 @@ from pathlib import Path
 
 import httpx
 
+from app.utils.prompts import (
+    BASE_COT_SYSTEM_PROMPT,
+    get_image_master_prompt,
+    get_video_poster_prompt,
+)
+
 logger = logging.getLogger(__name__)
 
 import asyncio
@@ -46,6 +52,7 @@ def _make_cache_key(mode: str, prompt: str) -> str:
     digest = hashlib.sha256(normalized.encode()).hexdigest()[:20]
     return CacheKeys.ai_response(mode, digest)
 
+
 def _check_instant_reply(prompt: str) -> str | None:
     """Return a hardcoded instant reply if the prompt matches a known conversational turn, else None."""
     cleaned = _NORMALIZE_RE.sub("", prompt.lower().strip())
@@ -55,9 +62,11 @@ def _check_instant_reply(prompt: str) -> str | None:
             return reply
     return None
 
+
 def _is_short_query(prompt: str) -> bool:
     """Return True for short/simple queries (≤ 60 chars) that warrant a small maxOutputTokens cap."""
     return len(prompt.strip()) <= 60
+
 
 async def _persist_ai_bytes(
     db: AsyncSession,
@@ -83,11 +92,9 @@ async def _persist_ai_bytes(
 
     # Best-effort GCS mirror (Cloud Run durability); local file is authoritative.
     try:
-
         creds_path = settings.resolved_credentials_path
         client_kwargs: dict[str, Any] = {"project": settings.gcp_project_id or None}
         if creds_path and os.path.exists(creds_path):
-
             client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
                 creds_path
             )
@@ -110,6 +117,7 @@ async def _persist_ai_bytes(
     proxy_url = f"/api/storage/workplace-files/content?path={_quote(storage_path, safe='')}"
     return storage_path, proxy_url, rec
 
+
 async def _download_bytes(url: str, timeout: float = 90.0) -> bytes | None:
     """Download remote bytes (pollinations render). Returns None on failure."""
     try:
@@ -125,6 +133,7 @@ async def _download_bytes(url: str, timeout: float = 90.0) -> bytes | None:
     except Exception as e:
         logger.warning("Download failed: %s", e)
     return None
+
 
 async def _save_ai_file_record(
     db: AsyncSession,
@@ -155,6 +164,7 @@ async def _save_ai_file_record(
         logger.warning("Could not save AI file record: %s", e)
         await db.rollback()
     return record
+
 
 async def _save_docs_to_storage(
     db: AsyncSession,
@@ -211,6 +221,7 @@ async def _save_docs_to_storage(
 
     return exported
 
+
 async def _call_vertex_ai_generate(
     prompt: str,
     history: list[dict[str, str]] | None = None,
@@ -251,20 +262,17 @@ async def _call_vertex_ai_generate(
                 else:
                     text_content = None
                     try:
-
                         raw_bytes = base64.b64decode(data_b64)
                         if (
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         ):
-
                             doc = docx.Document(io.BytesIO(raw_bytes))
                             text_content = "\n".join([p.text for p in doc.paragraphs])
                         elif (
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         ):
-
                             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
                             rows = []
                             for sheet in wb.worksheets:
@@ -304,6 +312,7 @@ async def _call_vertex_ai_generate(
         logger.warning(f"Vertex AI request failed: {e}")
     return None
 
+
 async def _call_gemini_api_generate(
     prompt: str,
     history: list[dict[str, str]] | None = None,
@@ -337,20 +346,17 @@ async def _call_gemini_api_generate(
                 else:
                     text_content = None
                     try:
-
                         raw_bytes = base64.b64decode(data_b64)
                         if (
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         ):
-
                             doc = docx.Document(io.BytesIO(raw_bytes))
                             text_content = "\n".join([p.text for p in doc.paragraphs])
                         elif (
                             mime_type
                             == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         ):
-
                             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
                             rows = []
                             for sheet in wb.worksheets:
@@ -394,6 +400,7 @@ async def _call_gemini_api_generate(
         logger.warning(f"Gemini API request failed: {e}")
     return None
 
+
 async def _chat_completion(
     prompt: str,
     history: list[dict[str, str]] | None = None,
@@ -402,11 +409,16 @@ async def _chat_completion(
 ) -> dict[str, Any]:
     """Chat reasoning using Gemini 3.6 Flash / latest model with automatic Vertex AI & local fallback."""
     # Target model names
+
+    model_map = {
+        "latest": "gemini-flash-latest",
+        "2.5": "gemini-3.6-flash"
+    }
     requested_model = "gemini-3.6-flash"
-    if "latest" in model_preference:
-        requested_model = "gemini-flash-latest"
-    elif "2.5" in model_preference:
-        requested_model = "gemini-3.6-flash"
+    for k, v in model_map.items():
+        if k in model_preference:
+            requested_model = v
+            break
 
     # 1. Try Gemini Developer API with requested model
     text = await _call_gemini_api_generate(
@@ -449,6 +461,7 @@ async def _chat_completion(
         "model": "Gemini 3.6 Flash (Workplace Assistant)",
         "text": _generate_local_chat_reply(prompt),
     }
+
 
 async def _gemini_search_grounded(
     prompt: str,
@@ -537,6 +550,7 @@ async def _gemini_search_grounded(
         logger.warning("Gemini Search tool error: %s", e)
         return "", []
 
+
 async def _duckduckgo_search(query: str) -> tuple[str, list[dict[str, str]]]:
     """DuckDuckGo HTML scrape — returns (context_text, sources). Used as secondary engine."""
     query_clean = re.sub(
@@ -599,6 +613,7 @@ async def _duckduckgo_search(query: str) -> tuple[str, list[dict[str, str]]]:
         logger.warning("DuckDuckGo search error: %s", e)
 
     return search_context, sources
+
 
 async def _perform_web_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
     """Dual-engine web search: Gemini googleSearch tool (primary) + DuckDuckGo (secondary).
@@ -664,6 +679,7 @@ async def _perform_web_search(prompt: str) -> tuple[str, list[dict[str, str]]]:
         ]
 
     return combined_context, all_sources
+
 
 async def _research_agent(
     prompt: str, history: list[dict[str, str]] | None = None
@@ -783,6 +799,7 @@ async def _research_agent(
         "gemini_grounded": bool(gemini_grounded_text),
     }
 
+
 async def _chat_with_web_search(
     prompt: str, history: list[dict[str, str]] | None = None
 ) -> dict[str, Any]:
@@ -819,6 +836,7 @@ async def _chat_with_web_search(
         "text": vertex_summary,
         "sources": sources,
     }
+
 
 async def _expand_visual_prompt_with_cot(
     prompt: str, modality: str = "image"
@@ -924,17 +942,12 @@ async def _expand_visual_prompt_with_cot(
     if modality == "video":
         cot_data["motion"] = camera_motion
         cot_data["pacing"] = "Smooth 60 FPS temporal continuity with realistic physical motion blur"
-        master_prompt = (
-            f"Cinematic video sequence of {clean}, {lens}, {lighting}, dynamic motion, "
-            f"fluid physics, 60fps, 8k resolution, cinematic color grading. {watermark_instruction}"
-        )
+        master_prompt = get_video_poster_prompt(clean, lens, lighting, watermark_instruction)
     else:
-        master_prompt = (
-            f"Photorealistic 8k masterwork of {clean}, {lens}, {lighting}, {texture}, "
-            f"octane render, ray-traced reflections, highly detailed, award-winning photography. {watermark_instruction}"
-        )
+        master_prompt = get_image_master_prompt(clean, lens, lighting, texture, watermark_instruction)
 
     return cot_data, master_prompt
+
 
 async def _generate_image(
     db: AsyncSession,
@@ -1035,6 +1048,7 @@ async def _generate_image(
         "chain_of_thought": cot_data,
     }
 
+
 async def _generate_video(
     db: AsyncSession,
     prompt: str,
@@ -1118,6 +1132,7 @@ async def _generate_video(
         "chain_of_thought": cot_data,
     }
 
+
 async def _chat_with_policy_rag(db: AsyncSession, prompt: str) -> dict[str, Any]:
 
     res = await db.execute(select(Policy).where(Policy.published == 1))
@@ -1149,6 +1164,7 @@ async def _chat_with_policy_rag(db: AsyncSession, prompt: str) -> dict[str, Any]
         "text": answer,
     }
 
+
 def _generate_local_chat_reply(prompt: str) -> str:
     """Intelligent reasoning reply fallback."""
     lower = prompt.lower()
@@ -1174,8 +1190,8 @@ def _generate_local_chat_reply(prompt: str) -> str:
         f"You can download this response as a `.md` markdown file or save it directly to Cloud Storage using the button below."
     )
 
-BASE_SYSTEM_PROMPT = "You are Markom, an AI assistant."
-BASE_COT_SYSTEM_PROMPT = BASE_SYSTEM_PROMPT  # Backwards compatibility alias
+
+
 
 _NORMALIZE_RE = re.compile(r"[^a-z0-9\s]")
 
@@ -1263,7 +1279,6 @@ _CAMERA_CUES = [
 ]
 
 
-
 import shutil
 from pathlib import Path
 
@@ -1275,6 +1290,7 @@ def _sentences(text: str) -> list[str]:
     parts = [s.strip() for s in text.replace("\n", " ").split(".") if s.strip()]
     return parts or [text.strip()]
 
+
 def _parse_motion(prompt: str) -> tuple[str, str, list[str]]:
     """Return (motion kind, camera direction text, matched cues). First cue wins."""
     low = prompt.lower()
@@ -1283,6 +1299,7 @@ def _parse_motion(prompt: str) -> tuple[str, str, list[str]]:
         if hit:
             return kind, camera, [hit]
     return ZOOM_IN, _CAMERA_CUES[1][2], ["default-push-in"]
+
 
 def _parse_duration(prompt: str) -> int:
     """Clip length 5–8 s: longer when the prompt implies a sequence. Bounded for cost/time."""
@@ -1295,15 +1312,16 @@ def _parse_duration(prompt: str) -> int:
         return 6
     return 5
 
+
 def _find_ffmpeg() -> str | None:
     try:
-
         exe = imageio_ffmpeg.get_ffmpeg_exe()
         if exe and Path(exe).is_file():
             return exe
     except Exception:
         pass
     return shutil.which("ffmpeg")
+
 
 def _load_font(size: int):
 
@@ -1313,6 +1331,7 @@ def _load_font(size: int):
         except OSError:
             continue
     return ImageFont.load_default()
+
 
 def _draw_watermark(frame) -> None:
     """Burn the Markom Production pill into a frame (in place)."""
@@ -1329,6 +1348,7 @@ def _draw_watermark(frame) -> None:
         fill=(0, 0, 0, 110),
     )
     draw.text((w - tw - m * 1.5, h - th - m + 2), WATERMARK_TEXT, font=font, fill=(255, 255, 255))
+
 
 def _crop_window(kind: str, cover, w: int, h: int, t: float, frame_idx: int):
     """Compute the (left, top) crop for frame progress t in [0, 1]."""
@@ -1382,5 +1402,6 @@ def _crop_window(kind: str, cover, w: int, h: int, t: float, frame_idx: int):
     fw, fh = int(w * zoom), int(h * zoom)
     frame = cover.resize((fw, fh))
     return frame.crop(((fw - w) // 2, (fh - h) // 2, (fw - w) // 2 + w, (fh - h) // 2 + h))
+
 
 WATERMARK_TEXT = "Markom Production"

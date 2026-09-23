@@ -9,7 +9,6 @@ def error_message_detail(error, error_detail: Any):
     return f"Error occurred python script name [{file_name}] line number [{exc_tb.tb_lineno}] error message [{error!s}]"
 
 
-
 class CustomException(Exception):
     def __init__(self, error_message, error_detail: Any):
         """

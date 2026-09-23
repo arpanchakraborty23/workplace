@@ -21,10 +21,6 @@ from datetime import datetime
 logger = logging.getLogger("markom")
 
 
-
-
-
-
 class DocExportService:
     @staticmethod
     def generate_txt(title: str, content: str, sources=None) -> bytes:
@@ -43,11 +39,9 @@ class DocExportService:
                 lines.append(f"    {s.get('url', '')}")
         return "\n".join(lines).encode("utf-8")
 
-
     @staticmethod
     def generate_docx(title: str, content: str, sources=None) -> bytes:
         try:
-
             doc = Document()
             h = doc.add_heading(title, level=0)
             h.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -91,11 +85,9 @@ class DocExportService:
             logger.warning("DOCX failed: %s", e)
             return DocExportService.generate_txt(title, content, sources)
 
-
     @staticmethod
     def generate_xlsx(title: str, content: str, sources=None) -> bytes:
         try:
-
             wb = openpyxl.Workbook()
             ws = wb.active
             ws.title = "AI Response"
@@ -143,11 +135,9 @@ class DocExportService:
             logger.warning("XLSX failed: %s", e)
             return DocExportService.generate_txt(title, content, sources)
 
-
     @staticmethod
     def generate_pptx(title: str, content: str, sources=None) -> bytes:
         try:
-
             prs = Presentation()
             prs.slide_width = Inches(13.33)
             prs.slide_height = Inches(7.5)
@@ -171,7 +161,9 @@ class DocExportService:
             s1 = prs.slides.add_slide(blank)
             s1.background.fill.solid()
             s1.background.fill.fore_color.rgb = DARK
-            _tb(s1, 0.5, 0.4, 12, 0.8, "MarKom AI Studio", 18, False, PptxRGBColor(0x93, 0xC5, 0xFD))
+            _tb(
+                s1, 0.5, 0.4, 12, 0.8, "MarKom AI Studio", 18, False, PptxRGBColor(0x93, 0xC5, 0xFD)
+            )
             _tb(s1, 0.5, 1.4, 12, 1.8, title, 32, True, WHITE)
             _tb(
                 s1,
@@ -222,7 +214,6 @@ class DocExportService:
         except Exception as e:
             logger.warning("PPTX failed: %s", e)
             return DocExportService.generate_txt(title, content, sources)
-
 
     @staticmethod
     async def generate_all_docs(title: str, content: str, sources=None) -> dict:

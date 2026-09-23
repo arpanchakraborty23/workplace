@@ -117,12 +117,6 @@ class RecordingLayoutUpdateRequest(BaseModel):
     layout: str = "grid"
 
 
-
-
-
-
-
-
 @router.post("/recording/start")
 async def start_recording(
     payload: RecordingStartRequest,
@@ -159,8 +153,6 @@ async def start_recording(
         await lkapi.aclose()
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
-
-
         # Check if meeting exists
         mt = (
             (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room)))
@@ -212,19 +204,21 @@ async def stop_recording(
     egress_id = payload.egress_id
     try:
         if not egress_id and payload.room_name:
-            res = await lkapi.egress.list_egress(lk_api.ListEgressRequest(room_name=payload.room_name, active=True))
+            res = await lkapi.egress.list_egress(
+                lk_api.ListEgressRequest(room_name=payload.room_name, active=True)
+            )
             if res.items:
                 egress_id = res.items[0].egress_id
-        
+
         if not egress_id:
             raise HTTPException(status_code=404, detail="No active recording found for this room")
-            
+
         info = await lkapi.egress.stop_egress(lk_api.StopEgressRequest(egress_id=egress_id))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Stop failed: {e}")
     finally:
         await lkapi.aclose()
-    
+
     files = getattr(info, "file_results", []) or []
     url = ""
     stored_path = ""
@@ -243,17 +237,13 @@ async def stop_recording(
                     stored_path = res["path"]
                 except Exception:
                     url = src  # fall back
-    
+
     # Persist final recording url on any meeting row pointing at this egress
     try:
-
-
         mt = (
             (
                 await db.execute(
-                    sa_select(Meeting).where(
-                        Meeting.recording_url.like(f"%egress:{egress_id}%")
-                    )
+                    sa_select(Meeting).where(Meeting.recording_url.like(f"%egress:{egress_id}%"))
                 )
             )
             .scalars()
@@ -261,9 +251,7 @@ async def stop_recording(
         )
         if mt and mt.recording_url:
             urls = str(mt.recording_url).split(",")
-            new_urls = [
-                url if u.strip() == f"egress:{egress_id}" else u.strip() for u in urls
-            ]
+            new_urls = [url if u.strip() == f"egress:{egress_id}" else u.strip() for u in urls]
             await db.execute(
                 sa_update(Meeting)
                 .where(Meeting.id == mt.id)
@@ -278,8 +266,6 @@ async def stop_recording(
     # This lets recordings be opened from Meetings → History → Recordings *and* from Files (videos).
     if stored_path and stored_path.startswith("recordings/"):
         try:
-
-
             exists = (
                 (
                     await db.execute(
@@ -350,10 +336,6 @@ from fastapi import Request
 KNOCK_TTL_SEC = 300  # pending knock expires after 5 minutes
 
 
-
-
-
-
 class GuestKnockRequest(BaseModel):
     room: str
     name: str = ""
@@ -376,8 +358,6 @@ async def guest_knock(
 
     # Try to notify meeting host if meeting exists in DB
     try:
-
-
         room_variants = {
             room,
             room.replace(":", "-"),
@@ -413,7 +393,6 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
 
-
     clean_room = room.strip()
     colon_room = clean_room.replace("-", ":")
     hyphen_room = clean_room.replace(":", "-")
@@ -438,7 +417,6 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
         return {"room": room, "title": "", "host": "", "status": "open"}
     host_name = ""
     try:
-
         p = (
             (await db.execute(sa_select(Profile).where(Profile.user_id == mt.created_by)))
             .scalars()
@@ -452,7 +430,6 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/guest/knock/{knock_id}")
 async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
-
 
     k = (
         (await db.execute(sa_select(MeetingKnock).where(MeetingKnock.id == knock_id)))

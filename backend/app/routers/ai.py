@@ -213,8 +213,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends
 # ... (down below) ...
 
 
-
-
 @router.post("/sessions")
 async def save_session(
     payload: SaveSessionRequest,
@@ -226,7 +224,6 @@ async def save_session(
 
     now = now_ist()
     try:
-
         stmt = (
             pg_insert(AISession)
             .values(
@@ -292,10 +289,6 @@ async def delete_session(
         await db.delete(session)
         await db.commit()
     return {"status": "ok"}
-
-
-
-
 
 
 def normalize_model_name(raw_model: str, mode: str = "") -> str:
@@ -685,7 +678,6 @@ async def ai_stream_endpoint(
     so the UI experience is identical — no new tokens burned.
     """
 
-
     await _require_ai_studio_access(db, user)
 
     history_list = (
@@ -767,7 +759,6 @@ async def ai_stream_endpoint(
                     )
 
                     if wants_docs and len(accumulated_text) > 50:
-
                         doc_title = prompt[:80] if len(prompt) <= 80 else f"{prompt[:77]}..."
                         try:
                             docs = await _save_docs_to_storage(

@@ -47,6 +47,7 @@ async def _call_gemini_api(api_key: str, policy: Policy, query: str) -> str:
             return text.strip() + "\n\n✨ *Answered by Gemini Policy AI Agent*"
         raise RuntimeError("No candidate returned from Gemini")  # noqa: TRY003
 
+
 def _grounded_local_answer(policy: Policy, query: str) -> str:
     """Extract and synthesize an intelligent response from policy body text."""
     body = (policy.body or "").strip()

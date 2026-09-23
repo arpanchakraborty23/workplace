@@ -37,10 +37,8 @@ def _get_gcs_bucket(bucket_key: str):
     if cache_key in _gcs_client_cache:
         return _gcs_client_cache[cache_key], bucket_name, "gcs"
     try:
-
         client_kwargs = {"project": settings.gcp_project_id or None}
         if has_creds:
-
             client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
                 credentials_path
             )
@@ -49,13 +47,14 @@ def _get_gcs_bucket(bucket_key: str):
         _gcs_client_cache[cache_key] = bucket
         return bucket, bucket_name, "gcs"
     except Exception as exc:
-
         logging.warning("GCS client initialization failed: %s. Falling back to local.", exc)
         LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
         return LOCAL_FALLBACK, bucket_name, "local"
 
+
 def _prefix(bucket_key: str) -> str:
     return PREFIX_MAP.get(bucket_key, "files")
+
 
 def _categorize(filename: str, mime: str) -> str:
     ext = (filename.split(".")[-1] if "." in filename else "").lower()
@@ -71,6 +70,7 @@ def _categorize(filename: str, mime: str) -> str:
     if "pdf" in (mime or "") or "document" in (mime or "") or "sheet" in (mime or ""):
         return "Documents"
     return "Other"
+
 
 BUCKET_MAP: dict[str, str] = {
     "avatars": settings.gcp_bucket_avatars,

@@ -39,10 +39,6 @@ class PolicyPayload(BaseModel):
     published: bool = False
 
 
-
-
-
-
 class PolicyAskPayload(BaseModel):
     question: str
 
