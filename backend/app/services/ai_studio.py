@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
-from app.utils.prompts import get_veo_director_prompt, BASE_SYSTEM_PROMPT
+from app.utils.prompts import get_veo_director_prompt, BASE_SYSTEM_PROMPT, build_structured_user_prompt
 
 from langchain_core.callbacks import AsyncCallbackHandler
 
@@ -338,7 +338,11 @@ class AIStudioService:
                 
                 thread_id = user_id if user_id else "anonymous_thread"
                 config = {"configurable": {"thread_id": thread_id}, "callbacks": [ObservabilityMiddleware()]}
-                inputs = {"messages": [HumanMessage(content=prompt)]}
+                
+                # Wrap the raw prompt into a structured format for better LLM performance
+                structured_prompt = build_structured_user_prompt(prompt)
+                inputs = {"messages": [HumanMessage(content=structured_prompt)]}
+
                 
                 async for event in agent.astream_events(inputs, config=config, version="v1"):
                     if event["event"] == "on_chat_model_stream":

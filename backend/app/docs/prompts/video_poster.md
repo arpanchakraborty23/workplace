@@ -1,0 +1,1 @@
+Cinematic video sequence of {clean}, {lens}, {lighting}, dynamic motion, fluid physics, 60fps, 8k resolution, cinematic color grading. {watermark}
