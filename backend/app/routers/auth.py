@@ -1,16 +1,18 @@
 import contextlib
+import json
 import secrets
 import string
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.roles import ROLES, normalize_role
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.db.session import get_db
+from app.models.audit import AuditLog
 from app.models.user import Profile, UserAccount, UserRole
 from app.schemas.auth import (
     AuthResponse,
@@ -98,7 +100,7 @@ async def signup(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/signin", response_model=AuthResponse)
-async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
+async def signin(payload: SignInRequest, request: Request, db: AsyncSession = Depends(get_db)):
     # Fetch account + profile first, then roles separately (avoids r[0] slicing bug on string)
     acc_res = await db.execute(select(UserAccount).where(UserAccount.email == payload.email))
     account = acc_res.scalars().first()
@@ -148,6 +150,29 @@ async def signin(payload: SignInRequest, db: AsyncSession = Depends(get_db)):
         },
         ttl=300,
     )
+
+    # Login audit with device + IP (location attaches later via /api/devices).
+    try:
+        fwd = request.headers.get("x-forwarded-for")
+        ip = fwd.split(",")[0].strip()[:64] if fwd else (request.client.host if request.client else None)
+        ua = (request.headers.get("user-agent") or "")[:255] or None
+        db.add(
+            AuditLog(
+                user_id=account.user_id,
+                user_email=account.email,
+                user_name=profile.full_name if profile else None,
+                action="signin",
+                entity_type="auth",
+                entity_id=None,
+                details=json.dumps({"device_id": request.headers.get("x-device-id")}),
+                ip_address=ip,
+                device=ua,
+                location=None,
+            )
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
 
     return AuthResponse(
         user=AuthUser(

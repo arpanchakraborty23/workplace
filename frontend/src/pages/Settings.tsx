@@ -20,7 +20,7 @@ import {
   Volume2, Play, Check, Sparkles, HardDrive, Gauge,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
+import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken, apiGet } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
 import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
 import { PerformanceCriteriaTab } from "@/components/settings/PerformanceCriteriaTab";
@@ -39,12 +39,135 @@ const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
 // ─── Profile Tab ───────────────────────────────────────────────────
 
+function SecurityDevicesTab() {
+  const { user } = useAuth();
+  const [logs, setLogs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        if (!user) return;
+        const data = await apiGet<any[]>(`/api/audit-logs?limit=15&user_id=${user.id}`);
+        setLogs(data || []);
+      } catch {
+        setLogs([]);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [user]);
+
+  return (
+    <div className="divide-y divide-border">
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Recent Devices & Activity</p>
+        <p className="text-[11px] text-muted-foreground mb-4">View your recent logins and system activity. If you notice anything unusual, please change your password.</p>
+        {loading ? (
+          <div className="flex justify-center py-6"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
+        ) : logs.length === 0 ? (
+          <div className="py-6 text-center text-[11px] text-muted-foreground">No recent activity found.</div>
+        ) : (
+          <div className="space-y-3">
+            {logs.map(log => (
+              <div key={log.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-border bg-muted/20">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12px] font-medium uppercase">{log.action}</span>
+                    <Badge variant="outline" className="text-[9px] h-4 px-1 capitalize">{log.entity_type}</Badge>
+                  </div>
+                  <div className="text-[11px] text-muted-foreground mt-1">
+                    {new Date(log.created_at).toLocaleString()}
+                  </div>
+                </div>
+                <div className="flex flex-col items-start sm:items-end text-[11px]">
+                  <span className="flex items-center gap-1.5 text-foreground">
+                    <Globe className="h-3 w-3 text-muted-foreground" /> {log.ip_address || "127.0.0.1"}
+                  </span>
+                  <span className="text-muted-foreground mt-0.5">Location tracking pending</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ProfileTab() {
+  return (
+    <Tabs defaultValue="general" className="flex flex-col h-full relative">
+      <div className="px-4 md:px-6 pt-3 border-b border-border bg-card sticky top-0 z-10">
+        <TabsList className="bg-transparent h-auto p-0 gap-6">
+          <TabsTrigger value="general" className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary border-b-2 border-transparent rounded-none px-1 py-1.5 text-[12px]">
+            General Settings
+          </TabsTrigger>
+          <TabsTrigger value="notifications" className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary border-b-2 border-transparent rounded-none px-1 py-1.5 text-[12px]">
+            Notifications
+          </TabsTrigger>
+          <TabsTrigger value="security" className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary border-b-2 border-transparent rounded-none px-1 py-1.5 text-[12px]">
+            Security & Devices
+          </TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="general" className="m-0 focus-visible:outline-none">
+        <ProfileGeneralTab />
+      </TabsContent>
+      <TabsContent value="notifications" className="m-0 focus-visible:outline-none">
+        <NotificationsTab />
+      </TabsContent>
+      <TabsContent value="security" className="m-0 focus-visible:outline-none">
+        <SecurityDevicesTab />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function ProfileGeneralTab() {
   const { user, profile, refreshProfile } = useAuth();
   const [newPassword, setNewPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  
+  const [theme, setThemeState] = useState<string>(() => {
+    if (typeof window !== "undefined") return document.documentElement.classList.contains("dark") ? "dark" : "light";
+    return "dark";
+  });
+  const [language, setLanguage] = useState(() => localStorage.getItem("mk_lang") || "en");
+  const [timezone, setTimezone] = useState(() => localStorage.getItem("mk_tz") || "Asia/Kolkata");
+  const [dateFormat, setDateFormat] = useState(() => localStorage.getItem("mk_date_format") || "dd MMM yyyy");
+  const [compactMode, setCompactMode] = useState(() => localStorage.getItem("mk_compact") === "true");
+  const [savingGeneral, setSavingGeneral] = useState(false);
+
+  const toggleTheme = (value: string) => {
+    setThemeState(value);
+    if (value === "dark") { document.documentElement.classList.add("dark"); localStorage.setItem("theme", "dark"); }
+    else { document.documentElement.classList.remove("dark"); localStorage.setItem("theme", "light"); }
+  };
+
+  const handleSaveGeneral = async () => {
+    setSavingGeneral(true);
+    localStorage.setItem("mk_lang", language);
+    localStorage.setItem("mk_tz", timezone);
+    localStorage.setItem("mk_date_format", dateFormat);
+    localStorage.setItem("mk_compact", String(compactMode));
+    if (compactMode) {
+      document.documentElement.classList.add("compact");
+    } else {
+      document.documentElement.classList.remove("compact");
+    }
+    await new Promise(r => setTimeout(r, 300));
+    toast({ title: "Settings saved" });
+    setSavingGeneral(false);
+  };
+
+  const timezones = [
+    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo",
+    "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
+    "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC",
+  ];
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -171,6 +294,74 @@ function ProfileTab() {
         </div>
         <Button onClick={handleChangePassword} disabled={changingPassword || !newPassword} variant="outline" size="sm" className="h-7 text-[12px] mt-2">
           {changingPassword && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Update Password
+        </Button>
+      </div>
+
+      {/* General Settings */}
+      <div className="px-4 md:px-6 py-4 border-t border-border mt-4 pt-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Appearance</p>
+        <div className="flex items-center justify-between max-w-lg">
+          <span className="text-[13px]">Theme</span>
+          <Select value={theme} onValueChange={toggleTheme}>
+            <SelectTrigger className="w-[100px] h-7 text-[12px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="light"><span className="flex items-center gap-1.5"><Sun className="h-3 w-3" /> Light</span></SelectItem>
+              <SelectItem value="dark"><span className="flex items-center gap-1.5"><Moon className="h-3 w-3" /> Dark</span></SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex items-center justify-between max-w-lg mt-2">
+          <div>
+            <span className="text-[13px]">Compact Mode</span>
+            <p className="text-[11px] text-muted-foreground">Reduce spacing and padding throughout the UI</p>
+          </div>
+          <Switch checked={compactMode} onCheckedChange={setCompactMode} className="scale-90" />
+        </div>
+      </div>
+
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Regional</p>
+        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
+          <div className="space-y-1">
+            <Label className="text-[12px]">Language</Label>
+            <Select value={language} onValueChange={setLanguage}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="hi">Hindi</SelectItem>
+                <SelectItem value="ar">Arabic</SelectItem>
+                <SelectItem value="es">Spanish</SelectItem>
+                <SelectItem value="fr">French</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Time Zone</Label>
+            <Select value={timezone} onValueChange={setTimezone}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {timezones.map(tz => <SelectItem key={tz} value={tz}>{tz.replace(/_/g, " ")}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Date Format</Label>
+            <Select value={dateFormat} onValueChange={setDateFormat}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="dd MMM yyyy">26 Aug 2026</SelectItem>
+                <SelectItem value="dd/MM/yyyy">26/08/2026</SelectItem>
+                <SelectItem value="MM/dd/yyyy">08/26/2026</SelectItem>
+                <SelectItem value="yyyy-MM-dd">2026-08-26</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      <div className="px-4 md:px-6 py-4 pb-6">
+        <Button onClick={handleSaveGeneral} disabled={savingGeneral} size="sm" className="h-7 text-[12px]">
+          {savingGeneral && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save General Settings
         </Button>
       </div>
     </div>
@@ -652,118 +843,7 @@ function NotificationsTab() {
   );
 }
 
-// ─── General Tab ───────────────────────────────────────────────────
 
-function GeneralTab() {
-  const [theme, setThemeState] = useState<string>(() => {
-    if (typeof window !== "undefined") return document.documentElement.classList.contains("dark") ? "dark" : "light";
-    return "dark";
-  });
-  const [language, setLanguage] = useState(() => localStorage.getItem("mk_lang") || "en");
-  const [timezone, setTimezone] = useState(() => localStorage.getItem("mk_tz") || "Asia/Kolkata");
-  const [dateFormat, setDateFormat] = useState(() => localStorage.getItem("mk_date_format") || "dd MMM yyyy");
-  const [compactMode, setCompactMode] = useState(() => localStorage.getItem("mk_compact") === "true");
-  const [saving, setSaving] = useState(false);
-
-  const toggleTheme = (value: string) => {
-    setThemeState(value);
-    if (value === "dark") { document.documentElement.classList.add("dark"); localStorage.setItem("theme", "dark"); }
-    else { document.documentElement.classList.remove("dark"); localStorage.setItem("theme", "light"); }
-  };
-
-  const handleSaveGeneral = async () => {
-    setSaving(true);
-    localStorage.setItem("mk_lang", language);
-    localStorage.setItem("mk_tz", timezone);
-    localStorage.setItem("mk_date_format", dateFormat);
-    localStorage.setItem("mk_compact", String(compactMode));
-    if (compactMode) {
-      document.documentElement.classList.add("compact");
-    } else {
-      document.documentElement.classList.remove("compact");
-    }
-    await new Promise(r => setTimeout(r, 300));
-    toast({ title: "Settings saved" });
-    setSaving(false);
-  };
-
-  const timezones = [
-    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo",
-    "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
-    "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC",
-  ];
-
-  return (
-    <div className="divide-y divide-border">
-      <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Appearance</p>
-        <div className="flex items-center justify-between max-w-lg">
-          <span className="text-[13px]">Theme</span>
-          <Select value={theme} onValueChange={toggleTheme}>
-            <SelectTrigger className="w-[100px] h-7 text-[12px]"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="light"><span className="flex items-center gap-1.5"><Sun className="h-3 w-3" /> Light</span></SelectItem>
-              <SelectItem value="dark"><span className="flex items-center gap-1.5"><Moon className="h-3 w-3" /> Dark</span></SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center justify-between max-w-lg mt-2">
-          <div>
-            <span className="text-[13px]">Compact Mode</span>
-            <p className="text-[11px] text-muted-foreground">Reduce spacing and padding throughout the UI</p>
-          </div>
-          <Switch checked={compactMode} onCheckedChange={setCompactMode} className="scale-90" />
-        </div>
-      </div>
-
-      <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Regional</p>
-        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
-          <div className="space-y-1">
-            <Label className="text-[12px]">Language</Label>
-            <Select value={language} onValueChange={setLanguage}>
-              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="en">English</SelectItem>
-                <SelectItem value="hi">Hindi</SelectItem>
-                <SelectItem value="ar">Arabic</SelectItem>
-                <SelectItem value="es">Spanish</SelectItem>
-                <SelectItem value="fr">French</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Time Zone</Label>
-            <Select value={timezone} onValueChange={setTimezone}>
-              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {timezones.map(tz => <SelectItem key={tz} value={tz}>{tz.replace(/_/g, " ")}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Date Format</Label>
-            <Select value={dateFormat} onValueChange={setDateFormat}>
-              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="dd MMM yyyy">26 Aug 2026</SelectItem>
-                <SelectItem value="dd/MM/yyyy">26/08/2026</SelectItem>
-                <SelectItem value="MM/dd/yyyy">08/26/2026</SelectItem>
-                <SelectItem value="yyyy-MM-dd">2026-08-26</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      </div>
-
-      <div className="px-4 md:px-6 py-4">
-        <Button onClick={handleSaveGeneral} disabled={saving} size="sm" className="h-7 text-[12px]">
-          {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save Settings
-        </Button>
-      </div>
-    </div>
-  );
-}
 
 // ─── Leave Policy & Holidays Tab (admin) ──────────────────────────
 
@@ -1062,7 +1142,7 @@ export default function Settings() {
             <div className="md:w-44 shrink-0 border-b md:border-b-0 md:border-r border-border">
               <TabsList className="flex md:flex-col items-stretch w-full bg-transparent h-auto p-1.5 gap-px">
                 <TabsTrigger value="profile" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <User className="h-3.5 w-3.5" /> Profile
+                  <User className="h-3.5 w-3.5" /> Personalization
                 </TabsTrigger>
                 {canManageHR && (
                   <TabsTrigger value="team" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
@@ -1094,12 +1174,7 @@ export default function Settings() {
                     <Activity className="h-3.5 w-3.5" /> Corporate Logs
                   </TabsTrigger>
                 )}
-                <TabsTrigger value="notifications" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <Bell className="h-3.5 w-3.5" /> Notifications
-                </TabsTrigger>
-                <TabsTrigger value="general" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <SettingsIcon className="h-3.5 w-3.5" /> General
-                </TabsTrigger>
+
                 <TabsTrigger value="ai-usage" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full text-foreground font-medium">
                   <Sparkles className="h-3.5 w-3.5 text-primary" /> AI Usage & Cost
                 </TabsTrigger>
@@ -1119,8 +1194,7 @@ export default function Settings() {
               {isAdmin && <TabsContent value="performance-criteria" className="m-0"><PerformanceCriteriaTab /></TabsContent>}
               {canManageHR && <TabsContent value="policies" className="m-0"><PoliciesAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="logs" className="m-0"><CorporateLogsTab /></TabsContent>}
-              <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
-              <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
+
               <TabsContent value="ai-usage" className="m-0"><AIUsageTab /></TabsContent>
               {canManageHR && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
             </div>

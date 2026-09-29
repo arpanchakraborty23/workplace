@@ -34,6 +34,7 @@ from app.routers import (
     audit,
     auth,
     chat,
+    devices,
     employees,
     events,
     generic,
@@ -42,6 +43,7 @@ from app.routers import (
     meetings,
     performance,
     policies,
+    presence,
     profiles,
     projects,
     rpc,
@@ -385,6 +387,7 @@ app.add_middleware(
 root_router = APIRouter()
 
 root_router.include_router(auth.router)
+root_router.include_router(devices.router)
 root_router.include_router(profiles.router)
 root_router.include_router(employees.router)
 root_router.include_router(livekit.router)
@@ -397,6 +400,7 @@ root_router.include_router(projects.router)
 root_router.include_router(generic.router)
 root_router.include_router(audit.router)
 root_router.include_router(policies.router)
+root_router.include_router(presence.router)
 root_router.include_router(events.router)
 root_router.include_router(user_settings.router)
 root_router.include_router(ai.router)

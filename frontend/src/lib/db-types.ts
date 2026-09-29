@@ -974,6 +974,8 @@ export type Database = {
           entity_id: string | null
           details: string | null
           ip_address: string | null
+          device: string | null
+          location: string | null
           created_at: string
         }
         Insert: {
@@ -986,6 +988,8 @@ export type Database = {
           entity_id?: string | null
           details?: string | null
           ip_address?: string | null
+          device?: string | null
+          location?: string | null
           created_at?: string
         }
         Update: {
@@ -998,7 +1002,52 @@ export type Database = {
           entity_id?: string | null
           details?: string | null
           ip_address?: string | null
+          device?: string | null
+          location?: string | null
           created_at?: string
+        }
+        Relationships: []
+      }
+      device_sessions: {
+        Row: {
+          id: string
+          user_id: string
+          device_id: string
+          device_name: string | null
+          platform: string | null
+          user_agent: string | null
+          ip_address: string | null
+          latitude: number | null
+          longitude: number | null
+          accuracy_m: number | null
+          location_label: string | null
+          location_updated_at: string | null
+          is_active: boolean
+          last_seen: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          device_id: string
+          device_name?: string | null
+          platform?: string | null
+          user_agent?: string | null
+          ip_address?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          accuracy_m?: number | null
+          location_label?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          device_name?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          accuracy_m?: number | null
+          location_label?: string | null
+          is_active?: boolean
         }
         Relationships: []
       }

@@ -1,4 +1,6 @@
 from app.models.audit import AuditLog
+from app.models.device import DeviceSession
+from app.models.presence import UserPresence
 from app.models.hr import (
     Attendance,
     CompanyHoliday,
@@ -57,6 +59,7 @@ __all__ = [
     "CompanyHoliday",
     "CompanySettings",
     "DailyLog",
+    "DeviceSession",
     "Issue",
     "LeaveBalance",
     "LeaveRequest",
@@ -82,6 +85,7 @@ __all__ = [
     "TaskUpdate",
     "UserAccount",
     "UserPermission",
+    "UserPresence",
     "UserRole",
     "UserSettings",
     "UserStorageQuota",
