@@ -60,6 +60,40 @@ interface TeamAverages {
   total_employees: number;
   period_start: string;
   period_end: string;
+  prev_avg_score?: number | null;
+  prev_avg_completion_rate?: number | null;
+  avg_cycle_days?: number | null;
+  total_completed?: number;
+}
+
+interface CriteriaEcho {
+  weights: { completion: number; on_time: number; punctuality: number; hours: number };
+  cutoffs: { outstanding: number; exceeds: number; meets: number };
+  targets: {
+    major_priorities: string[];
+    urgent_multiplier: number;
+    high_multiplier: number;
+    target_cycle_days: number | null;
+    min_consistency_pct: number;
+    max_rework_pct: number;
+  };
+  effective_from: string | null;
+  decided_by: string;
+}
+
+interface CompanyBlock {
+  throughput: { total_completed: number; per_sub_period: { label: string; completed: number }[] };
+  on_time_rate: number;
+  tier_histogram: Record<string, number>;
+  absenteeism_rate: number;
+  avg_hours_fulfillment: number;
+  projects: { total: number; active: number; completed: number; overdue: number };
+  top_contributors: { user_id: string; full_name: string; contribution_share: number }[];
+}
+
+interface ScoreDeltas {
+  score: number | null;
+  completion_rate: number | null;
 }
 
 interface EmployeeSummary {
@@ -86,11 +120,23 @@ interface EmployeeSummary {
   logged_hours: number;
   target_hours: number;
   hours_fulfillment: number;
+  contribution_share?: number;
+  projects_count?: number;
+  high_impact_completed?: number;
+  impact_score?: number;
+  avg_cycle_days?: number | null;
+  rework_rate?: number;
+  checklist_depth?: number | null;
+  collaboration?: { comments: number; files: number; meetings: number; total: number };
+  worksheet_consistency?: number;
+  deltas?: ScoreDeltas;
 }
 
 interface TeamSummaryResponse {
   team_averages: TeamAverages;
   employees: EmployeeSummary[];
+  company?: CompanyBlock;
+  criteria?: CriteriaEcho;
 }
 
 interface EmployeeDetailResponse {
@@ -131,6 +177,14 @@ interface EmployeeDetailResponse {
     target_hours: number;
     hours_fulfillment: number;
     approved_leaves: number;
+    high_impact_completed?: number;
+    impact_score?: number;
+    avg_cycle_days?: number | null;
+    rework_rate?: number;
+    checklist_depth?: number | null;
+    worksheet_consistency?: number;
+    contribution_share?: number;
+    collaboration?: { comments: number; files: number; meetings: number; total: number };
   };
   task_status_distribution: { name: string; value: number; fill: string }[];
   task_priority_distribution: { name: string; value: number; fill: string }[];
@@ -172,6 +226,24 @@ interface EmployeeDetailResponse {
     growth_areas: string[];
     recommendation: string;
   };
+  project_contributions?: {
+    project_id: string | null;
+    project_name: string;
+    completed: number;
+    total: number;
+    share_pct: number;
+    high_impact: number;
+    role_in_project: string;
+  }[];
+  major_work?: {
+    id: string;
+    title: string;
+    project_name: string;
+    priority: string;
+    due_date: string | null;
+  }[];
+  deltas?: ScoreDeltas;
+  criteria?: CriteriaEcho;
 }
 
 const timelineChartConfig: ChartConfig = {
