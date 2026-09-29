@@ -17,15 +17,21 @@ import {
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
   Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity, Clock,
-  Volume2, Play, Check, Sparkles, HardDrive, Gauge,
+  Volume2, Play, Check, Sparkles, HardDrive, Gauge, MapPin, MonitorSmartphone, RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken, apiGet } from "@/lib/api";
+import {
+  fetchMyDevices, fetchDeviceConsent, setDeviceConsent, shareMyLocation,
+  revokeDevice, registerDevice, reverseGeocode, mapsLink, coordsLabel, getDeviceId,
+  type DeviceSession,
+} from "@/lib/device";
 import type { Tables } from "@/lib/db-types";
 import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
 import { PerformanceCriteriaTab } from "@/components/settings/PerformanceCriteriaTab";
 import { PoliciesAdminTab } from "@/components/settings/PoliciesAdminTab";
 import { CorporateLogsTab } from "@/components/settings/CorporateLogsTab";
+import { DeviceAdminTab } from "@/components/settings/DeviceAdminTab";
 import { AIUsageTab } from "@/components/settings/AIUsageTab";
 import { StorageAdminTab } from "@/components/settings/StorageAdminTab";
 import {
@@ -39,37 +45,217 @@ const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
 // ─── Profile Tab ───────────────────────────────────────────────────
 
+function timeAgo(iso?: string | null): string {
+  if (!iso) return "never";
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return "—";
+  const s = Math.floor((Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+/** Real location line for a device: stored label → reverse-geocoded area → raw coords + map link. */
+function DeviceLocation({ d }: { d: DeviceSession }) {
+  const [resolved, setResolved] = useState<string | null>(null);
+  useEffect(() => {
+    if (!d.location_label && d.latitude != null && d.longitude != null) {
+      let live = true;
+      reverseGeocode(d.latitude, d.longitude).then((l) => { if (live && l) setResolved(l); });
+      return () => { live = false; };
+    }
+  }, [d.latitude, d.longitude, d.location_label]);
+  const label = d.location_label || resolved;
+  if (label) {
+    return (
+      <span className="flex items-center gap-1.5 text-foreground">
+        <MapPin className="h-3 w-3 text-muted-foreground" /> {label}
+        {d.latitude != null && d.longitude != null && (
+          <a href={mapsLink(d.latitude, d.longitude)} target="_blank" rel="noreferrer"
+            className="text-[10px] text-primary hover:underline" title={coordsLabel(d.latitude, d.longitude)}>
+            Map
+          </a>
+        )}
+      </span>
+    );
+  }
+  if (d.latitude != null && d.longitude != null) {
+    return (
+      <a href={mapsLink(d.latitude, d.longitude)} target="_blank" rel="noreferrer"
+        className="flex items-center gap-1.5 text-foreground hover:underline"
+        title="Open in Google Maps">
+        <MapPin className="h-3 w-3 text-muted-foreground" /> {coordsLabel(d.latitude, d.longitude)}
+      </a>
+    );
+  }
+  return <span className="text-muted-foreground">Location off</span>;
+}
+
 function SecurityDevicesTab() {
   const { user } = useAuth();
+  const [devices, setDevices] = useState<DeviceSession[]>([]);
+  const [devLoading, setDevLoading] = useState(true);
+  const [consent, setConsent] = useState(false);
+  const [savingConsent, setSavingConsent] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [revoking, setRevoking] = useState<string | null>(null);
   const [logs, setLogs] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const myDeviceId = getDeviceId();
+
+  const reloadDevices = async () => {
+    try {
+      setDevices(await fetchMyDevices());
+    } catch {
+      setDevices([]);
+    }
+  };
 
   useEffect(() => {
     (async () => {
       try {
         if (!user) return;
-        const data = await apiGet<any[]>(`/api/audit-logs?limit=15&user_id=${user.id}`);
-        setLogs(data || []);
+        await registerDevice();
+        const [devs, c] = await Promise.all([
+          fetchMyDevices().catch(() => [] as DeviceSession[]),
+          fetchDeviceConsent().catch(() => false),
+        ]);
+        setDevices(devs);
+        setConsent(c);
+      } catch {
+        setDevices([]);
+      } finally {
+        setDevLoading(false);
+      }
+      try {
+        if (user) setLogs(await apiGet<any[]>(`/api/audit-logs?limit=10&user_id=${user.id}`));
       } catch {
         setLogs([]);
-      } finally {
-        setLoading(false);
       }
     })();
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  const toggleConsent = async (v: boolean) => {
+    setSavingConsent(true);
+    try {
+      const enabled = await setDeviceConsent(v);
+      setConsent(enabled);
+      toast({
+        title: enabled ? "Location tracking on" : "Location tracking off",
+        description: enabled
+          ? "Your browser location will be attached to this device."
+          : "Stored locations were cleared from all your devices.",
+      });
+      if (enabled) await handleShare();
+      else await reloadDevices();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Failed to save", variant: "destructive" });
+    }
+    setSavingConsent(false);
+  };
+
+  const handleShare = async () => {
+    setSharing(true);
+    try {
+      await shareMyLocation();
+      toast({ title: "Location shared", description: "Your current location is now on this device." });
+      await reloadDevices();
+    } catch (e: any) {
+      toast({ title: "Couldn't get location", description: e?.message || "Browser refused location access.", variant: "destructive" });
+    }
+    setSharing(false);
+  };
+
+  const handleRevoke = async (deviceId: string) => {
+    setRevoking(deviceId);
+    try {
+      await revokeDevice(deviceId);
+      toast({ title: "Device signed out" });
+      await reloadDevices();
+    } catch (e: any) {
+      toast({ title: "Error", description: e?.message || "Revoke failed", variant: "destructive" });
+    }
+    setRevoking(null);
+  };
 
   return (
     <div className="divide-y divide-border">
+      {/* Location tracking consent */}
       <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Recent Devices & Activity</p>
-        <p className="text-[11px] text-muted-foreground mb-4">View your recent logins and system activity. If you notice anything unusual, please change your password.</p>
-        {loading ? (
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Location tracking</p>
+        <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
+          <div>
+            <span className="text-[13px] font-medium">Share my location</span>
+            <p className="text-[11px] text-muted-foreground">Let this device attach your browser location (area name + coordinates) so managers can see where check-ins happen. Stored only with your consent.</p>
+          </div>
+          <Switch checked={consent} onCheckedChange={toggleConsent} disabled={savingConsent} className="scale-90" />
+        </div>
+        {consent && (
+          <div className="px-2 mt-1">
+            <Button onClick={handleShare} disabled={sharing} variant="outline" size="sm" className="h-7 text-[12px] gap-1.5">
+              {sharing ? <Loader2 className="h-3 w-3 animate-spin" /> : <MapPin className="h-3 w-3" />}
+              {sharing ? "Locating…" : "Share my current location"}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* My devices */}
+      <div className="px-4 md:px-6 py-4">
+        <div className="flex items-center justify-between mb-3">
+          <p className="text-[12px] text-muted-foreground font-medium">My devices &middot; {devices.length}</p>
+          <Button onClick={reloadDevices} variant="ghost" size="sm" className="h-6 text-[11px] gap-1">
+            <RefreshCw className="h-3 w-3" /> Refresh
+          </Button>
+        </div>
+        {devLoading ? (
           <div className="flex justify-center py-6"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
-        ) : logs.length === 0 ? (
+        ) : devices.length === 0 ? (
+          <div className="py-6 text-center text-[11px] text-muted-foreground">No devices registered yet.</div>
+        ) : (
+          <div className="space-y-3">
+            {devices.map((d) => (
+              <div key={d.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-border bg-muted/20">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <MonitorSmartphone className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="text-[12px] font-medium truncate">{d.device_name || "Unknown device"}</span>
+                    {d.device_id === myDeviceId && <Badge variant="secondary" className="text-[9px] h-4 px-1">This device</Badge>}
+                    {!d.is_active && <Badge variant="outline" className="text-[9px] h-4 px-1">Revoked</Badge>}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground mt-1">
+                    Last seen {timeAgo(d.last_seen)}
+                    {d.ip_address ? ` · ${d.ip_address}` : ""}
+                  </div>
+                </div>
+                <div className="flex flex-col items-start sm:items-end gap-1 text-[11px]">
+                  <DeviceLocation d={d} />
+                  {d.device_id !== myDeviceId && d.is_active && (
+                    <Button
+                      variant="ghost" size="sm" onClick={() => handleRevoke(d.device_id)}
+                      disabled={revoking === d.device_id}
+                      className="h-6 text-[11px] text-muted-foreground hover:text-destructive px-1"
+                    >
+                      {revoking === d.device_id ? <Loader2 className="h-3 w-3 animate-spin" /> : "Sign out device"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Recent activity */}
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Recent activity</p>
+        <p className="text-[11px] text-muted-foreground mb-4">Your recent logins and system activity. If you notice anything unusual, please change your password.</p>
+        {logs.length === 0 ? (
           <div className="py-6 text-center text-[11px] text-muted-foreground">No recent activity found.</div>
         ) : (
           <div className="space-y-3">
-            {logs.map(log => (
+            {logs.map((log) => (
               <div key={log.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-border bg-muted/20">
                 <div>
                   <div className="flex items-center gap-2">
@@ -78,13 +264,14 @@ function SecurityDevicesTab() {
                   </div>
                   <div className="text-[11px] text-muted-foreground mt-1">
                     {new Date(log.created_at).toLocaleString()}
+                    {log.device ? ` · ${String(log.device).slice(0, 60)}` : ""}
                   </div>
                 </div>
                 <div className="flex flex-col items-start sm:items-end text-[11px]">
                   <span className="flex items-center gap-1.5 text-foreground">
                     <Globe className="h-3 w-3 text-muted-foreground" /> {log.ip_address || "127.0.0.1"}
                   </span>
-                  <span className="text-muted-foreground mt-0.5">Location tracking pending</span>
+                  {log.location && <span className="flex items-center gap-1.5 text-foreground mt-0.5"><MapPin className="h-3 w-3 text-muted-foreground" /> {log.location}</span>}
                 </div>
               </div>
             ))}
@@ -1169,6 +1356,11 @@ export default function Settings() {
                     <ScrollText className="h-3.5 w-3.5" /> Policies
                   </TabsTrigger>
                 )}
+                {canManageHR && (
+                  <TabsTrigger value="devices" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <MonitorSmartphone className="h-3.5 w-3.5" /> Devices
+                  </TabsTrigger>
+                )}
                 {isAdmin && (
                   <TabsTrigger value="logs" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <Activity className="h-3.5 w-3.5" /> Corporate Logs
@@ -1193,6 +1385,7 @@ export default function Settings() {
               {isAdmin && <TabsContent value="permissions" className="m-0"><PermissionsAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="performance-criteria" className="m-0"><PerformanceCriteriaTab /></TabsContent>}
               {canManageHR && <TabsContent value="policies" className="m-0"><PoliciesAdminTab /></TabsContent>}
+              {canManageHR && <TabsContent value="devices" className="m-0"><DeviceAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="logs" className="m-0"><CorporateLogsTab /></TabsContent>}
 
               <TabsContent value="ai-usage" className="m-0"><AIUsageTab /></TabsContent>

@@ -150,8 +150,50 @@ export function mapsLink(lat: number, lng: number): string {
   return `https://www.google.com/maps?q=${lat},${lng}`;
 }
 
+const geoCache = new Map<string, string>();
+
+/**
+ * Resolve a human-readable place name from coordinates using the free
+ * BigDataCloud reverse-geocode client (no key, CORS-enabled). Cached in-memory.
+ * Returns null when offline / rate-limited so callers can fall back to raw coords.
+ */
+export async function reverseGeocode(lat: number, lng: number): Promise<string | null> {
+  const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+  const hit = geoCache.get(key);
+  if (hit) return hit;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`,
+      { signal: ctrl.signal }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const j = await res.json();
+    const parts = [j.city || j.locality, j.principalSubdivision, j.countryName].filter(Boolean);
+    const label = parts.join(", ") || null;
+    if (label) geoCache.set(key, label);
+    return label;
+  } catch {
+    return null;
+  }
+}
+
+export function coordsLabel(lat: number, lng: number): string {
+  return `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+}
+
 export async function shareMyLocation(label?: string | null): Promise<DeviceSession> {
   const pos = await getBrowserLocation();
+  let resolved = label || null;
+  if (!resolved) {
+    try {
+      resolved = await reverseGeocode(pos.latitude, pos.longitude);
+    } catch {
+      resolved = null;
+    }
+  }
   const res = await fetch(`${API}/api/devices/current/location`, {
     method: "PATCH",
     headers: headers(),

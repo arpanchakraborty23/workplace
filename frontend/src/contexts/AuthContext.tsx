@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { Tables } from "@/lib/db-types";
 import { registerDevice } from "@/lib/device";
+import { setMyPresence } from "@/lib/presence";
 import { resolveFallbackPermissions } from "@/lib/permissions";
 
 type Profile = Tables<"profiles">;
@@ -265,7 +266,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = async () => {
     try {
       const token = localStorage.getItem(TOKEN_KEY);
-      if (token) await fetch(`${API}/api/auth/signout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      if (token) {
+        // Appear offline to the team immediately (else heartbeat-fade takes ~15 min).
+        try {
+          await setMyPresence("offline");
+        } catch {}
+        await fetch(`${API}/api/auth/signout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      }
     } catch {}
     clearAuth();
     setUser(null);

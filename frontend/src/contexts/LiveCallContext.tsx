@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { initials } from "@/hooks/use-workplace";
 import MeetingRoom from "@/components/meetings/MeetingRoom";
+import { sendHeartbeat } from "@/lib/presence";
 import { toast } from "sonner";
 
 const API_URL = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
@@ -43,6 +44,16 @@ export function LiveCallProvider({ children }: { children: React.ReactNode }) {
   const [minimized, setMinimized] = useState(false);
   const location = useLocation();
   const prevPath = useRef(location.pathname);
+
+  // While in a call the user shows as "In a meeting" (red) to the whole team.
+  useEffect(() => {
+    if (!localStorage.getItem("mk_token")) return;
+    if (session) {
+      void sendHeartbeat(true);
+    } else {
+      void sendHeartbeat(false);
+    }
+  }, [session]);
 
   useEffect(() => {
     if (!session) {
