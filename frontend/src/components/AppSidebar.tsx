@@ -1,5 +1,4 @@
 import {
-  BarChart3,
   Settings,
   LogOut,
   Home,
@@ -49,7 +48,6 @@ export const navGroups: NavGroup[] = [
     items: [
       { icon: Home, label: "Home", path: "/home", permission: "home" },
       { icon: Sparkles, label: "AI Studio", path: "/ai", permission: "ai_studio" },
-      { icon: BarChart3, label: "Analytics", path: "/analytics", permission: "analytics" },
       { icon: CheckSquare, label: "My Tasks", path: "/tasks", permission: "tasks" },
       { icon: NotebookPen, label: "Worksheet", path: "/logs", permission: "worksheet" },
       { icon: CalendarRange, label: "Calendar", path: "/calendar", permission: "calendar" },

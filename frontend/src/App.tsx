@@ -4,7 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSSE } from "@/hooks/use-sse";
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { LiveCallProvider } from "@/contexts/LiveCallContext";
@@ -27,7 +27,6 @@ const Meetings = lazy(() => import("./pages/Meetings"));
 const GuestJoin = lazy(() => import("./pages/GuestJoin"));
 const CalendarPage = lazy(() => import("./pages/Calendar"));
 const DailyLogs = lazy(() => import("./pages/DailyLogs"));
-const Analytics = lazy(() => import("./pages/Analytics"));
 const Clients = lazy(() => import("./pages/Clients"));
 const ClientDetail = lazy(() => import("./pages/ClientDetail"));
 const Chat = lazy(() => import("./pages/Chat"));
@@ -123,7 +122,7 @@ const App = () => (
                   <Route path="/files" element={<ProtectedRoute permission="files"><Files /></ProtectedRoute>} />
                   <Route path="/meetings" element={<ProtectedRoute permission="meetings"><Meetings /></ProtectedRoute>} />
                   <Route path="/calendar" element={<ProtectedRoute permission="calendar"><CalendarPage /></ProtectedRoute>} />
-                  <Route path="/analytics" element={<ProtectedRoute permission="analytics"><Analytics /></ProtectedRoute>} />
+                  <Route path="/analytics" element={<Navigate to="/home" replace />} />
                   <Route path="/settings" element={<ProtectedRoute permission="settings"><Settings /></ProtectedRoute>} />
                   <Route path="*" element={<NotFound />} />
                   </Routes>
