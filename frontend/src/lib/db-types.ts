@@ -403,6 +403,9 @@ export type Database = {
           auto_checkout_time?: string | null
           standard_daily_hours?: number | null
           fiscal_year_start?: string | null
+          score_weights_json?: string | null
+          tier_cutoffs_json?: string | null
+          kpi_targets_json?: string | null
         }
         Insert: {
           address?: string | null
@@ -423,6 +426,9 @@ export type Database = {
           auto_checkout_time?: string | null
           standard_daily_hours?: number | null
           fiscal_year_start?: string | null
+          score_weights_json?: string | null
+          tier_cutoffs_json?: string | null
+          kpi_targets_json?: string | null
         }
         Update: {
           address?: string | null
@@ -443,6 +449,9 @@ export type Database = {
           auto_checkout_time?: string | null
           standard_daily_hours?: number | null
           fiscal_year_start?: string | null
+          score_weights_json?: string | null
+          tier_cutoffs_json?: string | null
+          kpi_targets_json?: string | null
         }
         Relationships: []
       }

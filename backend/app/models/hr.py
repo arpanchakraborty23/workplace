@@ -80,6 +80,11 @@ class CompanySettings(Base):
     required_hours: Mapped[float] = mapped_column(Float, default=8.0)
     auto_checkout_time: Mapped[str] = mapped_column(String, default="21:00")
     default_storage_quota_mb: Mapped[int] = mapped_column(Integer, default=2048)
+    # Admin-owned performance scoring criteria, stored as TEXT JSON
+    # (SQLite/Postgres portable; parsed as dicts in the API layer).
+    score_weights_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tier_cutoffs_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kpi_targets_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, onupdate=now_ist)
 

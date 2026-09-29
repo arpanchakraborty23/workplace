@@ -13,7 +13,8 @@ import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid } from "recharts";
+import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
+import { subDays, format } from "date-fns";
 import {
   CheckSquare,
   Clock,
@@ -30,6 +31,13 @@ import {
 } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 
+function parseDurationToMinutes(time: string | null | undefined): number {
+  if (!time) return 0;
+  const m = /^(\d{1,3}):(\d{2})$/.exec(time.trim());
+  if (!m) return 0;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
 export default function Home() {
   const { user, profile, isManager, isAdmin } = useAuth();
   const { today, checkIn, checkOut, todayOffInfo } = useAttendance();
@@ -43,8 +51,30 @@ export default function Home() {
     queryKey: ["tasks", "home"],
     queryFn: async () => {
       if (!user) return [];
-      const t = await apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user.id, neq__status: "done", order: "due_date.asc" }));
+      const t = await apiList<Tables<"tasks">>("tasks", buildQuery({ eq__assigned_to: user.id, order: "due_date.asc" }));
       return (t as Tables<"tasks">[]) || [];
+    },
+    enabled: !!user,
+  });
+
+  const openTasks = useMemo(() => tasks.filter((t) => t.status !== "done"), [tasks]);
+  const doneTasks = useMemo(() => tasks.filter((t) => t.status === "done"), [tasks]);
+
+  const { data: myLogs = [] } = useQuery<Tables<"daily_logs">[]>({
+    queryKey: ["daily_logs", "home", user?.id],
+    queryFn: async () => {
+      if (!user) return [];
+      const l = await apiList<Tables<"daily_logs">>("daily_logs", buildQuery({ eq__user_id: user.id, order: "log_date.desc", limit: 30 }));
+      return (l as Tables<"daily_logs">[]) || [];
+    },
+    enabled: !!user,
+  });
+
+  const { data: logEntries = [] } = useQuery<Tables<"log_entries">[]>({
+    queryKey: ["log_entries", "home"],
+    queryFn: async () => {
+      const e = await apiList<Tables<"log_entries">>("log_entries");
+      return (e as Tables<"log_entries">[]) || [];
     },
     enabled: !!user,
   });
@@ -102,10 +132,22 @@ export default function Home() {
   });
 
   const { data: recordings = [] } = useQuery<Tables<"meetings">[]>({
+    // Shared cache key with the Meetings page — same scope=recordings source,
+    // so Home only lists recordings the Meetings page lists (server filters
+    // empty URLs, in-progress egress placeholders, and private recordings).
     queryKey: ["meetings", "recordings"],
     queryFn: async () => {
-      const rec = await apiList<Tables<"meetings">>("meetings", buildQuery({ neq__recording_url: "", order: "scheduled_at.desc", limit: 6 }));
-      return (rec as Tables<"meetings">[]) || [];
+      try {
+        const t = getToken();
+        const r = await fetch(`${API_URL}/api/meetings?scope=recordings`, {
+          headers: { ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        });
+        if (r.ok) {
+          const data = await r.json();
+          return (Array.isArray(data) ? data : []) as Tables<"meetings">[];
+        }
+      } catch {}
+      return [];
     },
   });
 
@@ -152,8 +194,55 @@ export default function Home() {
     return "Good evening";
   }, []);
 
-  const dueToday = tasks.filter((t) => t.due_date && t.due_date <= todayISO()).length;
+  const dueToday = openTasks.filter((t) => t.due_date && t.due_date <= todayISO()).length;
   const leaveLeft = balances.reduce((s, b) => s + (Number(b.total) - Number(b.used)), 0);
+  const completionRate = tasks.length ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
+
+  // --- My Analytics (personal, last 14 days) ---
+  const last14Keys = useMemo(() => {
+    const keys: string[] = [];
+    for (let i = 13; i >= 0; i--) keys.push(format(subDays(new Date(), i), "yyyy-MM-dd"));
+    return keys;
+  }, []);
+
+  const taskStatusMix = useMemo(() => {
+    const counts: Record<string, number> = {};
+    openTasks.forEach((t) => {
+      counts[t.status] = (counts[t.status] || 0) + 1;
+    });
+    return Object.entries(TASK_STATUS_LABELS)
+      .filter(([key]) => key !== "done")
+      .map(([key, label]) => ({ status: label, count: counts[key] || 0 }));
+  }, [openTasks]);
+
+  const completionTrend = useMemo(() => {
+    return last14Keys.map((day) => ({
+      date: day.slice(5),
+      count: doneTasks.filter((t) => t.completed_at && t.completed_at.slice(0, 10) === day).length,
+    }));
+  }, [last14Keys, doneTasks]);
+
+  const worksheetTrend = useMemo(() => {
+    const myLogIds = new Set(myLogs.map((l) => l.id));
+    const minsByLog: Record<string, number> = {};
+    logEntries.forEach((e) => {
+      if (!myLogIds.has(e.log_id)) return;
+      const mins = typeof e.duration_minutes === "number" && e.duration_minutes > 0
+        ? e.duration_minutes
+        : parseDurationToMinutes(e.time);
+      minsByLog[e.log_id] = (minsByLog[e.log_id] || 0) + mins;
+    });
+    return last14Keys.map((day) => {
+      let mins = 0;
+      myLogs.filter((l) => l.log_date === day).forEach((l) => { mins += minsByLog[l.id] || 0; });
+      return { date: day.slice(5), hours: Math.round((mins / 60) * 10) / 10 };
+    });
+  }, [last14Keys, myLogs, logEntries]);
+
+  const worksheetTotal = useMemo(
+    () => Math.round(worksheetTrend.reduce((s, d) => s + d.hours, 0) * 10) / 10,
+    [worksheetTrend]
+  );
 
   const attendanceTrend = useMemo(() => {
     return myAttendance.map((a) => ({
@@ -166,6 +255,14 @@ export default function Home() {
   }, [myAttendance]);
 
   const attendanceChartConfig: ChartConfig = {
+    hours: { label: "Hours", color: "hsl(var(--primary))" },
+  };
+
+  const completionChartConfig: ChartConfig = {
+    count: { label: "Completed", color: "hsl(var(--primary))" },
+  };
+
+  const worksheetChartConfig: ChartConfig = {
     hours: { label: "Hours", color: "hsl(var(--primary))" },
   };
 
@@ -217,7 +314,7 @@ export default function Home() {
       {/* KPI strip */}
       <KpiStrip
         cells={[
-          <StatCard label="Tasks Due Today" value={dueToday} hint={`${tasks.length} open in total`} icon={CheckSquare} tone="warning" />,
+          <StatCard label="Tasks Due Today" value={dueToday} hint={`${openTasks.length} open · ${doneTasks.length} done (${completionRate}%)`} icon={CheckSquare} tone="warning" />,
           <StatCard
             label="Attendance"
             value={
@@ -260,6 +357,68 @@ export default function Home() {
         ]}
       />
 
+      {/* My Analytics — personal cards, merged from the retired Analytics page */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <SectionCard
+          title={`Open tasks · ${openTasks.length}`}
+          action={<Link to="/tasks" className="text-[11px] text-primary hover:underline">View all</Link>}
+        >
+          {openTasks.length === 0 ? (
+            <EmptyState text="No open tasks. Nice." />
+          ) : (
+            <div className="space-y-2">
+              {taskStatusMix.map((s) => (
+                <div key={s.status}>
+                  <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                    <span className="text-muted-foreground">{s.status}</span>
+                    <span className="font-medium">{s.count}</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary"
+                      style={{ width: `${openTasks.length ? Math.round((s.count / openTasks.length) * 100) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+              <p className="pt-1 text-[11px] text-muted-foreground">
+                {doneTasks.length} completed · {completionRate}% completion rate
+              </p>
+            </div>
+          )}
+        </SectionCard>
+
+        <SectionCard
+          title="Tasks completed"
+          action={<span className="text-[11px] text-muted-foreground">last 14 days</span>}
+        >
+          <ChartContainer config={completionChartConfig} className="h-44 w-full">
+            <LineChart data={completionTrend}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={3} stroke="hsl(var(--muted-foreground))" />
+              <YAxis allowDecimals={false} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" width={24} />
+              <ChartTooltip content={<ChartTooltipContent />} />
+              <Line type="monotone" dataKey="count" stroke="hsl(var(--primary))" strokeWidth={1.5} dot={{ r: 2 }} />
+            </LineChart>
+          </ChartContainer>
+        </SectionCard>
+
+        <SectionCard
+          title={`Worksheet hours · ${worksheetTotal}h`}
+          action={<Link to="/logs" className="text-[11px] text-primary hover:underline">Open worksheet</Link>}
+        >
+          <ChartContainer config={worksheetChartConfig} className="h-44 w-full">
+            <BarChart data={worksheetTrend}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={3} stroke="hsl(var(--muted-foreground))" />
+              <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" width={28} />
+              <ChartTooltip content={<ChartTooltipContent />} />
+              <Bar dataKey="hours" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} maxBarSize={14} />
+            </BarChart>
+          </ChartContainer>
+        </SectionCard>
+      </div>
+
       {/* Charts row */}
       <SectionCard title="My attendance hours" action={<span className="text-[11px] text-muted-foreground">last {attendanceTrend.length} days</span>}>
         {attendanceTrend.length === 0 ? (
@@ -286,7 +445,7 @@ export default function Home() {
           <EmptyState text="No recordings yet — start a recording from inside any meeting." />
         ) : (
           <div className="space-y-1">
-            {recordings.map((mt) => {
+            {recordings.slice(0, 6).map((mt) => {
               const processing = (mt.recording_url || "").startsWith("egress:");
               return (
                 <div key={mt.id} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/60">
@@ -326,7 +485,7 @@ export default function Home() {
           title="My Tasks"
           action={<Link to="/tasks" className="text-[11px] text-primary hover:underline">View all</Link>}
         >
-          {tasks.length === 0 ? (
+          {openTasks.length === 0 ? (
             <EmptyState text="No open tasks. Nice." />
           ) : (
             <Table>
@@ -339,7 +498,7 @@ export default function Home() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {tasks.slice(0, 6).map((t) => (
+                {openTasks.slice(0, 6).map((t) => (
                   <TableRow key={t.id} className="cursor-pointer" onClick={() => navigate("/tasks")}>
                     <TableCell className="text-[12px]">{t.title}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{TASK_STATUS_LABELS[t.status]}</TableCell>
