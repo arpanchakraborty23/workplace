@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,7 +33,7 @@ import { format, subDays, parseISO, isValid } from "date-fns";
 // ─── Worksheet helpers ─────────────────────────────────────────────────────────
 type Log = Tables<"daily_logs">;
 type Entry = Tables<"log_entries">;
-type DraftEntry = { key: string; time: string; description: string; duration: string; files: File[] };
+type DraftEntry = { key: string; time: string; description: string; duration: string; files: File[]; task_id?: string };
 
 function minutesOf(t?: string | null): number {
   if (!t) return 0;
@@ -186,11 +186,32 @@ export default function MyWork() {
     setEditingLogId(l.id);
     setWsForm({ log_date: l.log_date, project_id: l.project_id || "none", blockers: l.blockers, plan_tomorrow: l.plan_tomorrow });
     const ex = entriesByLog[l.id] || [];
-    setDraftEntries(ex.length ? ex.map((e) => ({ key: e.id, time: e.time, description: e.description, duration: "", files: [] })) : [emptyEntry()]);
+    setDraftEntries(ex.length ? ex.map((e) => ({ key: e.id, time: e.time, description: e.description, duration: "", files: [], task_id: e.task_id || undefined })) : [emptyEntry()]);
+    setWsOpen(true);
+  };
+  const openWsForTask = (taskId: string) => {
+    const task = bundle.tasks.find(t => t.id === taskId);
+    if (!task) return;
+    setMainTab("worksheet");
+    setEditingLogId(null);
+    setWsForm({ log_date: todayISO(), project_id: task.project_id || "none", blockers: "", plan_tomorrow: "" });
+    setDraftEntries([{ ...emptyEntry(), task_id: task.id, description: `Worked on: ${task.title}` }]);
     setWsOpen(true);
   };
   const updateEntry = (key: string, patch: Partial<DraftEntry>) =>
     setDraftEntries((prev) => prev.map((e) => (e.key === key ? { ...e, ...patch } : e)));
+
+  useEffect(() => {
+    const tid = searchParams.get("taskId");
+    if (tid && !tasksLoading && bundle.tasks.length > 0) {
+      openWsForTask(tid);
+      setSearchParams(prev => {
+        const next = new URLSearchParams(prev);
+        next.delete("taskId");
+        return next;
+      }, { replace: true });
+    }
+  }, [searchParams, tasksLoading, bundle.tasks, setSearchParams]);
 
   const saveWs = async () => {
     if (!user) return;
@@ -208,7 +229,7 @@ export default function MyWork() {
       }
       if (editingLogId) await apiDelete("log_entries", `eq__log_id=${editingLogId}`);
       for (const e of valid) {
-        const ins = await apiCreate("log_entries", { log_id: logId, time: e.time, description: e.description.trim(), duration: (e as any).duration?.trim() || null } as any);
+        const ins = await apiCreate("log_entries", { log_id: logId, time: e.time, description: e.description.trim(), duration: (e as any).duration?.trim() || null, task_id: e.task_id || null } as any);
         for (const f of e.files) {
           const path = `logs/${logId}/${f.name}`;
           const up = await apiUpload("log-attachments", f, path);
@@ -269,6 +290,7 @@ export default function MyWork() {
     onAddFile: async (tid, f) => { if (user) { await apiUploadTaskFile(tid, f, user.id); reloadTasks(); } },
     onDownloadFile: async (f) => { try { await openSignedFile(f); } catch (e: any) { toast.error(e.message); } },
     onDeleteTask: deleteTask,
+    onLogTime: openWsForTask,
   };
 
   // ─── RENDER ────────────────────────────────────────────────────────────────
@@ -401,7 +423,7 @@ export default function MyWork() {
               <AlertTriangle className="h-3 w-3" />Overdue
               {overdueCount > 0 && <span className="ml-0.5 rounded-full bg-destructive/20 px-1 text-[10px] text-destructive font-semibold">{overdueCount}</span>}
             </button>
-            {taskView === "grid" && (
+            {(taskView === "grid" || taskView === "board") && (
               <Select value={taskGroupBy} onValueChange={(v) => setTaskGroupBy(v as typeof taskGroupBy)}>
                 <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Group by" /></SelectTrigger>
                 <SelectContent><SelectItem value="none">No grouping</SelectItem><SelectItem value="status">Status</SelectItem><SelectItem value="priority">Priority</SelectItem><SelectItem value="assignee">Assignee</SelectItem><SelectItem value="project">Project</SelectItem></SelectContent>
@@ -411,7 +433,7 @@ export default function MyWork() {
           {tasksLoading ? (
             <div className="flex items-center gap-2 text-muted-foreground text-[12px]"><Loader2 className="h-4 w-4 animate-spin" />Loading tasks…</div>
           ) : taskView === "board" ? (
-            <BoardView bundle={visibleBundle} callbacks={taskCallbacks} activeTaskId={activeId} />
+            <BoardView bundle={visibleBundle} callbacks={taskCallbacks} activeTaskId={activeId} groupBy={taskGroupBy} />
           ) : taskView === "grid" ? (
             <GridView bundle={visibleBundle} callbacks={taskCallbacks} groupBy={taskGroupBy} />
           ) : taskView === "list" ? (
@@ -562,10 +584,25 @@ export default function MyWork() {
               </div>
               <div className="space-y-2">
                 {draftEntries.map((e) => (
-                  <div key={e.key} className="flex gap-2">
-                    <Input placeholder="09:00" value={e.time} onChange={(ev) => updateEntry(e.key, { time: ev.target.value })} className="h-7 w-20 shrink-0 text-[12px]" />
-                    <Input placeholder="What you worked on" value={e.description} onChange={(ev) => updateEntry(e.key, { description: ev.target.value })} className="h-7 text-[12px] flex-1" />
-                    {draftEntries.length > 1 && <button type="button" onClick={() => setDraftEntries((p) => p.filter((x) => x.key !== e.key))} className="text-destructive text-[11px] px-1">✕</button>}
+                  <div key={e.key} className="flex flex-col gap-2 p-2 border border-border/60 rounded-md">
+                    <div className="flex gap-2">
+                      <Input placeholder="09:00" value={e.time} onChange={(ev) => updateEntry(e.key, { time: ev.target.value })} className="h-7 w-20 shrink-0 text-[12px]" />
+                      <Input placeholder="What you worked on" value={e.description} onChange={(ev) => updateEntry(e.key, { description: ev.target.value })} className="h-7 text-[12px] flex-1" />
+                      {draftEntries.length > 1 && <button type="button" onClick={() => setDraftEntries((p) => p.filter((x) => x.key !== e.key))} className="text-destructive text-[11px] px-1">✕</button>}
+                    </div>
+                    {wsForm.project_id !== "none" && (
+                      <div className="flex gap-2 items-center">
+                        <Select value={e.task_id || "none"} onValueChange={(v) => updateEntry(e.key, { task_id: v === "none" ? undefined : v })}>
+                          <SelectTrigger className="h-7 w-full text-[11px] text-muted-foreground bg-muted/20 border-border/50"><SelectValue placeholder="Link to a task (optional)" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">No task</SelectItem>
+                            {bundle.tasks.filter((t: any) => t.project_id === wsForm.project_id).map((t: any) => (
+                              <SelectItem key={t.id} value={t.id} className="text-[11px]">{t.title}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

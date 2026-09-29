@@ -587,6 +587,9 @@ export default function ProjectDetail() {
       catch (e: any) { toast.error(e.message); }
     },
     onDeleteTask: deleteTask,
+    onLogTime: (taskId) => {
+      navigate(`/work?tab=worksheet&taskId=${taskId}`);
+    },
   };
 
   if (loading || (bundleLoading && tasks.length === 0)) return <PageShell title="Project"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></PageShell>;
@@ -918,7 +921,7 @@ export default function ProjectDetail() {
         <TabsContent value="tasks" className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <ViewSwitcher view={taskView} onChange={setTaskView} />
-            {taskView === "grid" && (
+            {(taskView === "grid" || taskView === "board") && (
               <Select value={gridGroupBy} onValueChange={(v) => setGridGroupBy(v as typeof gridGroupBy)}>
                 <SelectTrigger className="h-7 w-40 text-[12px]"><SelectValue placeholder="Group by" /></SelectTrigger>
                 <SelectContent>
@@ -947,7 +950,7 @@ export default function ProjectDetail() {
           </div>
 
           {taskView === "board" ? (
-            <BoardView bundle={bundle} callbacks={taskHandlers} activeTaskId={activeTaskId} />
+            <BoardView bundle={bundle} callbacks={taskHandlers} activeTaskId={activeTaskId} groupBy={gridGroupBy} />
           ) : taskView === "grid" ? (
             <GridView bundle={bundle} callbacks={{ ...taskHandlers, onBulkUpdate: bulkUpdate }} groupBy={gridGroupBy} />
           ) : taskView === "list" ? (

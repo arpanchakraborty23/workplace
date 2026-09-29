@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { Plus, Paperclip, MessageSquare, Trash2, Code2, Download, Eye, Circle, CheckCircle2, Send, ListChecks } from "lucide-react";
+import { Plus, Paperclip, MessageSquare, Trash2, Code2, Download, Eye, Circle, CheckCircle2, Send, ListChecks, Clock } from "lucide-react";
 import { AvatarStack, PriorityBadge } from "./primitives";
 import { TASK_STATUSES, TASK_STATUS_LABELS, PRIORITIES, PRIORITY_LABELS, todayISO, TASK_TYPES, TASK_TYPE_LABELS } from "@/hooks/use-workplace";
 import { FilePreview } from "@/components/FilePreview";
@@ -26,6 +26,7 @@ export interface TaskDetailCallbacks {
   onAddCodeSnippet: (taskId: string, snippet: Partial<TaskCodeSnippet>) => void;
   onAddFile?: (taskId: string, file: File) => void;
   onDownloadFile?: (file: Tables<"workplace_files">) => void;
+  onLogTime?: (taskId: string) => void;
 }
 
 export function TaskDetailPane({
@@ -63,7 +64,7 @@ export function TaskDetailPane({
 
   if (!task) return null;
 
-  const items = bundle.checklistsByTask[task.id] || [];
+  const items = bundle.checklistByTask[task.id] || [];
   const files = bundle.filesByTask[task.id] || [];
   const comments = bundle.commentsByTask[task.id] || [];
   const doneCount = items.filter((i) => i.done).length;
@@ -125,6 +126,11 @@ export function TaskDetailPane({
                     )}
                   </div>
                 </div>
+                {callbacks.onLogTime && (
+                  <Button size="sm" variant="outline" className="h-8 text-[12px] gap-1.5 ml-2 mt-2" onClick={() => callbacks.onLogTime!(task.id)}>
+                    <Clock className="h-3.5 w-3.5" /> Log time
+                  </Button>
+                )}
               </div>
             </DialogHeader>
 

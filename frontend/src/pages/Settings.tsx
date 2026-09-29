@@ -803,14 +803,8 @@ function LeaveAdminTab() {
     queryKey: ["company_settings"],
     queryFn: async () => {
       try {
-        const t = getToken();
-        const res = await fetch(`${API}/api/g/company_settings`, {
-          headers: t ? { Authorization: `Bearer ${t}` } : {},
-        });
-        if (!res.ok) return [];
-        const json = await res.json();
-        if (!json) return [];
-        return Array.isArray(json) ? json : [json];
+        const res = await apiList<Tables<"company_settings">>("company_settings");
+        return Array.isArray(res) ? res : [];
       } catch {
         return [];
       }
@@ -838,7 +832,6 @@ function LeaveAdminTab() {
   const saveWorkingHours = async () => {
     setSavingWorkingHours(true);
     try {
-      const t = getToken();
       const payload: any = {
         work_start_time: workStartTime,
         work_end_time: workEndTime,
@@ -852,31 +845,9 @@ function LeaveAdminTab() {
       }
 
       if (companySetting?.id) {
-        const res = await fetch(`${API}/api/g/company_settings?eq__id=${companySetting.id}`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...(t ? { Authorization: `Bearer ${t}` } : {}),
-          },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || "Failed to update working hours");
-        }
+        await apiUpdate("company_settings", `eq__id=${companySetting.id}`, payload);
       } else {
-        const res = await fetch(`${API}/api/g/company_settings`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(t ? { Authorization: `Bearer ${t}` } : {}),
-          },
-          body: JSON.stringify({ ...payload, company_name: "Markom Workplace" }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || "Failed to save working hours");
-        }
+        await apiCreate("company_settings", { ...payload, company_name: "Markom Workplace" });
       }
 
       toast({ title: "Working hours & attendance schedule saved" });
