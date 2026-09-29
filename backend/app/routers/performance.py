@@ -3,9 +3,10 @@ Provides organization-wide performance scoring, quarterly/monthly/yearly metrics
 and detailed per-employee drill-downs.
 """
 
+import json
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,9 +18,91 @@ from app.models.project import Project
 from app.models.task import Task, TaskAssignee
 from app.models.user import Profile, UserRole
 from app.models.workplace import DailyLog, LogEntry
+from app.utils.generic import _audit
 from app.utils.performance import _calc_score, _check_performance_access, _date_range_for_period
+from app.utils.performance_criteria import load_criteria, validate_criteria
 
 router = APIRouter(prefix="/api/performance", tags=["performance"])
+
+
+def _require_admin(user: dict) -> None:
+    roles = user.get("roles") or [user.get("role", "employee")]
+    if "admin" not in roles:
+        raise HTTPException(
+            status_code=403,
+            detail="Only admins can manage performance scoring criteria.",
+        )
+
+
+def _criteria_response(cs) -> dict:
+    criteria = load_criteria(cs)
+    effective_from = None
+    try:
+        if cs is not None and getattr(cs, "updated_at", None):
+            effective_from = cs.updated_at.isoformat()
+    except Exception:
+        effective_from = None
+    return {**criteria, "effective_from": effective_from, "decided_by": "admin"}
+
+
+@router.get("/criteria")
+async def get_performance_criteria(
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Read the admin-defined scoring criteria (weights, tiers, targets).
+
+    Readable by anyone with performance access; only admins can change it.
+    """
+    await _check_performance_access(user, db)
+    cs = (await db.execute(select(CompanySettings))).scalars().first()
+    return _criteria_response(cs)
+
+
+@router.put("/criteria")
+async def update_performance_criteria(
+    payload: dict,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Admin-only: replace the scoring criteria after server-side validation."""
+    _require_admin(user)
+    weights = payload.get("weights") or {}
+    cutoffs = payload.get("cutoffs") or {}
+    targets = payload.get("targets") or {}
+    if not isinstance(weights, dict) or not isinstance(cutoffs, dict) or not isinstance(
+        targets, dict
+    ):
+        raise HTTPException(
+            status_code=422, detail="weights, cutoffs and targets must be objects"
+        )
+    errors = validate_criteria(weights, cutoffs, targets)
+    if errors:
+        raise HTTPException(status_code=422, detail="; ".join(errors))
+
+    cs = (await db.execute(select(CompanySettings))).scalars().first()
+    if cs is None:
+        cs = CompanySettings(company_name="")
+        db.add(cs)
+        await db.flush()
+    old = load_criteria(cs)
+    cs.score_weights_json = json.dumps(weights)
+    cs.tier_cutoffs_json = json.dumps(cutoffs)
+    cs.kpi_targets_json = json.dumps(targets)
+    db.add(
+        _audit(
+            request,
+            user,
+            "update",
+            "performance_criteria",
+            cs.id,
+            {"old": old, "new": {"weights": weights, "cutoffs": cutoffs, "targets": targets}},
+        )
+    )
+    await db.commit()
+    await db.refresh(cs)
+    return _criteria_response(cs)
 
 
 @router.get("/team-summary")
@@ -38,6 +121,8 @@ async def team_performance_summary(
     cs = (await db.execute(select(CompanySettings))).scalars().first()
     late_thresh = cs.late_threshold if cs and cs.late_threshold else "10:00"
     req_hours = cs.required_hours if cs and cs.required_hours else 8.0
+    # Admin-owned scoring criteria (weights, tier cutoffs, KPI targets)
+    criteria = load_criteria(cs)
 
     # Fetch all employees
     profiles_res = await db.execute(
@@ -176,7 +261,12 @@ async def team_performance_summary(
         )
 
         score, tier = _calc_score(
-            completion_rate, on_time_rate, punctuality_rate, hours_fulfillment
+            completion_rate,
+            on_time_rate,
+            punctuality_rate,
+            hours_fulfillment,
+            criteria["weights"],
+            criteria["cutoffs"],
         )
 
         total_scores += score
@@ -226,6 +316,7 @@ async def team_performance_summary(
     return {
         "team_averages": team_averages,
         "employees": sorted(employees_data, key=lambda x: x["score"], reverse=True),
+        "criteria": _criteria_response(cs),
     }
 
 
@@ -256,6 +347,8 @@ async def employee_performance_detail(
     cs = (await db.execute(select(CompanySettings))).scalars().first()
     late_thresh = cs.late_threshold if cs and cs.late_threshold else "10:00"
     req_hours = cs.required_hours if cs and cs.required_hours else 8.0
+    # Admin-owned scoring criteria (weights, tier cutoffs, KPI targets)
+    emp_criteria = load_criteria(cs)
 
     # Fetch employee tasks in date range
     tasks_res = await db.execute(
@@ -411,7 +504,14 @@ async def employee_performance_detail(
         round((total_logged_hours / target_hours * 100), 1) if target_hours > 0 else 100.0
     )
 
-    score, tier = _calc_score(completion_rate, on_time_rate, punctuality_rate, hours_fulfillment)
+    score, tier = _calc_score(
+        completion_rate,
+        on_time_rate,
+        punctuality_rate,
+        hours_fulfillment,
+        emp_criteria["weights"],
+        emp_criteria["cutoffs"],
+    )
 
     # Historical timeline data points for charts
     timeline_points = []
@@ -551,4 +651,5 @@ async def employee_performance_detail(
         "attendance_log": attendance_log[:15],
         "worksheet_highlights": worksheet_highlights,
         "observations": observations,
+        "criteria": _criteria_response(cs),
     }

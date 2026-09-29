@@ -94,23 +94,43 @@ def _date_range_for_period(
 
 
 def _calc_score(
-    completion_rate: float, on_time_rate: float, punctuality_rate: float, hours_fulfillment: float
+    completion_rate: float,
+    on_time_rate: float,
+    punctuality_rate: float,
+    hours_fulfillment: float,
+    weights: dict | None = None,
+    cutoffs: dict | None = None,
 ) -> tuple[float, str]:
+    """Composite score from admin-owned criteria.
+
+    weights: {"completion","on_time","punctuality","hours"} summing to 100.
+    cutoffs: {"outstanding","exceeds","meets"} strictly descending.
+    Defaults preserve the historical 40/20/25/15 + 90/75/60 formula.
+    """
+    w = weights or {}
+    c = cutoffs or {}
+    w_completion = float(w.get("completion", 40.0))
+    w_on_time = float(w.get("on_time", 20.0))
+    w_punctuality = float(w.get("punctuality", 25.0))
+    w_hours = float(w.get("hours", 15.0))
     score = round(
-        (completion_rate * 0.40)
-        + (on_time_rate * 0.20)
-        + (punctuality_rate * 0.25)
-        + (min(100.0, hours_fulfillment) * 0.15),
+        (completion_rate * w_completion / 100.0)
+        + (on_time_rate * w_on_time / 100.0)
+        + (punctuality_rate * w_punctuality / 100.0)
+        + (min(100.0, hours_fulfillment) * w_hours / 100.0),
         1,
     )
-    if score >= 90.0:
+    t_outstanding = float(c.get("outstanding", 90.0))
+    t_exceeds = float(c.get("exceeds", 75.0))
+    t_meets = float(c.get("meets", 60.0))
+    if score >= t_outstanding:
         tier = "Outstanding"
-    elif score >= 75.0:
+    elif score >= t_exceeds:
         tier = "Exceeds Expectations"
-    elif score >= 60.0:
+    elif score >= t_meets:
         tier = "Meets Expectations"
     else:
-        tier = "Needs Attention"
+        tier = "Needs Improvement"
     return score, tier
 
 

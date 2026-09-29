@@ -17,12 +17,13 @@ import {
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
   Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity, Clock,
-  Volume2, Play, Check, Sparkles, HardDrive,
+  Volume2, Play, Check, Sparkles, HardDrive, Gauge,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
 import type { Tables } from "@/lib/db-types";
 import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
+import { PerformanceCriteriaTab } from "@/components/settings/PerformanceCriteriaTab";
 import { PoliciesAdminTab } from "@/components/settings/PoliciesAdminTab";
 import { CorporateLogsTab } from "@/components/settings/CorporateLogsTab";
 import { AIUsageTab } from "@/components/settings/AIUsageTab";
@@ -1107,6 +1108,11 @@ export default function Settings() {
                     <ShieldCheck className="h-3.5 w-3.5" /> Access Control
                   </TabsTrigger>
                 )}
+                {isAdmin && (
+                  <TabsTrigger value="performance-criteria" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <Gauge className="h-3.5 w-3.5" /> Performance Criteria
+                  </TabsTrigger>
+                )}
                 {canManageHR && (
                   <TabsTrigger value="policies" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <ScrollText className="h-3.5 w-3.5" /> Policies
@@ -1139,6 +1145,7 @@ export default function Settings() {
               {canManageHR && <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>}
               {canManageHR && <TabsContent value="storage" className="m-0"><StorageAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="permissions" className="m-0"><PermissionsAdminTab /></TabsContent>}
+              {isAdmin && <TabsContent value="performance-criteria" className="m-0"><PerformanceCriteriaTab /></TabsContent>}
               {canManageHR && <TabsContent value="policies" className="m-0"><PoliciesAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="logs" className="m-0"><CorporateLogsTab /></TabsContent>}
               <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
