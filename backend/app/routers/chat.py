@@ -2,7 +2,6 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +12,7 @@ from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.project import Project, ProjectMember
 from app.models.workplace import Channel, ChannelMember, ChannelRead, Message, WorkplaceFile
+from app.schemas.chat import CreateChannelRequest, SendMessageRequest
 from app.services.cache import CacheKeys, cache
 from app.utils.chat import _is_member
 
@@ -22,17 +22,8 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
 # Pydantic schemas — dict-driven, no if/else
-class CreateChannelRequest(BaseModel):
-    name: str | None = None
-    type: str = "company"
-    project_id: str | None = None
-    member_ids: list[str] = []
 
 
-class SendMessageRequest(BaseModel):
-    channel_id: str
-    content: str
-    file_id: str | None = None
 
 
 # Privacy map: who can see what — dict instead of if/else

@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,22 +14,18 @@ from app.core.roles import (
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.user import Profile, RolePermission, UserPermission, UserRole
+from app.schemas.profiles import (
+    ProfileUpdate,
+    RolePermissionsPayload,
+    RoleUpdate,
+    UserPermissionsPayload,
+)
 from app.services.cache import CacheKeys, cache, invalidate_table
 from app.utils.profiles import _group_user_overrides, _load_permission_rows, _role_effective_matrix
 
 router = APIRouter(prefix="/api", tags=["profiles"])
 
 
-class ProfileUpdate(BaseModel):
-    full_name: str | None = None
-    department: str | None = None
-    designation: str | None = None
-    job_title: str | None = None
-    employment_type: str | None = None
-    join_date: str | None = None
-    phone: str | None = None
-    avatar_url: str | None = None
-    manager_id: str | None = None
 
 
 # Dict-driven field mapper instead of if/else
@@ -98,8 +93,6 @@ async def list_roles(db: AsyncSession = Depends(get_db), user=Depends(get_curren
     return [{"user_id": r.user_id, "role": r.role} for r in rows]
 
 
-class RoleUpdate(BaseModel):
-    role: str
 
 
 ROLE_TONE: dict[str, str] = {r: r for r in ROLES}  # admin/manager/team_lead/employee all valid
@@ -150,9 +143,6 @@ async def get_my_permissions(db: AsyncSession = Depends(get_db), cur=Depends(get
     }
 
 
-class RolePermissionsPayload(BaseModel):
-    role: str
-    permissions: dict[str, bool]  # full page -> granted map for that role
 
 
 @router.get("/admin/permissions/matrix")
@@ -220,8 +210,6 @@ async def get_user_permissions(
     }
 
 
-class UserPermissionsPayload(BaseModel):
-    permissions: dict[str, bool]  # page -> granted (subset = the overrides the admin wants)
 
 
 @router.put("/admin/permissions/user/{user_id}")

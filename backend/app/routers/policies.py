@@ -13,7 +13,6 @@ Writes: admin only.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +21,7 @@ from app.core.ist import now_ist
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.workplace import Channel, Message, Policy
+from app.schemas.policies import PolicyAskPayload, PolicyPayload
 from app.services.policy_ai import ensure_policy_channel
 from app.utils.policies import _audit, _slugify
 
@@ -30,17 +30,8 @@ logger = logging.getLogger("markom")
 router = APIRouter(prefix="/api/policies", tags=["policies"])
 
 
-class PolicyPayload(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    body: str = ""
-    file_name: str | None = None
-    file_path: str | None = None
-    file_size: int = 0
-    published: bool = False
 
 
-class PolicyAskPayload(BaseModel):
-    question: str
 
 
 @router.get("")

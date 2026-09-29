@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +8,7 @@ from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.user import Profile, UserRole
 from app.routers.auth import _generate_emp_no
+from app.schemas.employees import EmployeeUpdate
 from app.services.cache import CacheKeys, cache
 from app.utils.employees import _allowed_fields
 
@@ -16,18 +16,6 @@ router = APIRouter(prefix="/api/employees", tags=["employees"])
 
 
 # Pydantic schemas — dict-driven, no if/else
-class EmployeeUpdate(BaseModel):
-    full_name: str | None = None
-    designation: str | None = None
-    department: str | None = None
-    employment_type: str | None = None
-    join_date: str | None = None
-    phone: str | None = None
-    email: str | None = None
-    manager_id: str | None = None
-    role: str | None = None  # admin/manager/team_lead/employee
-    avatar_url: str | None = None
-    job_title: str | None = None
 
 
 # Dict-driven field policies — which roles can touch which fields

@@ -16,7 +16,6 @@ direct manager_id (team_lead/manager) with admin fallback for top-of-org.
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +23,7 @@ from app.core.events import event_bus
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.hr import LeaveBalance, LeaveRequest
+from app.schemas.leaves import ApplyPayload, DecidePayload
 from app.services.cache import invalidate_table
 
 router = APIRouter(prefix="/api/leaves", tags=["leaves"])
@@ -85,12 +85,6 @@ async def list_leaves(
     ]
 
 
-class ApplyPayload(BaseModel):
-    leave_type_id: str | None = None  # required unless is_wfh
-    is_wfh: bool = False
-    from_date: str  # YYYY-MM-DD
-    to_date: str  # YYYY-MM-DD
-    reason: str = ""
 
 
 @router.post("/apply", status_code=201)
@@ -280,9 +274,6 @@ async def apply_leave(
 # ── Decide (approve / reject) ──────────────────────────────────────
 
 
-class DecidePayload(BaseModel):
-    status: str  # "approved" | "rejected"
-    reason: str = ""
 
 
 @router.post("/{request_id}/decide")

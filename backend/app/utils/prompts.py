@@ -1,6 +1,7 @@
 """Centralized AI Prompt Templates using LangChain."""
 
 from pathlib import Path
+
 from langchain_core.prompts import PromptTemplate
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "docs" / "prompts"
@@ -28,11 +29,11 @@ veo_director_template = PromptTemplate.from_template(
 
 def get_veo_director_prompt(subject: str, environment: str, camera_text: str, lighting: str, style: str, timeline: str) -> str:
     return veo_director_template.format(
-        subject=subject, 
-        environment=environment, 
-        camera_text=camera_text, 
-        lighting=lighting, 
-        style=style, 
+        subject=subject,
+        environment=environment,
+        camera_text=camera_text,
+        lighting=lighting,
+        style=style,
         timeline=timeline
     )
 

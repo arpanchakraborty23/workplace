@@ -1,3 +1,9 @@
+"""Document Export Service - generates DOCX, XLSX, PPTX, TXT from AI response text."""
+
+import io
+import logging
+from datetime import datetime
+
 import openpyxl
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -11,12 +17,6 @@ from pptx.util import Inches
 from pptx.util import Pt as PptxPt
 
 from app.utils.doc_export import _md_to_plaintext, _split_into_sections
-
-"""Document Export Service - generates DOCX, XLSX, PPTX, TXT from AI response text."""
-
-import io
-import logging
-from datetime import datetime
 
 logger = logging.getLogger("markom")
 

@@ -99,23 +99,6 @@ async def get_token_get(
 # ---- Recording (RoomCompositeEgress) — dict-driven request models ----
 import contextlib
 
-from pydantic import BaseModel
-
-
-class RecordingStartRequest(BaseModel):
-    room_name: str
-    layout: str = "grid"
-
-
-class RecordingStopRequest(BaseModel):
-    egress_id: str
-    room_name: str | None = None
-
-
-class RecordingLayoutUpdateRequest(BaseModel):
-    egress_id: str
-    layout: str = "grid"
-
 
 @router.post("/recording/start")
 async def start_recording(
@@ -333,12 +316,13 @@ import re as _re
 
 from fastapi import Request
 
+from app.schemas.livekit import (
+    GuestKnockRequest,
+)
+
 KNOCK_TTL_SEC = 300  # pending knock expires after 5 minutes
 
 
-class GuestKnockRequest(BaseModel):
-    room: str
-    name: str = ""
 
 
 @router.post("/guest/knock", status_code=201)

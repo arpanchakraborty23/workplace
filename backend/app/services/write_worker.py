@@ -1,5 +1,3 @@
-from app.utils.write_worker import _process_entry
-
 """Background worker that drains Redis Stream and writes to PG.
 Started in lifespan; checks Redis connection first.
 """
@@ -14,6 +12,7 @@ from redis.exceptions import TimeoutError as RedisTimeout
 from app.core.exceptions import CustomException
 from app.services.redis import get_redis
 from app.services.write_queue import GROUP, STREAM, ensure_group
+from app.utils.write_worker import _process_entry
 
 logger = logging.getLogger("markom.write_worker")
 

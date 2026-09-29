@@ -10,7 +10,6 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from google.cloud import storage  # noqa
-from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,13 +31,8 @@ def build_content_proxy_url(bucket: str, path: str) -> str:
     return f"/api/storage/{bucket}/content?path={quote(path, safe='')}"
 
 
-class UserQuotaPayload(BaseModel):
-    quota_bytes: int
-    is_unlimited: bool = False
 
 
-class DefaultQuotaPayload(BaseModel):
-    default_quota_mb: int
 
 
 @router.get("/overview")

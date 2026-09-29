@@ -5,7 +5,6 @@ import uuid
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +12,15 @@ from app.core.roles import ROLES, normalize_role
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.db.session import get_db
 from app.models.user import Profile, UserAccount, UserRole
-from app.schemas.auth import AuthResponse, AuthUser, SignInRequest, SignUpRequest
+from app.schemas.auth import (
+    AuthResponse,
+    AuthUser,
+    BlockUserRequest,
+    InviteRequest,
+    ResetRequest,
+    SignInRequest,
+    SignUpRequest,
+)
 from app.services.cache import CacheKeys, cache
 from app.services.cache import cache as _c
 from app.services.cache import cache as _c2
@@ -25,23 +32,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # Dict-driven email templates — no if/else chains
 
 
-class InviteRequest(BaseModel):
-    email: EmailStr
-    full_name: str
-    password: str
-    role: str = "employee"
-    department: str | None = None
-    designation: str | None = None
-    manager_id: str | None = None
-    emp_no: str | None = None
-    join_date: str | None = None
-    employment_type: str | None = None
-    job_title: str | None = None
 
 
-class ResetRequest(BaseModel):
-    email: EmailStr
-    new_password: str | None = None
 
 
 # Dict-driven role assignment instead of if/else
@@ -291,9 +283,6 @@ async def reset_password(
     }
 
 
-class BlockUserRequest(BaseModel):
-    user_id: str
-    blocked: bool = True
 
 
 @router.post("/block-user")

@@ -17,3 +17,24 @@ class TokenResponse(BaseModel):
     participant_token: str
     room: str
     identity: str
+
+
+class RecordingStartRequest(BaseModel):
+    room_name: str
+    layout: str = "grid"
+
+
+class RecordingStopRequest(BaseModel):
+    egress_id: str
+    room_name: str | None = None
+
+
+class RecordingLayoutUpdateRequest(BaseModel):
+    egress_id: str
+    layout: str = "grid"
+
+
+class GuestKnockRequest(BaseModel):
+    room: str
+    name: str = ""
+

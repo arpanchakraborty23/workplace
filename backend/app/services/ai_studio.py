@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from typing import Any
-from app.utils.prompts import get_veo_director_prompt, BASE_SYSTEM_PROMPT, build_structured_user_prompt
 
 from langchain_core.callbacks import AsyncCallbackHandler
+
+from app.utils.prompts import (
+    BASE_SYSTEM_PROMPT,
+    build_structured_user_prompt,
+)
 
 
 class ObservabilityMiddleware(AsyncCallbackHandler):
