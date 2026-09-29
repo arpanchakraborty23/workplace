@@ -235,7 +235,7 @@ async def generic_list(
                 .scalars()
                 .all()
             )
-            assignee_task_ids: list[str] = []
+            assignee_task_ids = []
             try:
                 assignee_task_ids = list(
                     (

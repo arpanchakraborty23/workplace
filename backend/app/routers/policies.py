@@ -30,10 +30,6 @@ logger = logging.getLogger("markom")
 router = APIRouter(prefix="/api/policies", tags=["policies"])
 
 
-
-
-
-
 @router.get("")
 async def list_policies(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     """Published policies visible to all authenticated users (drives Chat)."""

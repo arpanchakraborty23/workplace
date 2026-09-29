@@ -224,3 +224,7 @@ class DocExportService:
             "xlsx": DocExportService.generate_xlsx(title, content, sources),
             "pptx": DocExportService.generate_pptx(title, content, sources),
         }
+
+
+# Module-level alias for backwards compat (utils import generate_all_docs directly).
+generate_all_docs = DocExportService.generate_all_docs

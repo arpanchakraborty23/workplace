@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -14,4 +13,3 @@ class EmployeeUpdate(BaseModel):
     role: str | None = None  # admin/manager/team_lead/employee
     avatar_url: str | None = None
     job_title: str | None = None
-

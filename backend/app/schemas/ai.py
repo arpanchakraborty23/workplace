@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel, Field
 
 
@@ -32,4 +31,3 @@ class SaveSessionRequest(BaseModel):
     id: str
     title: str
     history_json: str
-

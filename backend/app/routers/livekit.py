@@ -13,11 +13,18 @@ from app.core.events import event_bus
 from app.core.ist import IST
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.notification import Notification
+from app.models.hr import Notification
 from app.models.user import Profile
 from app.models.workplace import Meeting, MeetingKnock, WorkplaceFile
 from app.routers.storage import store_recording_from_url
-from app.schemas.livekit import TokenRequest, TokenResponse
+from app.schemas.livekit import (
+    GuestKnockRequest,
+    RecordingLayoutUpdateRequest,
+    RecordingStartRequest,
+    RecordingStopRequest,
+    TokenRequest,
+    TokenResponse,
+)
 from app.utils.livekit import _gcp_credentials_json, _lk_creds, _lkapi, _rate_ok
 
 router = APIRouter(prefix="/api/livekit", tags=["livekit"])
@@ -316,13 +323,7 @@ import re as _re
 
 from fastapi import Request
 
-from app.schemas.livekit import (
-    GuestKnockRequest,
-)
-
 KNOCK_TTL_SEC = 300  # pending knock expires after 5 minutes
-
-
 
 
 @router.post("/guest/knock", status_code=201)

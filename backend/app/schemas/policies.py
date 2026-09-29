@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel, Field
 
 
@@ -13,4 +12,3 @@ class PolicyPayload(BaseModel):
 
 class PolicyAskPayload(BaseModel):
     question: str
-

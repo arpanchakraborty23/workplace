@@ -26,10 +26,6 @@ from app.utils.user_settings import _row_to_resp
 router = APIRouter(prefix="/api/settings", tags=["user-settings"])
 
 
-
-
-
-
 @router.get("/me", response_model=SettingsResponse)
 async def get_my_settings(
     db: AsyncSession = Depends(get_db),

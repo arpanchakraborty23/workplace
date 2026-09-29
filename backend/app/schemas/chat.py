@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -13,4 +12,3 @@ class SendMessageRequest(BaseModel):
     channel_id: str
     content: str
     file_id: str | None = None
-

@@ -3,7 +3,10 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-import imageio_ffmpeg  # type: ignore
+try:
+    import imageio_ffmpeg  # type: ignore
+except ImportError:  # optional dep (Docker slim) — fall back to system ffmpeg
+    imageio_ffmpeg = None  # type: ignore[assignment]
 from PIL import ImageFont
 
 
@@ -21,9 +24,10 @@ def _load_font(size: int):
 def _ffmpeg_exe() -> str | None:
     """imageio-ffmpeg static binary first, then system ffmpeg on PATH."""
     try:
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and Path(exe).is_file():
-            return exe
+        if imageio_ffmpeg is not None:
+            exe = imageio_ffmpeg.get_ffmpeg_exe()
+            if exe and Path(exe).is_file():
+                return exe
     except Exception:
         pass
     return shutil.which("ffmpeg")

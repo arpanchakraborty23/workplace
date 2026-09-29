@@ -13,4 +13,3 @@ class SettingsResponse(BaseModel):
 class SettingsPatch(BaseModel):
     data_saver: bool | None = None
     preferences: dict | None = None
-

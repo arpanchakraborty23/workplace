@@ -32,10 +32,6 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # Dict-driven email templates — no if/else chains
 
 
-
-
-
-
 # Dict-driven role assignment instead of if/else
 DEFAULT_ROLE: dict[str, str] = {"new_user": "employee"}
 
@@ -281,8 +277,6 @@ async def reset_password(
         "email_status": email_res,
         "generated": not bool(payload.new_password),
     }
-
-
 
 
 @router.post("/block-user")

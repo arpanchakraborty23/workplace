@@ -1,6 +1,5 @@
 """Tests for pydantic schemas and constants."""
 
-from app.routers.employees import FIELD_POLICY
 from app.schemas.auth import AuthResponse, AuthUser, SignInRequest
 from app.schemas.common import (
     PRIORITY_TONE,
@@ -8,6 +7,7 @@ from app.schemas.common import (
     STATUS_TONE,
     ApiResponse,
 )
+from app.utils.employees import FIELD_POLICY
 
 
 def test_api_response_defaults():

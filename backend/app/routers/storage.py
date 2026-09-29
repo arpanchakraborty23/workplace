@@ -18,6 +18,7 @@ from app.db.session import get_db
 from app.models.hr import CompanySettings
 from app.models.user import Profile
 from app.models.workplace import UserStorageQuota, WorkplaceFile
+from app.schemas.storage import DefaultQuotaPayload, UserQuotaPayload
 from app.services.cache import cache
 from app.utils.storage import FILE_CATEGORIES, LOCAL_FALLBACK, _categorize, _get_gcs_bucket, _prefix
 
@@ -29,10 +30,6 @@ router = APIRouter(prefix="/api/storage", tags=["storage"])
 
 def build_content_proxy_url(bucket: str, path: str) -> str:
     return f"/api/storage/{bucket}/content?path={quote(path, safe='')}"
-
-
-
-
 
 
 @router.get("/overview")

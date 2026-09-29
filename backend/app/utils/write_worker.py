@@ -155,7 +155,7 @@ async def _process_entry(entry_id: str, fields: dict) -> None:
                 }
                 db.add(
                     _audit(
-                        _Req(),
+                        _Req(),  # type: ignore
                         user_for_audit,
                         "create",
                         table,

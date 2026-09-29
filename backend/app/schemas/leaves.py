@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -13,4 +12,3 @@ class ApplyPayload(BaseModel):
 class DecidePayload(BaseModel):
     status: str  # "approved" | "rejected"
     reason: str = ""
-

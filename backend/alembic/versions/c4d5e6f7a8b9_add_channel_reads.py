@@ -26,7 +26,9 @@ def upgrade() -> None:
         sa.Column("last_read_at", sa.DateTime(), nullable=True),
         sa.PrimaryKeyConstraint("channel_id", "user_id"),
     )
-    op.create_index(op.f("ix_channel_reads_channel_id"), "channel_reads", ["channel_id"], unique=False)
+    op.create_index(
+        op.f("ix_channel_reads_channel_id"), "channel_reads", ["channel_id"], unique=False
+    )
     op.create_index(op.f("ix_channel_reads_user_id"), "channel_reads", ["user_id"], unique=False)
 
 

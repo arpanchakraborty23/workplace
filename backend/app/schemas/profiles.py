@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -25,4 +24,3 @@ class RolePermissionsPayload(BaseModel):
 
 class UserPermissionsPayload(BaseModel):
     permissions: dict[str, bool]  # page -> granted (subset = the overrides the admin wants)
-

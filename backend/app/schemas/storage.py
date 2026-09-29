@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -9,4 +8,3 @@ class UserQuotaPayload(BaseModel):
 
 class DefaultQuotaPayload(BaseModel):
     default_quota_mb: int
-

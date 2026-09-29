@@ -37,4 +37,3 @@ class RecordingLayoutUpdateRequest(BaseModel):
 class GuestKnockRequest(BaseModel):
     room: str
     name: str = ""
-

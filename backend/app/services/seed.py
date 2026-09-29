@@ -50,13 +50,13 @@ colleagues = [
     },
 ]
 
-clients_cfg = [
+clients_cfg: list[dict[str, str]] = [
     {"name": "Acme Corp", "status": "active", "contact_person": "Ada Lovelace"},
     {"name": "Northwind Ltd", "status": "active", "contact_person": "Bob Stone"},
     {"name": "Skyline Media", "status": "prospect", "contact_person": "Cara Lee"},
 ]
 
-proj_cfg = [
+proj_cfg: list[dict[str, str | None]] = [
     {
         "name": "Website Redesign",
         "client": "Acme Corp",
@@ -181,15 +181,15 @@ def _seed_clients(db) -> dict[str, str]:
 
 
 def _seed_projects(db, uid_map, client_ids) -> dict[str, str]:
-    proj_ids = {pc["name"]: str(uuid.uuid4()) for pc in proj_cfg}
+    proj_ids = {str(pc["name"]): str(uuid.uuid4()) for pc in proj_cfg}
     db.add_all(
         [
             Project(
-                id=proj_ids[pc["name"]],
+                id=proj_ids[str(pc["name"])],
                 name=pc["name"],
                 status=pc["status"],
                 priority=pc["priority"],
-                client_id=client_ids.get(pc["client"]),
+                client_id=client_ids.get(pc["client"]),  # type: ignore[arg-type]
                 client_name=pc["client"],
                 lead_id=uid_map.get(pc["lead"]),
                 created_by=uid_map["Priya Patel"],

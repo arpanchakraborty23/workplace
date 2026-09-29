@@ -118,3 +118,8 @@ class AttendanceService:
             except Exception as e:
                 logger.error(f"auto-checkout scheduler err: {e}")
                 await asyncio.sleep(60)
+
+
+# Module-level aliases for backwards compat (routers/main import these directly).
+run_auto_checkout = AttendanceService.run_auto_checkout
+attendance_auto_checkout_loop = AttendanceService.attendance_auto_checkout_loop

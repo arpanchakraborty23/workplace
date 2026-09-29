@@ -47,4 +47,3 @@ class ResetRequest(BaseModel):
 class BlockUserRequest(BaseModel):
     user_id: str
     blocked: bool = True
-

@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -62,7 +61,6 @@ class KnockDecision(BaseModel):
     decision: str  # admitted | denied
 
 
-
 class EventCreate(BaseModel):
     title: str
     project_id: str | None = None
@@ -74,6 +72,3 @@ class EventCreate(BaseModel):
     attendee_ids: list[str] = []
     guest_emails: list[str] = []
     weekdays_only: bool = True
-
-
-

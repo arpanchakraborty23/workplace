@@ -24,8 +24,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # Pydantic schemas — dict-driven, no if/else
 
 
-
-
 # Privacy map: who can see what — dict instead of if/else
 # private/group = temp project group — strictly member-only, invisible to admins not in group
 VISIBILITY: dict[str, str] = {

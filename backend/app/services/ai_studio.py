@@ -11,15 +11,19 @@ from app.utils.prompts import (
 
 
 class ObservabilityMiddleware(AsyncCallbackHandler):
-    async def on_llm_start(self, serialized: dict[str, Any], prompts: list[str], **kwargs: Any) -> None:
+    async def on_llm_start(  # type: ignore[override]
+        self, serialized: dict[str, Any], _prompts: list[str], **_kwargs: Any
+    ) -> None:
         logger.info(f"Agent Action Started: {serialized.get('id', ['Unknown'])[-1]}")
-    async def on_llm_end(self, response: Any, **kwargs: Any) -> None:
+
+    async def on_llm_end(self, _response: Any, **_kwargs: Any) -> None:  # type: ignore[override]
         logger.info("Agent Action Completed.")
+
 
 import google.auth
 from google.auth.transport.requests import Request as GoogleAuthRequest
 
-from app.models.workplace import AIUserMemory
+from app.models.workplace import AIUserMemory, WorkplaceFile
 from app.utils.ai_studio import (
     _call_gemini_api_generate,
     _chat_completion,
@@ -48,8 +52,12 @@ Supports:
 import logging
 import os
 import re
+import urllib.parse
+import uuid
 from pathlib import Path
 
+from google.cloud import storage
+from google.oauth2 import service_account
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,7 +75,6 @@ class AIStudioService:
         """Obtain valid OAuth2 access token and project ID using GCP service account credentials or ADC."""
         global _cached_creds
         try:
-
             creds_path = settings.resolved_credentials_path
             if creds_path and os.path.exists(creds_path):
                 if _cached_creds is None:
@@ -97,7 +104,6 @@ class AIStudioService:
             logger.warning(f"Error obtaining GCP OAuth token: {e}")
             return None, None
 
-
     BASE_SYSTEM_PROMPT = """You are MarKom Workplace AI Studio — an intelligent, direct, and helpful workplace assistant.
     CRITICAL INSTRUCTIONS:
     - Directly output only the final result or answer requested by the user.
@@ -106,46 +112,23 @@ class AIStudioService:
     - Deliver direct, clean, concise responses without unnecessary preamble or meta-commentary.
     """
 
-
     # ─── Cache Helpers ────────────────────────────────────────────────────────────
-
-
-
-
 
     # Hardcoded instant-reply table for ultra-common conversational turns.
     # These bypass Redis AND the Gemini API entirely, returning in < 1 ms.
     # Add/extend as needed; matched by "any of these tokens in the cleaned prompt".
-
-
-
-
-
 
     # ─── File Persistence Helpers ─────────────────────────────────────────────────
 
     # Storage-router-aligned dir: served via /api/storage/workplace-files/content
     # as <LOCAL_FALLBACK>/files/ai_generated/... (prefix "files" is added by the router).
 
-
-
-
-
-
-
-
-
-
-
-
-
-
     @staticmethod
     async def execute_ai_request(
         db: AsyncSession,
         message: str,
         model_mode: str = "chat",
-        session_id: str | None = None,
+        session_id: str | None = None,  # noqa: ARG004 - kept for API compat (callers pass session_id=)
         history: list[dict[str, str]] | None = None,
         user_id: str | None = None,
         aspect_ratio: str = "1:1",
@@ -225,7 +208,6 @@ class AIStudioService:
 
         # ── Inject User Memory ───────────────────────────────────────────────────
         if user_id:
-
             res_mem = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
             mem = res_mem.scalars().first()
             if mem and mem.memory_json and mem.memory_json != "{}" and mem.memory_json != "[]":
@@ -245,15 +227,14 @@ class AIStudioService:
         dispatch_map = {
             "research": lambda: _research_agent(prompt, history),
             "web": lambda: _chat_with_web_search(prompt, history),
-            "policy": lambda: _chat_with_policy_rag(db, prompt)
+            "policy": lambda: _chat_with_policy_rag(db, prompt),
         }
-        
+
         handler = dispatch_map.get(mode)
         if handler:
             result = await handler()
         else:
             result = await _chat_completion(prompt, history, model_preference=mode, files=files)
-
 
         # ── Generate + save DOCX/XLSX/PPTX/TXT for all text responses ────────────
         text_content = result.get("text", "")
@@ -283,41 +264,93 @@ class AIStudioService:
         await cache.set(cache_key, result, ttl=settings.cache_ttl_ai_chat)
         return result
 
+    @staticmethod
+    async def save_markdown_report_to_bucket(
+        db: AsyncSession,
+        title: str,
+        content: str,
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Save an AI generated response or transcript as a .md file directly into GCS bucket."""
+        file_id = uuid.uuid4().hex[:10]
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", title.lower())[:30].strip("_") or "ai_report"
+        filename = f"{safe_slug}_{file_id}.md"
+        rel_path = f"files/ai-reports/{filename}"
+
+        data_bytes = content.encode("utf-8")
+        stored = False
+
+        try:
+            creds_path = settings.resolved_credentials_path
+            client_kwargs: dict[str, Any] = {"project": settings.gcp_project_id or None}
+            if creds_path and os.path.exists(creds_path):
+                client_kwargs["credentials"] = (
+                    service_account.Credentials.from_service_account_file(creds_path)
+                )
+            storage_client = storage.Client(**client_kwargs)
+            bucket = storage_client.bucket(settings.gcp_bucket_files or "markom-workplace")
+            blob = bucket.blob(rel_path)
+            blob.upload_from_string(data_bytes, content_type="text/markdown")
+            stored = True
+            logger.info("Markdown report uploaded to GCS bucket: %s", rel_path)
+        except Exception as e:
+            logger.warning("GCS markdown upload failed, using local storage: %s", e)
+            local_dir = Path(__file__).resolve().parents[2] / "uploads" / "files" / "ai-reports"
+            local_dir.mkdir(parents=True, exist_ok=True)
+            (local_dir / filename).write_bytes(data_bytes)
+            stored = True
+
+        # Record in workplace_files table so user can access it in Files page
+        try:
+            wf = WorkplaceFile(
+                id=file_id,
+                file_name=filename,
+                file_path=rel_path,
+                file_size=len(data_bytes),
+                mime_type="text/markdown",
+                uploaded_by=user_id or "system",
+                visibility="public",
+            )
+            db.add(wf)
+            await db.commit()
+        except Exception as db_err:
+            logger.warning("Failed to record workplace markdown file: %s", db_err)
+
+        proxy_url = (
+            f"/api/storage/workplace-files/content?path={urllib.parse.quote(rel_path, safe='')}"
+        )
+        return {
+            "file_name": filename,
+            "file_path": rel_path,
+            "file_size": len(data_bytes),
+            "url": proxy_url,
+            "bucket": settings.gcp_bucket_files or "markom-workplace",
+            "stored": stored,
+        }
 
     # ─── 1. General Chat (Gemini 3.6 Flash / Latest / Vertex AI) ──────────
 
-
-
-
     # ─── 2. Streaming AI Generator ─────────────────────────────────────────
 
-
-
-
-
-
-
-
     # ─── Research Agent (3-parallel search + deep synthesis) ──────────────────────
-
-
-
 
     @staticmethod
     async def stream_ai_request(
         message: str,
         model_mode: str = "chat",
-        history: list[dict[str, str]] | None = None,
-        db: AsyncSession | None = None,
-        files: list[Any] | None = None,
+        _history: list[dict[str, str]] | None = None,
+        _db: AsyncSession | None = None,
+        _files: list[Any] | None = None,
         user_id: str | None = None,
     ):
         prompt = message.strip()
-        mode = (model_mode or "chat").lower()
+        _mode = (model_mode or "chat").lower()
         display_model = "Gemini 2.5 Flash Agent"
-        
-        db_url = getattr(settings, "database_url", None) or os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/markom")
-        db_url = db_url.replace("+asyncpg", "")
+
+        db_url_raw = getattr(settings, "database_url", None) or os.getenv(
+            "DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/markom"
+        )
+        db_url = str(db_url_raw).replace("+asyncpg", "")
 
         try:
             from langchain_core.messages import HumanMessage
@@ -325,42 +358,52 @@ class AIStudioService:
             from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
             from langgraph.prebuilt import create_react_agent
             from psycopg_pool import AsyncConnectionPool
-            
+
             llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", streaming=True)
-            tools = []
-            
+            tools: list[Any] = []
+
             async with AsyncConnectionPool(conninfo=db_url) as pool:
-                checkpointer = AsyncPostgresSaver(pool)
+                checkpointer = AsyncPostgresSaver(pool)  # type: ignore[arg-type]
                 await checkpointer.setup()
-                
+
                 agent = create_react_agent(
-                    llm,
-                    tools=tools,
-                    checkpointer=checkpointer,
-                    state_modifier=BASE_SYSTEM_PROMPT
+                    llm, tools=tools, checkpointer=checkpointer, state_modifier=BASE_SYSTEM_PROMPT
                 )
-                
+
                 thread_id = user_id if user_id else "anonymous_thread"
-                config = {"configurable": {"thread_id": thread_id}, "callbacks": [ObservabilityMiddleware()]}
-                
+                config = {
+                    "configurable": {"thread_id": thread_id},
+                    "callbacks": [ObservabilityMiddleware()],
+                }
+
                 # Wrap the raw prompt into a structured format for better LLM performance
                 structured_prompt = build_structured_user_prompt(prompt)
                 inputs = {"messages": [HumanMessage(content=structured_prompt)]}
 
-                
-                async for event in agent.astream_events(inputs, config=config, version="v1"):
+                async for event in agent.astream_events(  # type: ignore[call-overload]
+                    inputs, config=config, version="v1"
+                ):
                     if event["event"] == "on_chat_model_stream":
                         chunk_text = event["data"]["chunk"].content
                         if chunk_text:
                             yield {"chunk": chunk_text, "done": False}
 
             yield {"chunk": "", "done": True, "model": display_model}
-            
+
         except Exception as e:
             logger.error(f"LangGraph streaming failed: {e}")
-            yield {"chunk": "An error occurred with the AI agent stream.", "done": True, "model": "Error"}
+            yield {
+                "chunk": "An error occurred with the AI agent stream.",
+                "done": True,
+                "model": "Error",
+            }
 
-    # --- MIGRATED FROM services/video_engine.py ---
+
+# Module-level alias for backwards compat (routers import save_markdown_report_to_bucket directly).
+save_markdown_report_to_bucket = AIStudioService.save_markdown_report_to_bucket
+
+# --- MIGRATED FROM services/video_engine.py ---
+
 
 from PIL import Image
 
@@ -601,12 +644,6 @@ _SOUND_WORDS = (
 _PORTRAIT_WORDS = ("vertical", "9:16", "tiktok", "reel", "short", "portrait", "mobile")
 
 
-
-
-
-
-
-
 class VideoEngineService:
     @staticmethod
     def build_plan(user_prompt: str) -> MotionPlan:
@@ -622,9 +659,9 @@ class VideoEngineService:
 
         subject = sents[0][:280]
         env_bits = [s for s in sents if any(w in s.lower() for w in _SETTING_WORDS)]
-        environment = (" ".join(env_bits) or "The environment exactly as described in the subject.")[
-            :300
-        ]
+        environment = (
+            " ".join(env_bits) or "The environment exactly as described in the subject."
+        )[:300]
         act_bits = [s for s in sents if any(v in s.lower() for v in _ACTION_VERBS)]
         action = (
             " ".join(act_bits)
@@ -652,9 +689,7 @@ class VideoEngineService:
             if sound_bits
             else "Natural location ambience and room tone. "
         )
-        audio += (
-            "Specific object sounds synced to the action. Natural spatial audio. No background music."
-        )
+        audio += "Specific object sounds synced to the action. Natural spatial audio. No background music."
 
         third = max(2, duration // 3)
         timeline = (
@@ -696,17 +731,7 @@ class VideoEngineService:
             cues=cues,
         )
 
-
     # ─── 2. Rendering ──────────────────────────────────────────────────────────
-
-
-
-
-
-
-
-
-
 
     @staticmethod
     def render_video(poster_bytes: bytes, plan: MotionPlan) -> bytes:

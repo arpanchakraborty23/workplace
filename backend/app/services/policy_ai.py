@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.events import event_bus
 from app.models.workplace import Channel, Message, Policy
+from app.utils.ai_studio import _call_vertex_ai_generate
 from app.utils.policy_ai import _call_gemini_api, _grounded_local_answer
 
 logger = logging.getLogger("markom")
@@ -134,7 +135,7 @@ class PolicyAIService:
         if not policy:
             return None
 
-        answer = await PolicyAIService.PolicyAIService.generate_policy_answer(policy, query)
+        answer = await PolicyAIService.generate_policy_answer(policy, query)
         ai_msg = Message(
             channel_id=channel_id,
             sender_id="agent:policy-ai",
@@ -146,3 +147,9 @@ class PolicyAIService:
 
         await event_bus.broadcast("messages", "insert", str(ai_msg.id), {"channel_id": channel_id})
         return ai_msg
+
+
+# Module-level aliases for backwards compat (routers/utils import these directly).
+ensure_policy_channel = PolicyAIService.ensure_policy_channel
+generate_policy_answer = PolicyAIService.generate_policy_answer
+process_policy_channel_message = PolicyAIService.process_policy_channel_message

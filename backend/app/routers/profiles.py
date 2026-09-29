@@ -26,8 +26,6 @@ from app.utils.profiles import _group_user_overrides, _load_permission_rows, _ro
 router = APIRouter(prefix="/api", tags=["profiles"])
 
 
-
-
 # Dict-driven field mapper instead of if/else
 UPDATABLE_FIELDS = {
     "full_name",
@@ -93,8 +91,6 @@ async def list_roles(db: AsyncSession = Depends(get_db), user=Depends(get_curren
     return [{"user_id": r.user_id, "role": r.role} for r in rows]
 
 
-
-
 ROLE_TONE: dict[str, str] = {r: r for r in ROLES}  # admin/manager/team_lead/employee all valid
 
 
@@ -141,8 +137,6 @@ async def get_my_permissions(db: AsyncSession = Depends(get_db), cur=Depends(get
         "effective": effective,
         "user_overrides": overrides,
     }
-
-
 
 
 @router.get("/admin/permissions/matrix")
@@ -208,8 +202,6 @@ async def get_user_permissions(
         "effective": effective,
         "user_overrides": overrides,
     }
-
-
 
 
 @router.put("/admin/permissions/user/{user_id}")

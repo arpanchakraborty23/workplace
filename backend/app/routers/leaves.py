@@ -85,8 +85,6 @@ async def list_leaves(
     ]
 
 
-
-
 @router.post("/apply", status_code=201)
 async def apply_leave(
     payload: ApplyPayload, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
@@ -272,8 +270,6 @@ async def apply_leave(
 
 
 # ── Decide (approve / reject) ──────────────────────────────────────
-
-
 
 
 @router.post("/{request_id}/decide")

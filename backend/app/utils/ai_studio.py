@@ -38,7 +38,6 @@ from app.services import video_engine as _ve
 from app.services.cache import CacheKeys
 from app.services.doc_export import generate_all_docs
 from app.services.media_watermark import apply_image_watermark
-from app.services.policy_ai import generate_policy_answer
 
 
 def _make_cache_key(mode: str, prompt: str) -> str:
@@ -230,7 +229,9 @@ async def _call_vertex_ai_generate(
     files: list[Any] | None = None,
 ) -> str | None:
     """Call Google Vertex AI generateContent endpoint using authenticated service account token."""
-    token, project = get_gcp_access_token()
+    from app.services.ai_studio import AIStudioService  # lazy: avoids services↔utils cycle
+
+    token, project = AIStudioService.get_gcp_access_token()
     if not token or not project:
         return None
 
@@ -410,10 +411,7 @@ async def _chat_completion(
     """Chat reasoning using Gemini 3.6 Flash / latest model with automatic Vertex AI & local fallback."""
     # Target model names
 
-    model_map = {
-        "latest": "gemini-flash-latest",
-        "2.5": "gemini-3.6-flash"
-    }
+    model_map = {"latest": "gemini-flash-latest", "2.5": "gemini-3.6-flash"}
     requested_model = "gemini-3.6-flash"
     for k, v in model_map.items():
         if k in model_preference:
@@ -944,7 +942,9 @@ async def _expand_visual_prompt_with_cot(
         cot_data["pacing"] = "Smooth 60 FPS temporal continuity with realistic physical motion blur"
         master_prompt = get_video_poster_prompt(clean, lens, lighting, watermark_instruction)
     else:
-        master_prompt = get_image_master_prompt(clean, lens, lighting, texture, watermark_instruction)
+        master_prompt = get_image_master_prompt(
+            clean, lens, lighting, texture, watermark_instruction
+        )
 
     return cot_data, master_prompt
 
@@ -1156,7 +1156,9 @@ async def _chat_with_policy_rag(db: AsyncSession, prompt: str) -> dict[str, Any]
             best_score = overlap
             p_matched = p
 
-    answer = await generate_policy_answer(p_matched, prompt)
+    from app.services.policy_ai import PolicyAIService  # lazy: avoids services↔utils cycle
+
+    answer = await PolicyAIService.generate_policy_answer(p_matched, prompt)
 
     return {
         "mode": "policy",
@@ -1189,8 +1191,6 @@ def _generate_local_chat_reply(prompt: str) -> str:
         f"3. **Verification**: Conduct review cycles and ensure documentation is updated for transparency.\n\n"
         f"You can download this response as a `.md` markdown file or save it directly to Cloud Storage using the button below."
     )
-
-
 
 
 _NORMALIZE_RE = re.compile(r"[^a-z0-9\s]")
@@ -1249,11 +1249,11 @@ _LOCAL_UPLOADS = Path(__file__).resolve().parents[2] / "uploads" / "ai_generated
 _AI_FILES_DIR = Path(__file__).resolve().parents[2] / "uploads" / "files" / "ai_generated"
 
 # --- MIGRATED FROM utils/video_engine.py ---
+# NOTE: video helpers now live in app.utils.video_engine; the duplicates below
+# are kept only so older imports keep working. New code should import from there.
 
 import logging
 import math
-
-from app.core.security import get_gcp_access_token
 
 logger = logging.getLogger(__name__)
 
@@ -1282,7 +1282,10 @@ _CAMERA_CUES = [
 import shutil
 from pathlib import Path
 
-import imageio_ffmpeg  # type: ignore
+try:
+    import imageio_ffmpeg  # type: ignore
+except ImportError:  # optional dep (Docker slim) — fall back to system ffmpeg
+    imageio_ffmpeg = None  # type: ignore[assignment]
 from PIL import ImageDraw, ImageFont
 
 
@@ -1315,9 +1318,10 @@ def _parse_duration(prompt: str) -> int:
 
 def _find_ffmpeg() -> str | None:
     try:
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and Path(exe).is_file():
-            return exe
+        if imageio_ffmpeg is not None:
+            exe = imageio_ffmpeg.get_ffmpeg_exe()
+            if exe and Path(exe).is_file():
+                return exe
     except Exception:
         pass
     return shutil.which("ffmpeg")

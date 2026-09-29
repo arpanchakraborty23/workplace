@@ -59,14 +59,6 @@ logger = logging.getLogger("markom")
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 
-
-
-
-
-
-
-
-
 AVAILABLE_MODELS = [
     {
         "id": "chat",
@@ -155,8 +147,6 @@ AVAILABLE_MODELS = [
 async def list_models():
     """Return all selectable AI models and capabilities."""
     return AVAILABLE_MODELS
-
-
 
 
 @router.get("/sessions")

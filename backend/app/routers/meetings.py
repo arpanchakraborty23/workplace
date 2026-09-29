@@ -23,22 +23,23 @@ from app.models.workplace import (
     MeetingKnock,
     Message,
 )
-from app.routers.livekit import _mint_token
+from app.schemas.meetings import (
+    DailyMeetingCreate,
+    DirectCallRequest,
+    EventCreate,
+    KnockDecision,
+    MeetingCreate,
+    MeetingUpdate,
+    RecordingShareRequest,
+)
 from app.services.cache import invalidate_table
+from app.utils.livekit import _mint_token
 from app.utils.notifications import create_notification
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
 
 # Pydantic schemas — dict-driven
-
-
-
-
-
-
-
-
 
 
 # Dict-driven constants — no if/else
@@ -861,12 +862,6 @@ async def attendance_report(
 
 # ---- Guest ask-to-join lobby — host side ----
 
-from app.schemas.meetings import (
-    DailyMeetingCreate,
-    EventCreate,
-    KnockDecision,
-    MeetingUpdate,
-)
 from app.utils.meetings import _can_access_client, _room_name
 
 
@@ -1312,12 +1307,11 @@ async def update_meeting(
             if len(time_clean) == 5:
                 time_clean += ":00"
 
-            all_attendees = list(
+            all_attendees: list[str] | None = list(
                 {*payload.attendee_ids, mt.created_by}
                 if payload.attendee_ids is not None
-                else {
-                    att.user_id
-                    for att in (
+                else set(
+                    (
                         await db.execute(
                             select(MeetingAttendee.user_id).where(
                                 MeetingAttendee.meeting_id == mt.id
@@ -1326,7 +1320,7 @@ async def update_meeting(
                     )
                     .scalars()
                     .all()
-                }
+                )
             )
 
             for i in range(45):
@@ -1350,7 +1344,7 @@ async def update_meeting(
                 )
                 db.add(new_m)
                 await db.flush()
-                for uid_att in all_attendees:
+                for uid_att in all_attendees or []:
                     db.add(
                         MeetingAttendee(
                             meeting_id=new_m.id,

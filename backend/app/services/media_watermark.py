@@ -13,6 +13,7 @@ pan/zoom render of the AI poster frame is encoded to H.264 MP4 with
 if no encoder is available the call raises instead of returning a stock
 clip.
 """
+
 from __future__ import annotations
 
 import io
