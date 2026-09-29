@@ -73,8 +73,6 @@ async def seed_default_data() -> None:
                 await s.commit()
                 logger.info("background: seeded default leave types")
 
-
-
         year = datetime.utcnow().year
         async with async_session() as s:
             types = (await s.execute(_select(LeaveType))).scalars().all()
@@ -107,7 +105,6 @@ async def seed_default_data() -> None:
         logger.warning("background: leave type seed skipped", exc_info=True)
 
     try:
-
         async with async_session() as s:
             await s.execute(
                 text("ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recorded_by VARCHAR;")
@@ -123,7 +120,6 @@ async def seed_default_data() -> None:
         logger.warning("meetings: alter table columns skipped: %s", e)
 
     try:
-
         async with async_session() as s:
             existing_rps = (
                 await s.execute(_select(_RolePermission.role, _RolePermission.page_key))
@@ -197,7 +193,6 @@ async def lifespan(app: FastAPI):
 
             # Phase 1b: incremental migrations (idempotent IF NOT EXISTS)
             async with engine.begin() as conn:
-
                 await conn.execute(
                     text(
                         "ALTER TABLE meetings ADD COLUMN IF NOT EXISTS guest_emails TEXT NOT NULL DEFAULT ''"
@@ -312,7 +307,6 @@ async def lifespan(app: FastAPI):
 
     # Auto-checkout at 21:00 IST for anyone who forgot to check out
     try:
-
         asyncio.create_task(attendance_auto_checkout_loop())
         logger.info("startup: attendance auto-checkout scheduler started (21:00 IST)")
     except Exception as e:
@@ -320,7 +314,6 @@ async def lifespan(app: FastAPI):
 
     # Redis Stream write-behind worker (checks connection first, handles bursts)
     try:
-
         asyncio.create_task(write_worker_loop())
         logger.info("startup: write_worker started (Redis Stream, checks connection first)")
     except Exception as e:
@@ -328,7 +321,6 @@ async def lifespan(app: FastAPI):
 
     # Meeting auto-reminders (upcoming & daily meetings notification & email)
     try:
-
         asyncio.create_task(meeting_reminders_loop())
         logger.info("startup: meeting_reminders scheduler started")
     except Exception as e:

@@ -10,6 +10,7 @@ Usage:
     # fallback to direct DB
 """
 
+import contextlib
 import json
 import logging
 import uuid
@@ -113,12 +114,10 @@ async def enqueue_dlq(original_id: str, fields: dict, error: str) -> None:
     client = get_redis()
     if client is None:
         return
-    try:
+    with contextlib.suppress(Exception):
         await client.xadd(
             DLQ_STREAM,
             {**fields, "error": error, "original_id": original_id},
             maxlen=5000,
             approximate=True,
         )
-    except Exception:
-        pass

@@ -12,45 +12,18 @@ Endpoints:
 """
 
 import json
-from datetime import datetime
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.user_settings import UserSettings
+from app.schemas.user_settings import SettingsPatch, SettingsResponse
+from app.utils.user_settings import _row_to_resp
 
 router = APIRouter(prefix="/api/settings", tags=["user-settings"])
-
-
-class SettingsResponse(BaseModel):
-    user_id: str
-    data_saver: bool
-    preferences: dict | None = None
-    updated_at: datetime | None = None
-
-
-class SettingsPatch(BaseModel):
-    data_saver: bool | None = None
-    preferences: dict | None = None
-
-
-def _row_to_resp(row: UserSettings) -> dict:
-    prefs = None
-    if row.preferences:
-        try:
-            prefs = json.loads(row.preferences)
-        except Exception:
-            prefs = None
-    return {
-        "user_id": row.user_id,
-        "data_saver": bool(row.data_saver),
-        "preferences": prefs,
-        "updated_at": row.updated_at,
-    }
 
 
 @router.get("/me", response_model=SettingsResponse)

@@ -1,9 +1,9 @@
+import contextlib
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,8 +13,7 @@ from app.core.roles import is_privileged
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.hr import Attendance, LeaveRequest
-from app.models.project import Project, ProjectMember
-from app.models.task import Task, TaskAssignee
+from app.models.project import Project
 from app.models.workplace import (
     CalendarEvent,
     Channel,
@@ -24,110 +23,23 @@ from app.models.workplace import (
     MeetingKnock,
     Message,
 )
-from app.routers.livekit import _mint_token
+from app.schemas.meetings import (
+    DailyMeetingCreate,
+    DirectCallRequest,
+    EventCreate,
+    KnockDecision,
+    MeetingCreate,
+    MeetingUpdate,
+    RecordingShareRequest,
+)
 from app.services.cache import invalidate_table
+from app.utils.livekit import _mint_token
 from app.utils.notifications import create_notification
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
 
-async def _can_access_client(db: AsyncSession, user: dict, client_id: str | None) -> bool:
-    if not client_id:
-        return True
-    roles = user.get("roles", [])
-    if is_privileged(roles) or any(r in ("admin", "manager") for r in roles):
-        return True
-    uid = user.get("user_id")
-    has_proj = (
-        await db.execute(
-            select(Project.id).where(
-                Project.client_id == client_id,
-                or_(
-                    Project.lead_id == uid,
-                    Project.created_by == uid,
-                    Project.id.in_(
-                        select(ProjectMember.project_id).where(ProjectMember.user_id == uid)
-                    ),
-                ),
-            )
-        )
-    ).scalars().first()
-    if has_proj is not None:
-        return True
-
-    # Also check if user has tasks in a project belonging to this client
-    has_task_proj = (
-        await db.execute(
-            select(Project.id).where(
-                Project.client_id == client_id,
-                Project.id.in_(
-                    select(Task.project_id).where(
-                        Task.id.in_(
-                            select(TaskAssignee.task_id).where(TaskAssignee.user_id == uid)
-                        )
-                    )
-                ),
-            )
-        )
-    ).scalars().first()
-    return has_task_proj is not None
-
-
 # Pydantic schemas — dict-driven
-class MeetingCreate(BaseModel):
-    title: str
-    project_id: str | None = None
-    client_id: str | None = None
-    scheduled_at: str  # ISO
-    duration_minutes: int = 30
-    attendee_ids: list[str] = []
-    agenda: str | None = None
-    kind: str = "meeting"  # meeting | call
-    guest_emails: list[str] = []  # external guests — they join via /meet/<room> link
-
-
-class DailyMeetingCreate(BaseModel):
-    title: str
-    project_id: str | None = None
-    client_id: str | None = None
-    time: str  # e.g. "10:00"
-    start_date: str = ""  # YYYY-MM-DD (defaults to today)
-    duration_minutes: int = 30
-    attendee_ids: list[str] = []
-    guest_emails: list[str] = []
-    days_count: int = 30
-    weekdays_only: bool = True  # Mon-Fri (since Sat & Sun are Off Days)
-    recurrence_pattern: str = "weekdays"  # "weekdays" | "daily" | "weekly" | "custom"
-    custom_days: list[int] = []  # 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
-    agenda: str | None = None
-
-
-class MeetingUpdate(BaseModel):
-    title: str | None = None
-    project_id: str | None = None
-    client_id: str | None = None
-    scheduled_at: str | None = None
-    date: str | None = None
-    time: str | None = None
-    duration_minutes: int | None = None
-    attendee_ids: list[str] | None = None
-    guest_emails: list[str] | None = None
-    agenda: str | None = None
-    update_series: bool = False
-    recurrence_pattern: str | None = None  # "weekdays" | "daily" | "weekly" | "custom"
-    custom_days: list[int] | None = None  # [0, 2, 4] for Mon, Wed, Fri etc.
-
-
-class DirectCallRequest(BaseModel):
-    callee_ids: list[str]
-    title: str | None = None
-    is_video: bool = True
-    room_override: str | None = None  # ring callee into an existing room (in-meeting invite)
-
-
-class RecordingShareRequest(BaseModel):
-    share_type: str  # "private" | "attendees" | "all" | "custom"
-    user_ids: list[str] = []
 
 
 # Dict-driven constants — no if/else
@@ -139,11 +51,6 @@ STATUS_MAP: dict[str, str] = {
     "ended": "ended",
 }
 ROOM_PREFIX: dict[str, str] = {"call": "call", "meeting": "mtg", "project": "proj"}
-
-
-def _room_name(kind: str, meeting_id: str, extra: str | None = None) -> str:
-    prefix = ROOM_PREFIX.get(kind, "mtg")
-    return f"{prefix}:{meeting_id}" + (f":{extra}" if extra else "")
 
 
 @router.post("/meetings", status_code=201)
@@ -303,14 +210,14 @@ async def direct_call(
         room = f"call:{':'.join(all_ids)}"
         title = payload.title or f"Call with {', '.join(payload.callee_ids[:2])}"
         now_iso = now_ist().isoformat()
-        
+
         # Look for existing meeting for this pair
         meeting = (
             (await db.execute(select(Meeting).where(Meeting.meeting_link == room)))
             .scalars()
             .first()
         )
-        
+
         if not meeting:
             meeting = Meeting(
                 created_by=host_id,
@@ -343,23 +250,27 @@ async def direct_call(
             for uid in all_ids:
                 is_host = 1 if uid == host_id else 0
                 exists = (
-                    (await db.execute(
-                        select(MeetingAttendee).where(
-                            MeetingAttendee.meeting_id == meeting.id,
-                            MeetingAttendee.user_id == uid
+                    (
+                        await db.execute(
+                            select(MeetingAttendee).where(
+                                MeetingAttendee.meeting_id == meeting.id,
+                                MeetingAttendee.user_id == uid,
+                            )
                         )
-                    ))
+                    )
                     .scalars()
                     .first()
                 )
                 if not exists:
-                    db.add(MeetingAttendee(
-                        meeting_id=meeting.id,
-                        user_id=uid,
-                        status="ringing" if uid != host_id else "joined",
-                        joined_at=now_iso if is_host else None,
-                        is_host=is_host
-                    ))
+                    db.add(
+                        MeetingAttendee(
+                            meeting_id=meeting.id,
+                            user_id=uid,
+                            status="ringing" if uid != host_id else "joined",
+                            joined_at=now_iso if is_host else None,
+                            is_host=is_host,
+                        )
+                    )
                 else:
                     exists.status = "ringing" if uid != host_id else "joined"
                     exists.joined_at = now_iso if is_host else None
@@ -374,12 +285,14 @@ async def direct_call(
                 db.add(ChannelMember(channel_id=dm_id, user_id=all_ids[0]))
                 db.add(ChannelMember(channel_id=dm_id, user_id=all_ids[1]))
                 await db.flush()
-            
-            db.add(Message(
-                channel_id=dm_id,
-                sender_id=host_id,
-                content=f"\U0001f4de Call started. [Join Call](/meetings?room={room})"
-            ))
+
+            db.add(
+                Message(
+                    channel_id=dm_id,
+                    sender_id=host_id,
+                    content=f"\U0001f4de Call started. [Join Call](/meetings?room={room})",
+                )
+            )
 
     caller_name = "A colleague"
     if user.get("profile"):
@@ -406,13 +319,13 @@ async def direct_call(
     await invalidate_table("meetings", user["user_id"], str(meeting.id))
     for uid in payload.callee_ids:
         await invalidate_table("notifications", uid)
-    
+
     if not payload.room_override:
         all_ids = sorted({*payload.callee_ids, host_id})
         if len(all_ids) == 2:
             dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
             await event_bus.broadcast("chat", "message", dm_id)
-            
+
     return {"meeting_id": meeting.id, "room": room, "title": call_title}
 
 
@@ -591,10 +504,8 @@ async def share_recording(
 
     await db.commit()
     await invalidate_table("meetings")
-    try:
+    with contextlib.suppress(Exception):
         await event_bus.broadcast("meetings", "update", meeting_id)
-    except Exception:
-        pass
 
     return {
         "ok": True,
@@ -865,15 +776,19 @@ async def end_meeting(
     clean_link = meeting_id_or_link.strip()
     colon_link = clean_link.replace("-", ":")
     mt = (
-        (await db.execute(
-            select(Meeting).where(
-                or_(
-                    Meeting.id == clean_link,
-                    Meeting.meeting_link == clean_link,
-                    Meeting.meeting_link == colon_link
+        (
+            await db.execute(
+                select(Meeting).where(
+                    or_(
+                        Meeting.id == clean_link,
+                        Meeting.meeting_link == clean_link,
+                        Meeting.meeting_link == colon_link,
+                    )
                 )
             )
-        )).scalars().first()
+        )
+        .scalars()
+        .first()
     )
     if not mt:
         raise HTTPException(status_code=404, detail="Meeting not found")
@@ -896,11 +811,7 @@ async def end_meeting(
         if callee and not callee.joined_at:
             all_ids = sorted([host_id, callee.user_id])
             dm_id = f"dm:{all_ids[0]}:{all_ids[1]}"
-            db.add(Message(
-                channel_id=dm_id,
-                sender_id=host_id,
-                content="\u274c Missed call"
-            ))
+            db.add(Message(channel_id=dm_id, sender_id=host_id, content="\u274c Missed call"))
             await event_bus.broadcast("chat", "message", dm_id)
 
     mt.status = "ended"
@@ -950,18 +861,14 @@ async def attendance_report(
 
 
 # ---- Guest ask-to-join lobby — host side ----
-from pydantic import BaseModel as _BM
 
-
-class KnockDecision(_BM):
-    decision: str  # admitted | denied
+from app.utils.meetings import _can_access_client, _room_name
 
 
 @router.get("/meetings/{room}/knocks")
 async def list_knocks(
     room: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
-
 
     clean = room.strip()
     room_variants = {
@@ -1019,7 +926,6 @@ async def decide_knock(
     if payload.decision == "admitted":
         identity = f"guest:{k.id[:8]}{uuid.uuid4().hex[:4]}"
         try:
-
             k.guest_token = _mint_token(k.meeting_link, identity, k.guest_name)
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Token mint failed: {e}")
@@ -1032,19 +938,6 @@ async def decide_knock(
 
 
 # ---- Calendar page: personal events + daily meetings + meeting delete ----
-class EventCreate(_BM):
-    title: str
-    project_id: str | None = None
-    event_date: str  # YYYY-MM-DD
-    time: str | None = None  # HH:MM
-    notes: str | None = None
-    is_daily: bool = False
-    duration_minutes: int = 30
-    attendee_ids: list[str] = []
-    guest_emails: list[str] = []
-    weekdays_only: bool = True
-
-
 @router.post("/meetings/daily", status_code=201)
 async def create_daily_meeting(
     payload: DailyMeetingCreate, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
@@ -1093,7 +986,9 @@ async def create_daily_meeting(
     else:  # daily
         target_weekdays = {0, 1, 2, 3, 4, 5, 6}
 
-    days_to_generate = 12 * 7 if payload.recurrence_pattern == "weekly" else max(1, min(payload.days_count, 60))
+    days_to_generate = (
+        12 * 7 if payload.recurrence_pattern == "weekly" else max(1, min(payload.days_count, 60))
+    )
     guest_str = ",".join(e.strip() for e in payload.guest_emails if e.strip())[:2000]
 
     for i in range(days_to_generate):
@@ -1304,40 +1199,56 @@ async def update_meeting(
     if mt.created_by != uid and not is_admin_mgr:
         # Check if user is a host attendee
         is_host = (
-            await db.execute(
-                select(MeetingAttendee.id).where(
-                    MeetingAttendee.meeting_id == meeting_id,
-                    MeetingAttendee.user_id == uid,
-                    MeetingAttendee.is_host == 1,
+            (
+                await db.execute(
+                    select(MeetingAttendee.id).where(
+                        MeetingAttendee.meeting_id == meeting_id,
+                        MeetingAttendee.user_id == uid,
+                        MeetingAttendee.is_host == 1,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if not is_host:
             raise HTTPException(
-                status_code=403, detail="Forbidden: only the meeting host or managers can edit this meeting"
+                status_code=403,
+                detail="Forbidden: only the meeting host or managers can edit this meeting",
             )
 
     # Client verification if client_id is updated
     target_client_id = payload.client_id if payload.client_id is not None else mt.client_id
-    if target_client_id and target_client_id != "none" and target_client_id != mt.client_id and not await _can_access_client(db, user, target_client_id):
-            raise HTTPException(
-                status_code=403,
-                detail="Forbidden: only users dealing with this client or managers can access client information",
-            )
+    if (
+        target_client_id
+        and target_client_id != "none"
+        and target_client_id != mt.client_id
+        and not await _can_access_client(db, user, target_client_id)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: only users dealing with this client or managers can access client information",
+        )
 
     is_series = bool(mt.meeting_link and mt.meeting_link.startswith("mtg:daily:"))
     new_project_id = (
-        payload.project_id if payload.project_id != "none" else None
-    ) if payload.project_id is not None else mt.project_id
+        (payload.project_id if payload.project_id != "none" else None)
+        if payload.project_id is not None
+        else mt.project_id
+    )
     new_client_id = (
-        payload.client_id if payload.client_id != "none" else None
-    ) if payload.client_id is not None else mt.client_id
+        (payload.client_id if payload.client_id != "none" else None)
+        if payload.client_id is not None
+        else mt.client_id
+    )
     new_guest_str = (
         ",".join(e.strip() for e in payload.guest_emails if e.strip())[:2000]
         if payload.guest_emails is not None
         else mt.guest_emails
     )
-    new_duration = payload.duration_minutes if payload.duration_minutes is not None else mt.duration_minutes
+    new_duration = (
+        payload.duration_minutes if payload.duration_minutes is not None else mt.duration_minutes
+    )
     new_title = payload.title.strip() if payload.title is not None else mt.title
     new_agenda = payload.agenda if payload.agenda is not None else mt.agenda
 
@@ -1347,11 +1258,13 @@ async def update_meeting(
         future_meetings = list(
             (
                 await db.execute(
-                    select(Meeting).where(
+                    select(Meeting)
+                    .where(
                         Meeting.meeting_link == mt.meeting_link,
                         Meeting.scheduled_at >= current_date_str,
                         Meeting.status == "scheduled",
-                    ).order_by(Meeting.scheduled_at.asc())
+                    )
+                    .order_by(Meeting.scheduled_at.asc())
                 )
             )
             .scalars()
@@ -1374,8 +1287,14 @@ async def update_meeting(
             # Delete future instances
             for fm in future_meetings:
                 for att in (
-                    await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == fm.id))
-                ).scalars().all():
+                    (
+                        await db.execute(
+                            select(MeetingAttendee).where(MeetingAttendee.meeting_id == fm.id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                ):
                     await db.delete(att)
                 await db.delete(fm)
 
@@ -1388,17 +1307,20 @@ async def update_meeting(
             if len(time_clean) == 5:
                 time_clean += ":00"
 
-            all_attendees = list(
+            all_attendees: list[str] | None = list(
                 {*payload.attendee_ids, mt.created_by}
                 if payload.attendee_ids is not None
-                else {
-                    att.user_id
-                    for att in (
+                else set(
+                    (
                         await db.execute(
-                            select(MeetingAttendee.user_id).where(MeetingAttendee.meeting_id == mt.id)
+                            select(MeetingAttendee.user_id).where(
+                                MeetingAttendee.meeting_id == mt.id
+                            )
                         )
-                    ).scalars().all()
-                }
+                    )
+                    .scalars()
+                    .all()
+                )
             )
 
             for i in range(45):
@@ -1422,7 +1344,7 @@ async def update_meeting(
                 )
                 db.add(new_m)
                 await db.flush()
-                for uid_att in all_attendees:
+                for uid_att in all_attendees or []:
                     db.add(
                         MeetingAttendee(
                             meeting_id=new_m.id,
@@ -1456,8 +1378,14 @@ async def update_meeting(
 
                 if all_attendees is not None:
                     curr_atts = (
-                        await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == fm.id))
-                    ).scalars().all()
+                        (
+                            await db.execute(
+                                select(MeetingAttendee).where(MeetingAttendee.meeting_id == fm.id)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
                     for cat in curr_atts:
                         await db.delete(cat)
                     for uid_att in all_attendees:
@@ -1491,8 +1419,14 @@ async def update_meeting(
         if payload.attendee_ids is not None:
             all_attendees = list({*payload.attendee_ids, mt.created_by})
             curr_atts = (
-                await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == mt.id))
-            ).scalars().all()
+                (
+                    await db.execute(
+                        select(MeetingAttendee).where(MeetingAttendee.meeting_id == mt.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
             for cat in curr_atts:
                 await db.delete(cat)
             for uid_att in all_attendees:
@@ -1551,26 +1485,41 @@ async def delete_meeting(
             status_code=403, detail="Only the host or admin can delete this meeting"
         )
 
-
     # If delete_series is requested and it's a recurring series:
     if delete_series and mt.meeting_link and mt.meeting_link.startswith("mtg:daily:"):
         series_meetings = (
-            await db.execute(
-                select(Meeting).where(
-                    Meeting.meeting_link == mt.meeting_link,
-                    Meeting.scheduled_at >= mt.scheduled_at[:10],
+            (
+                await db.execute(
+                    select(Meeting).where(
+                        Meeting.meeting_link == mt.meeting_link,
+                        Meeting.scheduled_at >= mt.scheduled_at[:10],
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for sm in series_meetings:
             for att in (
-                await db.execute(select(MeetingAttendee).where(MeetingAttendee.meeting_id == sm.id))
-            ).scalars().all():
+                (
+                    await db.execute(
+                        select(MeetingAttendee).where(MeetingAttendee.meeting_id == sm.id)
+                    )
+                )
+                .scalars()
+                .all()
+            ):
                 await db.delete(att)
             await db.delete(sm)
         for k in (
-            await db.execute(select(MeetingKnock).where(MeetingKnock.meeting_link == mt.meeting_link))
-        ).scalars().all():
+            (
+                await db.execute(
+                    select(MeetingKnock).where(MeetingKnock.meeting_link == mt.meeting_link)
+                )
+            )
+            .scalars()
+            .all()
+        ):
             await db.delete(k)
         await db.commit()
         await event_bus.broadcast("meetings", "delete", str(meeting_id) or "")

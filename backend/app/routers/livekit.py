@@ -1,5 +1,4 @@
 import os
-import time as _t
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,11 +13,19 @@ from app.core.events import event_bus
 from app.core.ist import IST
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.notification import Notification
+from app.models.hr import Notification
 from app.models.user import Profile
 from app.models.workplace import Meeting, MeetingKnock, WorkplaceFile
 from app.routers.storage import store_recording_from_url
-from app.schemas.livekit import TokenRequest, TokenResponse
+from app.schemas.livekit import (
+    GuestKnockRequest,
+    RecordingLayoutUpdateRequest,
+    RecordingStartRequest,
+    RecordingStopRequest,
+    TokenRequest,
+    TokenResponse,
+)
+from app.utils.livekit import _gcp_credentials_json, _lk_creds, _lkapi, _rate_ok
 
 router = APIRouter(prefix="/api/livekit", tags=["livekit"])
 
@@ -97,60 +104,7 @@ async def get_token_get(
 
 
 # ---- Recording (RoomCompositeEgress) — dict-driven request models ----
-from pydantic import BaseModel
-
-
-class RecordingStartRequest(BaseModel):
-    room_name: str
-    layout: str = "grid"
-
-
-class RecordingStopRequest(BaseModel):
-    egress_id: str
-    room_name: str | None = None
-
-
-class RecordingLayoutUpdateRequest(BaseModel):
-    egress_id: str
-    layout: str = "grid"
-
-
-def _lk_creds() -> tuple[str, str, str]:
-    return (
-        settings.livekit_url or os.getenv("LIVEKIT_URL", ""),
-        settings.livekit_api_key or os.getenv("LIVEKIT_API_KEY", ""),
-        settings.livekit_api_secret or os.getenv("LIVEKIT_API_SECRET", ""),
-    )
-
-
-async def _lkapi():
-    """Create a LiveKitAPI instance (new SDK >=1.2 replaces EgressClient)."""
-    try:
-        pass
-    except ImportError:
-        raise HTTPException(status_code=500, detail="livekit-api not installed")
-    url, key, secret = _lk_creds()
-    if not url or not key or not secret:
-        raise HTTPException(status_code=500, detail="LiveKit not configured")
-    return lk_api, lk_api.LiveKitAPI(url=url, api_key=key, api_secret=secret)
-
-
-def _gcp_credentials_json() -> str | None:
-    """Return the service-account JSON (string) used for egress GCS uploads, or
-    None if no credentials file is configured. Same file the storage layer uses."""
-    path = settings.google_application_credentials or os.getenv(
-        "GOOGLE_APPLICATION_CREDENTIALS", ""
-    )
-    if not path:
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            content = f.read().strip()
-        if not content.startswith("{"):
-            return None
-        return content
-    except Exception:
-        return None
+import contextlib
 
 
 @router.post("/recording/start")
@@ -167,7 +121,7 @@ async def start_recording(
         filepath=f"recordings/{room}-{stamp}.mp4",
     )
     if gcp_creds:
-        try:
+        with contextlib.suppress(Exception):
             file_output = lk_api.EncodedFileOutput(
                 filepath=f"recordings/{room}-{stamp}.mp4",
                 gcp=lk_api.GCPUpload(
@@ -175,8 +129,6 @@ async def start_recording(
                     bucket=settings.gcp_bucket_files or "markom-workplace",
                 ),
             )
-        except Exception:
-            pass
     req = lk_api.RoomCompositeEgressRequest(
         room_name=room,
         layout=payload.layout or "grid",
@@ -191,8 +143,6 @@ async def start_recording(
         await lkapi.aclose()
     # Mark matching scheduled meeting row so dashboard can show it later
     try:
-
-
         # Check if meeting exists
         mt = (
             (await db.execute(sa_select(Meeting).where(Meeting.meeting_link == room)))
@@ -229,10 +179,8 @@ async def start_recording(
             await db.commit()
     except Exception:
         await db.rollback()
-    try:
+    with contextlib.suppress(Exception):
         await event_bus.broadcast("meetings", "update", "")
-    except Exception:
-        pass
     return {"egress_id": info.egress_id, "room": room}
 
 
@@ -246,19 +194,21 @@ async def stop_recording(
     egress_id = payload.egress_id
     try:
         if not egress_id and payload.room_name:
-            res = await lkapi.egress.list_egress(lk_api.ListEgressRequest(room_name=payload.room_name, active=True))
+            res = await lkapi.egress.list_egress(
+                lk_api.ListEgressRequest(room_name=payload.room_name, active=True)
+            )
             if res.items:
                 egress_id = res.items[0].egress_id
-        
+
         if not egress_id:
             raise HTTPException(status_code=404, detail="No active recording found for this room")
-            
+
         info = await lkapi.egress.stop_egress(lk_api.StopEgressRequest(egress_id=egress_id))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Stop failed: {e}")
     finally:
         await lkapi.aclose()
-    
+
     files = getattr(info, "file_results", []) or []
     url = ""
     stored_path = ""
@@ -277,17 +227,13 @@ async def stop_recording(
                     stored_path = res["path"]
                 except Exception:
                     url = src  # fall back
-    
+
     # Persist final recording url on any meeting row pointing at this egress
     try:
-
-
         mt = (
             (
                 await db.execute(
-                    sa_select(Meeting).where(
-                        Meeting.recording_url.like(f"%egress:{egress_id}%")
-                    )
+                    sa_select(Meeting).where(Meeting.recording_url.like(f"%egress:{egress_id}%"))
                 )
             )
             .scalars()
@@ -295,9 +241,7 @@ async def stop_recording(
         )
         if mt and mt.recording_url:
             urls = str(mt.recording_url).split(",")
-            new_urls = [
-                url if u.strip() == f"egress:{egress_id}" else u.strip() for u in urls
-            ]
+            new_urls = [url if u.strip() == f"egress:{egress_id}" else u.strip() for u in urls]
             await db.execute(
                 sa_update(Meeting)
                 .where(Meeting.id == mt.id)
@@ -312,8 +256,6 @@ async def stop_recording(
     # This lets recordings be opened from Meetings → History → Recordings *and* from Files (videos).
     if stored_path and stored_path.startswith("recordings/"):
         try:
-
-
             exists = (
                 (
                     await db.execute(
@@ -335,10 +277,8 @@ async def stop_recording(
                     )
                 )
                 await db.commit()
-                try:
+                with contextlib.suppress(Exception):
                     await event_bus.broadcast("workplace_files", "insert", stored_path)
-                except Exception:
-                    pass
         except Exception:
             await db.rollback()
     try:
@@ -384,50 +324,6 @@ import re as _re
 from fastapi import Request
 
 KNOCK_TTL_SEC = 300  # pending knock expires after 5 minutes
-_guest_rate: dict[str, list[float]] = {}
-
-
-def _rate_ok(ip: str, limit: int = 10, window: int = 60) -> bool:
-
-    now = _t.time()
-    hits = [t for t in _guest_rate.get(ip, []) if now - t < window]
-    if len(hits) >= limit:
-        _guest_rate[ip] = hits
-        return False
-    hits.append(now)
-    _guest_rate[ip] = hits
-    return True
-
-
-def _mint_token(room: str, identity: str, name: str) -> str:
-    """Issue a participant JWT — shared by member + guest flows."""
-    try:
-        pass
-    except ImportError:
-        raise HTTPException(status_code=500, detail="livekit-api not installed")
-    _, key, secret = _lk_creds()
-    if not key or not secret:
-        raise HTTPException(status_code=500, detail="LiveKit not configured")
-    return (
-        lk_api.AccessToken(key, secret)
-        .with_identity(identity)
-        .with_name(name)
-        .with_grants(
-            lk_api.VideoGrants(
-                room_join=True,
-                room=room,
-                can_publish=True,
-                can_subscribe=True,
-                can_publish_data=True,
-            )
-        )
-        .to_jwt()
-    )
-
-
-class GuestKnockRequest(BaseModel):
-    room: str
-    name: str = ""
 
 
 @router.post("/guest/knock", status_code=201)
@@ -447,8 +343,6 @@ async def guest_knock(
 
     # Try to notify meeting host if meeting exists in DB
     try:
-
-
         room_variants = {
             room,
             room.replace(":", "-"),
@@ -484,7 +378,6 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
     if not _re.fullmatch(r"[a-zA-Z0-9:_-]{1,120}", room):
         raise HTTPException(status_code=400, detail="Invalid room")
 
-
     clean_room = room.strip()
     colon_room = clean_room.replace("-", ":")
     hyphen_room = clean_room.replace(":", "-")
@@ -509,7 +402,6 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
         return {"room": room, "title": "", "host": "", "status": "open"}
     host_name = ""
     try:
-
         p = (
             (await db.execute(sa_select(Profile).where(Profile.user_id == mt.created_by)))
             .scalars()
@@ -523,7 +415,6 @@ async def guest_room_preflight(room: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/guest/knock/{knock_id}")
 async def guest_knock_status(knock_id: str, db: AsyncSession = Depends(get_db)):
-
 
     k = (
         (await db.execute(sa_select(MeetingKnock).where(MeetingKnock.id == knock_id)))
