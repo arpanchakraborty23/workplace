@@ -1,5 +1,44 @@
 # Performance Analytics — Full Plan
 
+> Implementation status (2026-09-29): Phase 0 (criteria foundation), Phase 1
+> (backend KPIs + contract alignment), Phase 2 (frontend), and Phase 3
+> (live verification + calibration) are implemented. Visual screenshot pass
+> was not possible in this environment (no browser tooling); substitute
+> verification was production build + live-API contract checks (see §8).
+
+---
+
+## 8. Phase 3 — live verification & calibration (2026-09-29)
+
+### Live verification (backend :8000 + Neon Postgres, frontend :8080)
+
+- `alembic upgrade head` applied: `channel_reads` (also fixes the old
+  `chat/overview` 500), `score_weights_json` / `tier_cutoffs_json` /
+  `kpi_targets_json` on `company_settings`, KPI indexes.
+- `GET /health` → `{"ok": true}`.
+- `GET /team-summary` (yearly/monthly/weekly) → 200, 25 employees, all
+  Phase-1 keys present (`company`, `criteria`, `deltas`, contribution,
+  impact, cycle, rework, collaboration, consistency).
+- `GET /employee/{id}` → 200; timeline uses `label`/`period_key`/
+  `tasks_created`; observations object; grouped worksheet highlights;
+  `work_minutes` in attendance.
+- `PUT /criteria`: admin 200 (weights round-trip, then reverted to
+  40/20/25/15 defaults), employee 403, bad-sum 422.
+- Frontend `vite build` passes; dev server serves on 8080.
+
+### Calibration finding — empty-data score inflation (known limitation)
+
+With the current thin demo data (4 tasks, 17 attendance rows, mostly test
+accounts), the distribution is degenerate: 21 × "Exceeds Expectations"
+(all exactly **85.0**), 3 × Meets, 1 × Needs Improvement, 0 × Outstanding.
+Root cause: zero-activity employees default to 100% completion/on-time/
+punctuality with 0 hours → 40+20+25+0 = 85. Decision: **defaults retained**
+(90/75/60); the formula is sound on real data. Actions for HR on
+production data: re-run the tier histogram; expect < ~20% Outstanding —
+retune cutoffs in Settings → Performance Criteria if not. Follow-up
+proposal (not implemented): an "insufficient data" state that leaves
+zero-activity employees unscored instead of defaulting them to 85.
+
 ## 0. Goal
 
 - Remove dummy/fallback data: when the backend is live, the Performance page

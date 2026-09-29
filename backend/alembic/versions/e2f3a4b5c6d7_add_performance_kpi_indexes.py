@@ -17,9 +17,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.create_index(
-        op.f("ix_task_comments_user_id"), "task_comments", ["user_id"], unique=False
-    )
+    op.create_index(op.f("ix_task_comments_user_id"), "task_comments", ["user_id"], unique=False)
     op.create_index(
         op.f("ix_daily_logs_user_id_log_date"),
         "daily_logs",

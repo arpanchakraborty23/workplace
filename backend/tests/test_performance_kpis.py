@@ -18,7 +18,12 @@ def test_weekly_range_w1():
     start, end, subs = _date_range_for_period("weekly", 2026, "9", 1)
     assert (start, end) == ("2026-09-01", "2026-09-07")
     assert len(subs) == 7
-    assert subs[0] == {"key": "2026-09-01", "label": "Tue 1", "start": "2026-09-01", "end": "2026-09-01"}
+    assert subs[0] == {
+        "key": "2026-09-01",
+        "label": "Tue 1",
+        "start": "2026-09-01",
+        "end": "2026-09-01",
+    }
 
 
 def test_weekly_range_w5_clamped_to_month_end():

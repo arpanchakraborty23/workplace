@@ -23,15 +23,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "company_settings", sa.Column("score_weights_json", sa.Text(), nullable=True)
-    )
-    op.add_column(
-        "company_settings", sa.Column("tier_cutoffs_json", sa.Text(), nullable=True)
-    )
-    op.add_column(
-        "company_settings", sa.Column("kpi_targets_json", sa.Text(), nullable=True)
-    )
+    op.add_column("company_settings", sa.Column("score_weights_json", sa.Text(), nullable=True))
+    op.add_column("company_settings", sa.Column("tier_cutoffs_json", sa.Text(), nullable=True))
+    op.add_column("company_settings", sa.Column("kpi_targets_json", sa.Text(), nullable=True))
 
 
 def downgrade() -> None:

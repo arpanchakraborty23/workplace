@@ -62,15 +62,9 @@ def load_criteria(cs: Any | None) -> dict[str, Any]:
     Unknown keys are ignored; missing/invalid blobs fall back to defaults
     per-field so a partially saved row never breaks scoring.
     """
-    weights = _parse_json_blob(
-        getattr(cs, "score_weights_json", None), DEFAULT_SCORE_WEIGHTS
-    )
-    cutoffs = _parse_json_blob(
-        getattr(cs, "tier_cutoffs_json", None), DEFAULT_TIER_CUTOFFS
-    )
-    targets = _parse_json_blob(
-        getattr(cs, "kpi_targets_json", None), DEFAULT_KPI_TARGETS
-    )
+    weights = _parse_json_blob(getattr(cs, "score_weights_json", None), DEFAULT_SCORE_WEIGHTS)
+    cutoffs = _parse_json_blob(getattr(cs, "tier_cutoffs_json", None), DEFAULT_TIER_CUTOFFS)
+    targets = _parse_json_blob(getattr(cs, "kpi_targets_json", None), DEFAULT_KPI_TARGETS)
     # Coerce numerics; fall back per-key on bad values.
     for k, dflt in DEFAULT_SCORE_WEIGHTS.items():
         weights[k] = _as_float(weights.get(k), dflt)
@@ -137,9 +131,7 @@ def validate_criteria(
         if v < 0 or v > 100:
             errors.append(f"Tier cutoff '{key}' must be between 0 and 100")
         vals[key] = v
-    if len(vals) == 3 and not (
-        vals["outstanding"] > vals["exceeds"] > vals["meets"]
-    ):
+    if len(vals) == 3 and not (vals["outstanding"] > vals["exceeds"] > vals["meets"]):
         errors.append("Tier cutoffs must be strictly descending: outstanding > exceeds > meets")
 
     for key in ("urgent_multiplier", "high_multiplier"):

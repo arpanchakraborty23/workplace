@@ -253,12 +253,20 @@ def _cycle_days(created_at, completed_at_str: str | None, updated_at) -> float |
     try:
         if created_at is None:
             return None
-        start = created_at.strftime("%Y-%m-%d") if hasattr(created_at, "strftime") else str(created_at)[:10]
+        start = (
+            created_at.strftime("%Y-%m-%d")
+            if hasattr(created_at, "strftime")
+            else str(created_at)[:10]
+        )
         done_raw = (completed_at_str or "").strip()
         if done_raw:
             end = done_raw[:10]
         elif updated_at is not None:
-            end = updated_at.strftime("%Y-%m-%d") if hasattr(updated_at, "strftime") else str(updated_at)[:10]
+            end = (
+                updated_at.strftime("%Y-%m-%d")
+                if hasattr(updated_at, "strftime")
+                else str(updated_at)[:10]
+            )
         else:
             return None
         delta = datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")
@@ -285,13 +293,9 @@ def _rates_from_buckets(
     completion_rate = round((completed / assigned * 100), 1) if assigned > 0 else 100.0
     on_time_rate = round((on_time / completed * 100), 1) if completed > 0 else 100.0
     att_rate = min(100.0, round((present / working_days * 100), 1))
-    punctuality_rate = (
-        round(((present - late) / present * 100), 1) if present > 0 else 100.0
-    )
+    punctuality_rate = round(((present - late) / present * 100), 1) if present > 0 else 100.0
     target_hours = round(working_days * req_hours, 1)
-    hours_fulfillment = (
-        round((logged_hours / target_hours * 100), 1) if target_hours > 0 else 100.0
-    )
+    hours_fulfillment = round((logged_hours / target_hours * 100), 1) if target_hours > 0 else 100.0
     return {
         "assigned": float(assigned),
         "completed": float(completed),
@@ -308,9 +312,7 @@ def _rates_from_buckets(
     }
 
 
-def _impact_for_tasks(
-    completed_priorities: list[str], targets: dict
-) -> tuple[int, float]:
+def _impact_for_tasks(completed_priorities: list[str], targets: dict) -> tuple[int, float]:
     """High-impact delivery from completed-task priorities.
 
     Returns (high_impact_count, impact_score) using the admin's
@@ -380,9 +382,13 @@ def _build_observations(
     elif tier == "Exceeds Expectations":
         recommendation = "Strong performance. Focus on consistency to reach the Outstanding band."
     elif tier == "Meets Expectations":
-        recommendation = "Solid baseline. Target one growth area above to move into Exceeds Expectations."
+        recommendation = (
+            "Solid baseline. Target one growth area above to move into Exceeds Expectations."
+        )
     else:
-        recommendation = "Prioritize the growth areas above with manager support; review progress next period."
+        recommendation = (
+            "Prioritize the growth areas above with manager support; review progress next period."
+        )
     return {"strengths": strengths, "growth_areas": growth, "recommendation": recommendation}
 
 

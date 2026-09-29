@@ -98,12 +98,12 @@ async def update_performance_criteria(
     weights = payload.get("weights") or {}
     cutoffs = payload.get("cutoffs") or {}
     targets = payload.get("targets") or {}
-    if not isinstance(weights, dict) or not isinstance(cutoffs, dict) or not isinstance(
-        targets, dict
+    if (
+        not isinstance(weights, dict)
+        or not isinstance(cutoffs, dict)
+        or not isinstance(targets, dict)
     ):
-        raise HTTPException(
-            status_code=422, detail="weights, cutoffs and targets must be objects"
-        )
+        raise HTTPException(status_code=422, detail="weights, cutoffs and targets must be objects")
     errors = validate_criteria(weights, cutoffs, targets)
     if errors:
         raise HTTPException(status_code=422, detail="; ".join(errors))
@@ -357,15 +357,15 @@ async def team_performance_summary(
             {
                 "is_done": is_done,
                 "is_on_time": bool(
-                    is_done
-                    and (not due or due >= (uat.strftime("%Y-%m-%d") if uat else today_str))
+                    is_done and (not due or due >= (uat.strftime("%Y-%m-%d") if uat else today_str))
                 ),
             }
         )
     prev_att_rows = (
         await db.execute(
-            select(Attendance.user_id, Attendance.status, Attendance.check_in, Attendance.work_mode)
-            .where(Attendance.work_date >= prev_start, Attendance.work_date <= prev_end)
+            select(
+                Attendance.user_id, Attendance.status, Attendance.check_in, Attendance.work_mode
+            ).where(Attendance.work_date >= prev_start, Attendance.work_date <= prev_end)
         )
     ).all()
     prev_user_att: dict[str, list[dict]] = {}
@@ -385,9 +385,7 @@ async def team_performance_summary(
             .group_by(DailyLog.user_id)
         )
     ).all()
-    prev_user_hours: dict[str, float] = {
-        r[0]: round(float(r[1]) / 60.0, 1) for r in prev_logs_rows
-    }
+    prev_user_hours: dict[str, float] = {r[0]: round(float(r[1]) / 60.0, 1) for r in prev_logs_rows}
 
     prev_scores: dict[str, tuple[float, float, bool]] = {}
     for uid in {u for u, _ in emp_rows} | set(prev_user_tasks) | set(prev_user_att):
@@ -412,9 +410,7 @@ async def team_performance_summary(
     total_punctuality_rates = 0.0
     all_team_hours = 0.0
 
-    total_completed_all = sum(
-        1 for tasks in user_tasks.values() for t in tasks if t["is_done"]
-    )
+    total_completed_all = sum(1 for tasks in user_tasks.values() for t in tasks if t["is_done"])
     project_done_totals: dict[str, int] = {}
     for tasks in user_tasks.values():
         for t in tasks:
@@ -449,9 +445,7 @@ async def team_performance_summary(
 
         # ── New KPIs ──
         done_tasks = [t for t in tasks if t["is_done"]]
-        hi_count, impact_score = _impact_for_tasks(
-            [t["priority"] for t in done_tasks], targets
-        )
+        hi_count, impact_score = _impact_for_tasks([t["priority"] for t in done_tasks], targets)
         cycles = [t["cycle_days"] for t in done_tasks if t.get("cycle_days") is not None]
         avg_cycle_days = round(sum(cycles) / len(cycles), 1) if cycles else None
         blocked_count = sum(1 for t in tasks if t["status"] == "blocked")
@@ -459,9 +453,7 @@ async def team_performance_summary(
             round((blocked_count / completed_count * 100), 1) if completed_count > 0 else 0.0
         )
         cl = user_checklist.get(uid, {"done": 0, "total": 0})
-        checklist_depth = (
-            round((cl["done"] / cl["total"] * 100), 1) if cl["total"] > 0 else None
-        )
+        checklist_depth = round((cl["done"] / cl["total"] * 100), 1) if cl["total"] > 0 else None
         collab_comments = user_comments.get(uid, 0)
         collab_files = user_files.get(uid, 0)
         collab_meetings = user_meetings.get(uid, 0)
@@ -476,9 +468,7 @@ async def team_performance_summary(
 
         prev_score, prev_completion, prev_active = prev_scores.get(uid, (0.0, 0.0, False))
         delta_score = round(score - prev_score, 1) if prev_active else None
-        delta_completion = (
-            round(completion_rate - prev_completion, 1) if prev_active else None
-        )
+        delta_completion = round(completion_rate - prev_completion, 1) if prev_active else None
 
         total_scores += score
         total_completion_rates += completion_rate
@@ -541,9 +531,7 @@ async def team_performance_summary(
             if t["is_done"] and t["bucket_date"] and sp["start"] <= t["bucket_date"] <= sp["end"]
         )
         throughput_points.append({"label": sp["label"], "completed": sp_completed})
-    org_on_time_total = sum(
-        1 for tasks in user_tasks.values() for t in tasks if t["is_on_time"]
-    )
+    org_on_time_total = sum(1 for tasks in user_tasks.values() for t in tasks if t["is_on_time"])
     org_on_time = (
         round(org_on_time_total / total_completed_all * 100, 1)
         if total_completed_all > 0
@@ -573,9 +561,7 @@ async def team_performance_summary(
     team_avg_score = round(total_scores / emp_count, 1)
     team_avg_completion = round(total_completion_rates / emp_count, 1)
     prev_avg_score = (
-        round(sum(prev_active_scores) / len(prev_active_scores), 1)
-        if prev_active_scores
-        else None
+        round(sum(prev_active_scores) / len(prev_active_scores), 1) if prev_active_scores else None
     )
     prev_avg_completion = (
         round(sum(prev_active_completions) / len(prev_active_completions), 1)
@@ -705,7 +691,13 @@ async def employee_performance_detail(
         pid = t.project_id or "internal"
         ps = proj_stats.setdefault(
             pid,
-            {"project_id": None if pid == "internal" else pid, "project_name": p_name or "Internal", "completed": 0, "total": 0, "high_impact": 0},
+            {
+                "project_id": None if pid == "internal" else pid,
+                "project_name": p_name or "Internal",
+                "completed": 0,
+                "total": 0,
+                "high_impact": 0,
+            },
         )
         ps["total"] += 1
 
@@ -929,7 +921,9 @@ async def employee_performance_detail(
         .where(Task.status == "done", _emp_task_range())
         .group_by(Task.project_id)
     )
-    proj_done_totals: dict[str, int] = {r[0] or "internal": int(r[1] or 0) for r in proj_totals_res.all()}
+    proj_done_totals: dict[str, int] = {
+        r[0] or "internal": int(r[1] or 0) for r in proj_totals_res.all()
+    }
 
     # Member roles for project contributions
     roles_res = await db.execute(
@@ -948,7 +942,9 @@ async def employee_performance_detail(
                 "project_name": ps["project_name"],
                 "completed": ps["completed"],
                 "total": ps["total"],
-                "share_pct": round((ps["completed"] / total_done * 100), 1) if total_done > 0 else 0.0,
+                "share_pct": round((ps["completed"] / total_done * 100), 1)
+                if total_done > 0
+                else 0.0,
                 "high_impact": ps["high_impact"],
                 "role_in_project": role_map.get(pid, "Member") if pid != "internal" else "Member",
             }
@@ -1005,9 +1001,7 @@ async def employee_performance_detail(
     worksheet_consistency = round(min(100.0, len(log_dates) / working_days * 100), 1)
     org_total_completed = sum(proj_done_totals.values())
     contribution_share = (
-        round((completed_tasks / org_total_completed * 100), 1)
-        if org_total_completed > 0
-        else 0.0
+        round((completed_tasks / org_total_completed * 100), 1) if org_total_completed > 0 else 0.0
     )
     pr_order = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
     major_work_sorted = sorted(
@@ -1053,7 +1047,8 @@ async def employee_performance_detail(
         {
             "is_done": st == "done",
             "is_on_time": bool(
-                st == "done" and (not due or due >= (uat.strftime("%Y-%m-%d") if uat else today_str))
+                st == "done"
+                and (not due or due >= (uat.strftime("%Y-%m-%d") if uat else today_str))
             ),
         }
         for st, due, uat in prev_task_rows
@@ -1089,7 +1084,9 @@ async def employee_performance_detail(
     prev_active = bool(prev_buckets or prev_att or prev_hours > 0)
     deltas: dict[str, float | None]
     if prev_active:
-        prev_rates = _rates_from_buckets(prev_buckets, prev_att, prev_hours, prev_working, req_hours)
+        prev_rates = _rates_from_buckets(
+            prev_buckets, prev_att, prev_hours, prev_working, req_hours
+        )
         prev_score, _ = _calc_score(
             prev_rates["completion_rate"],
             prev_rates["on_time_rate"],
