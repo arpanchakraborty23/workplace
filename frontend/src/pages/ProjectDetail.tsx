@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, apiSignedUrl, apiUploadTaskFile, openSignedFile, buildQuery } from "@/lib/api";
+import { format, parseISO, isValid } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDirectory, TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPE_LABELS, TASK_TYPES, PRIORITIES } from "@/hooks/use-workplace";
 import { useTasksBundle } from "@/hooks/use-tasks-bundle";
@@ -22,7 +23,7 @@ import { TaskDetailPane, type TaskDetailCallbacks } from "@/components/tasks/Tas
 import { ViewSwitcher, type TaskView } from "@/components/tasks/ViewSwitcher";
 import { AvatarStack } from "@/components/tasks/primitives";
 import type { Task, TaskCallbacks } from "@/components/tasks/types";
-import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye, FileText, Trash2, Pencil } from "lucide-react";
+import { Loader2, UserPlus, X, Download, Upload, Plus, Bug, CheckCircle2, AlertTriangle, Clock, ArrowRight, Eye, FileText, Trash2, Pencil, NotebookPen } from "lucide-react";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
 import { FilePreview } from "@/components/FilePreview";
@@ -181,6 +182,58 @@ export default function ProjectDetail() {
   });
 
   const loading = projectLoading;
+
+  // -- Worksheet (daily_logs scoped to this project) -------------------------
+  const { data: projectLogs = [], refetch: refetchLogs } = useQuery<Tables<"daily_logs">[]>({
+    queryKey: ["daily_logs", "project", id],
+    queryFn: () => apiList<Tables<"daily_logs">>("daily_logs", buildQuery({ eq__project_id: id, order: "log_date.desc" })) as Promise<Tables<"daily_logs">[]>,
+    enabled: !!id,
+  });
+
+  const { data: projectLogEntries = [] } = useQuery<Tables<"log_entries">[]>({
+    queryKey: ["log_entries", "project", id],
+    queryFn: async () => {
+      if (!id || projectLogs.length === 0) return [];
+      return apiList<Tables<"log_entries">>("log_entries") as Promise<Tables<"log_entries">[]>;
+    },
+    enabled: !!id && projectLogs.length > 0,
+  });
+
+  // Filter logs by scope: managers see all, employees see own
+  const visibleLogs = useMemo(() => {
+    if (isManager || isAdmin) return projectLogs;
+    return projectLogs.filter((l) => l.user_id === user?.id);
+  }, [projectLogs, isManager, isAdmin, user]);
+
+  const entriesByLog = useMemo(() => {
+    const map: Record<string, Tables<"log_entries">[]> = {};
+    projectLogEntries.forEach((e) => {
+      const logId = (e as any).log_id;
+      if (logId) (map[logId] = map[logId] || []).push(e);
+    });
+    return map;
+  }, [projectLogEntries]);
+
+  // Per-member time summary for worksheet tab
+  const memberTimeMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    visibleLogs.forEach((l) => {
+      const logEntries = entriesByLog[l.id] || [];
+      const mins = logEntries.reduce((s, e) => {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(e.time || "");
+        return s + (m ? Number(m[1]) * 60 + Number(m[2]) : 0);
+      }, 0);
+      map[l.user_id] = (map[l.user_id] || 0) + mins;
+    }, 0);
+    return map;
+  }, [visibleLogs, entriesByLog]);
+
+  function fmtMins(total: number) {
+    if (total <= 0) return "0m";
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return h > 0 ? `${h}h${m > 0 ? ` ${m}m` : ""}` : `${m}m`;
+  }
 
   const isMember = !!user && members.some((m) => m.user_id === user.id);
   const canManageTasks = isManager || isMember;
@@ -572,6 +625,11 @@ export default function ProjectDetail() {
           <TabsTrigger value="tasks" className="text-[12px]">
             Tasks
             {tasks.length > 0 && <span className="ml-1.5 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">{tasks.length}</span>}
+          </TabsTrigger>
+          <TabsTrigger value="worksheet" className="text-[12px]">
+            <NotebookPen className="h-3 w-3 mr-1" />
+            Worksheet
+            {visibleLogs.length > 0 && <span className="ml-1.5 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">{visibleLogs.length}</span>}
           </TabsTrigger>
           <TabsTrigger value="meetings" className="text-[12px]">Meetings</TabsTrigger>
           <TabsTrigger value="docs" className="text-[12px]">
@@ -980,6 +1038,98 @@ export default function ProjectDetail() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </TabsContent>
+
+        {/* ========================= WORKSHEET ========================= */}
+        <TabsContent value="worksheet" className="mt-4 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+              {isManager || isAdmin ? "Team Work Logs" : "My Work Logs"}
+            </h3>
+            <button
+              type="button"
+              onClick={() => window.open(`/logs`, "_self")}
+              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted"
+            >
+              <NotebookPen className="h-3 w-3" /> Open Worksheet
+            </button>
+          </div>
+
+          {/* Per-member time summary — only for managers */}
+          {(isManager || isAdmin) && Object.keys(memberTimeMap).length > 0 && (
+            <div className="rounded-lg border border-border bg-card px-4 py-3">
+              <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide mb-2">Time by Member</div>
+              <div className="flex flex-wrap gap-3">
+                {Object.entries(memberTimeMap).map(([uid, mins]) => (
+                  <div key={uid} className="flex items-center gap-2">
+                    <span className="text-[12px] font-medium">{nameOf(uid)}</span>
+                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary font-semibold">{fmtMins(mins)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {visibleLogs.length === 0 ? (
+            <div className="rounded border border-dashed border-border p-6 text-center text-[12px] text-muted-foreground">
+              No worksheet entries for this project yet.
+              <br />
+              <button type="button" className="mt-2 text-primary hover:underline text-[11px]" onClick={() => window.open(`/logs`, "_self")}>
+                Log work from Worksheet →
+              </button>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-md border border-border">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b border-border bg-muted/40">
+                    {(isManager || isAdmin) && <th className="px-3 py-2 text-left font-medium text-muted-foreground">Member</th>}
+                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">Date</th>
+                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">Entries</th>
+                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">Worked On</th>
+                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">Blockers</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {visibleLogs.map((l) => (
+                    <tr key={l.id} className="hover:bg-muted/30 transition-colors">
+                      {(isManager || isAdmin) && (
+                        <td className="px-3 py-2 whitespace-nowrap font-medium">{nameOf(l.user_id)}</td>
+                      )}
+                      <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
+                        {isValid(parseISO(l.log_date)) ? format(parseISO(l.log_date), "MMM d, yyyy") : l.log_date}
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex flex-wrap gap-1">
+                          {(entriesByLog[l.id] || []).map((e) => (
+                            <span key={e.id} className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{e.time}</span>
+                          ))}
+                          {(entriesByLog[l.id] || []).length === 0 && <span className="text-muted-foreground">—</span>}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 max-w-[240px]">
+                        <div className="space-y-0.5">
+                          {(entriesByLog[l.id] || []).map((e) => (
+                            <div key={e.id} className="truncate text-[11px]">{e.description}</div>
+                          ))}
+                          {(entriesByLog[l.id] || []).length === 0 && l.worked_on && (
+                            <div className="truncate text-[11px] text-muted-foreground">{l.worked_on}</div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 max-w-[160px]">
+                        {l.blockers ? (
+                          <span className="text-destructive truncate block">{l.blockers}</span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </TabsContent>

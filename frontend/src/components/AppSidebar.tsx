@@ -48,8 +48,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { icon: Home, label: "Home", path: "/home", permission: "home" },
       { icon: Sparkles, label: "AI Studio", path: "/ai", permission: "ai_studio" },
-      { icon: CheckSquare, label: "My Tasks", path: "/tasks", permission: "tasks" },
-      { icon: NotebookPen, label: "Worksheet", path: "/logs", permission: "worksheet" },
+      { icon: CheckSquare, label: "My Work", path: "/work", permission: "tasks" },
       { icon: CalendarRange, label: "Calendar", path: "/calendar", permission: "calendar" },
     ],
   },

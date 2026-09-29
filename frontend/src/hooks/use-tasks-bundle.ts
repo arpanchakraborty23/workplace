@@ -1,4 +1,4 @@
-﻿import { useCallback, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDirectory } from "@/hooks/use-workplace";
 import type { Tables } from "@/lib/db-types";
@@ -89,6 +89,26 @@ export function useTasksBundle(projectId?: string | null) {
       filesByTask,
       projectName: (id?: string | null) => projects.find((p) => p.id === id)?.name || "No project",
       nameOf,
+      // Derived from task row fields — avoids separate API calls
+      taskAssignees: (taskId: string) => {
+        const task = tasks.find((t) => t.id === taskId);
+        if (!task) return [];
+        const names: string[] = [];
+        if (Array.isArray(task.assignees) && task.assignees.length > 0) {
+          task.assignees.forEach((a: any) => names.push(nameOf(a.user_id ?? a)));
+        } else if (task.assigned_to) {
+          names.push(nameOf(task.assigned_to));
+        }
+        return names;
+      },
+      taskUpdates: (taskId: string) => {
+        const task = tasks.find((t) => t.id === taskId);
+        return (task?.updates as any[]) ?? [];
+      },
+      taskCodeSnippets: (taskId: string) => {
+        const task = tasks.find((t) => t.id === taskId);
+        return (task?.code_snippets as any[]) ?? [];
+      },
     } as unknown as TaskBundle;
   }, [tasks, checklist, comments, files, projects, nameOf]);
 

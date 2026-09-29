@@ -508,6 +508,7 @@ export type Database = {
           duration: string | null
           duration_minutes: number | null
           created_at: string
+          task_id: string | null
         }
         Insert: {
           id?: string
@@ -517,6 +518,7 @@ export type Database = {
           duration?: string | null
           duration_minutes?: number | null
           created_at?: string
+          task_id?: string | null
         }
         Update: {
           id?: string
@@ -526,6 +528,7 @@ export type Database = {
           duration?: string | null
           duration_minutes?: number | null
           created_at?: string
+          task_id?: string | null
         }
         Relationships: [
           {
