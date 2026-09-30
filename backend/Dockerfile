@@ -60,9 +60,11 @@ WORKDIR /app
 
 # Runtime libraries only
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         libpq5 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip install --upgrade setuptools msgpack || true
 
 # Create non-root user
 RUN useradd \
