@@ -1,6 +1,5 @@
 from app.models.audit import AuditLog
 from app.models.device import DeviceSession
-from app.models.presence import UserPresence
 from app.models.hr import (
     Attendance,
     CompanyHoliday,
@@ -11,6 +10,7 @@ from app.models.hr import (
     Notification,
     NotificationPreference,
 )
+from app.models.presence import UserPresence
 from app.models.project import Client, Project, ProjectMember
 from app.models.task import (
     Task,

@@ -15,7 +15,10 @@ export function getDeviceId(): string {
   try {
     let id = localStorage.getItem(DEVICE_KEY);
     if (!id) {
-      id = (crypto as any)?.randomUUID?.() || `dev-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      id =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `dev-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       localStorage.setItem(DEVICE_KEY, id);
     }
     return id;
@@ -55,7 +58,8 @@ export function getDeviceName(): string {
 
 export function getPlatform(): string {
   try {
-    return (navigator as any)?.userAgentData?.platform || navigator.platform || "web";
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    return nav.userAgentData?.platform || navigator.platform || "web";
   } catch {
     return "web";
   }

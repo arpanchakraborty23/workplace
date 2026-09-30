@@ -100,7 +100,7 @@ function SecurityDevicesTab() {
   const [savingConsent, setSavingConsent] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
-  const [logs, setLogs] = useState<any[]>([]);
+  const [logs, setLogs] = useState<Tables<"audit_logs">[]>([]);
   const myDeviceId = getDeviceId();
 
   const reloadDevices = async () => {
@@ -128,7 +128,7 @@ function SecurityDevicesTab() {
         setDevLoading(false);
       }
       try {
-        if (user) setLogs(await apiGet<any[]>(`/api/audit-logs?limit=10&user_id=${user.id}`));
+        if (user) setLogs(await apiGet<Tables<"audit_logs">[]>(`/api/audit-logs?limit=10&user_id=${user.id}`));
       } catch {
         setLogs([]);
       }
@@ -149,8 +149,8 @@ function SecurityDevicesTab() {
       });
       if (enabled) await handleShare();
       else await reloadDevices();
-    } catch (e: any) {
-      toast({ title: "Error", description: e?.message || "Failed to save", variant: "destructive" });
+    } catch (e) {
+      toast({ title: "Error", description: e instanceof Error ? e.message : "Failed to save", variant: "destructive" });
     }
     setSavingConsent(false);
   };
@@ -161,8 +161,8 @@ function SecurityDevicesTab() {
       await shareMyLocation();
       toast({ title: "Location shared", description: "Your current location is now on this device." });
       await reloadDevices();
-    } catch (e: any) {
-      toast({ title: "Couldn't get location", description: e?.message || "Browser refused location access.", variant: "destructive" });
+    } catch (e) {
+      toast({ title: "Couldn't get location", description: e instanceof Error ? e.message : "Browser refused location access.", variant: "destructive" });
     }
     setSharing(false);
   };
@@ -173,8 +173,8 @@ function SecurityDevicesTab() {
       await revokeDevice(deviceId);
       toast({ title: "Device signed out" });
       await reloadDevices();
-    } catch (e: any) {
-      toast({ title: "Error", description: e?.message || "Revoke failed", variant: "destructive" });
+    } catch (e) {
+      toast({ title: "Error", description: e instanceof Error ? e.message : "Revoke failed", variant: "destructive" });
     }
     setRevoking(null);
   };

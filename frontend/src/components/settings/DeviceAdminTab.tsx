@@ -53,7 +53,6 @@ export function DeviceAdminTab() {
     void load();
     const iv = setInterval(() => void load(), 60000);
     return () => clearInterval(iv);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const filtered = useMemo(() => {
@@ -72,8 +71,8 @@ export function DeviceAdminTab() {
       await revokeDevice(d.device_id);
       toast({ title: "Device signed out", description: d.device_name || d.device_id });
       await load();
-    } catch (e: any) {
-      toast({ title: "Error", description: e?.message || "Revoke failed", variant: "destructive" });
+    } catch (e) {
+      toast({ title: "Error", description: e instanceof Error ? e.message : "Revoke failed", variant: "destructive" });
     }
     setRevoking(null);
   };

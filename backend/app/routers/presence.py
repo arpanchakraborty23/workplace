@@ -95,13 +95,20 @@ async def _effective(
             return "on_leave"
     except Exception:
         pass
-    if row.source == "manual" and row.status == "do_not_disturb":
-        if row.dnd_until is None or _naive(row.dnd_until) > now:
-            return "do_not_disturb"
-    if row.status == "in_meeting" and row.source == "system":
-        # System in-meeting expires after 15 min without a heartbeat refresh.
-        if row.last_active and (now - _naive(row.last_active)) <= OFFLINE_AFTER:
-            return "in_meeting"
+    if (
+        row.source == "manual"
+        and row.status == "do_not_disturb"
+        and (row.dnd_until is None or _naive(row.dnd_until) > now)
+    ):
+        return "do_not_disturb"
+    # System in-meeting expires after 15 min without a heartbeat refresh.
+    if (
+        row.status == "in_meeting"
+        and row.source == "system"
+        and row.last_active
+        and (now - _naive(row.last_active)) <= OFFLINE_AFTER
+    ):
+        return "in_meeting"
     try:
         if await _in_ongoing_meeting(db, user_id):
             return "in_meeting"

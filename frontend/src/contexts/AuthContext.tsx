@@ -270,7 +270,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Appear offline to the team immediately (else heartbeat-fade takes ~15 min).
         try {
           await setMyPresence("offline");
-        } catch {}
+        } catch {
+          /* best-effort — signout proceeds regardless */
+        }
         await fetch(`${API}/api/auth/signout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
       }
     } catch {}
