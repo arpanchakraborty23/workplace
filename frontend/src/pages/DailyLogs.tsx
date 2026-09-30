@@ -1,8 +1,8 @@
-﻿import { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiList, apiCreate, apiUpdate, apiDelete, apiUpload, buildQuery } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { todayISO } from "@/hooks/use-workplace";
+import { todayISO, useDirectory } from "@/hooks/use-workplace";
 import { PageShell, StatCard, KpiStrip, SectionCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -11,10 +11,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { Plus, Pencil, Trash2, Clock, AlertTriangle, NotebookPen, CalendarCheck2 } from "lucide-react";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
+import { Plus, Pencil, Trash2, Clock, AlertTriangle, NotebookPen, CalendarCheck2, Users } from "lucide-react";
 import { format, subDays, parseISO, isValid } from "date-fns";
 import type { Tables } from "@/lib/db-types";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 
 type Log = Tables<"daily_logs">;
 type Entry = Tables<"log_entries">;
@@ -48,10 +51,13 @@ function shortDate(d: string): string {
 }
 
 export default function Worksheet() {
-  const { user } = useAuth();
+  const { user, isManager, isAdmin } = useAuth();
+  const { nameOf } = useDirectory();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [scope, setScope] = useState<"mine" | "team">("mine");
+  const canSeeTeam = isManager || isAdmin;
   const [form, setForm] = useState({
     log_date: todayISO(),
     project_id: "none",
@@ -66,8 +72,13 @@ export default function Worksheet() {
   });
 
   const { data: logs = [] } = useQuery<Log[]>({
-    queryKey: ["daily_logs", user?.id],
-    queryFn: () => apiList<Log>("daily_logs", buildQuery({ eq__user_id: user!.id, order: "log_date.desc", limit: 60 })) as Promise<Log[]>,
+    queryKey: ["daily_logs", scope, user?.id],
+    queryFn: () => {
+      if (scope === "team" && canSeeTeam) {
+        return apiList<Log>("daily_logs", buildQuery({ order: "log_date.desc", limit: 200 })) as Promise<Log[]>;
+      }
+      return apiList<Log>("daily_logs", buildQuery({ eq__user_id: user!.id, order: "log_date.desc", limit: 60 })) as Promise<Log[]>;
+    },
     enabled: !!user,
   });
 
@@ -100,10 +111,30 @@ export default function Worksheet() {
 
   const logsLast7 = useMemo(() => {
     const cutoff = subDays(new Date(), 6);
-    return logs.filter((l) => isValid(parseISO(l.log_date)) && parseISO(l.log_date) >= cutoff).length;
-  }, [logs]);
+    const myLogs = scope === "team" ? logs : logs.filter(l => l.user_id === user?.id);
+    return myLogs.filter((l) => isValid(parseISO(l.log_date)) && parseISO(l.log_date) >= cutoff).length;
+  }, [logs, scope, user]);
 
   const blockersCount = useMemo(() => logs.filter((l) => l.blockers && l.blockers.trim()).length, [logs]);
+
+  // Project time breakdown for last 7 days
+  const projectTimeData = useMemo(() => {
+    const cutoff = subDays(new Date(), 6);
+    const recentLogs = logs.filter((l) => isValid(parseISO(l.log_date)) && parseISO(l.log_date) >= cutoff);
+    const byProject: Record<string, number> = {};
+    recentLogs.forEach((l) => {
+      const key = l.project_id || "general";
+      const mins = (entriesByLog[l.id] || []).reduce((s, e) => s + minutesOf(e.time), 0);
+      byProject[key] = (byProject[key] || 0) + mins;
+    });
+    return Object.entries(byProject)
+      .map(([pid, mins]) => ({
+        name: pid === "general" ? "General" : (projects.find(p => p.id === pid)?.name || "Unknown"),
+        hours: Math.round((mins / 60) * 10) / 10,
+      }))
+      .sort((a, b) => b.hours - a.hours)
+      .slice(0, 6);
+  }, [logs, entriesByLog, projects]);
 
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name || "General";
 
@@ -203,25 +234,56 @@ export default function Worksheet() {
     queryClient.invalidateQueries({ queryKey: ["log_entries"] });
   };
 
+  const chartConfig: ChartConfig = { hours: { label: "Hours", color: "hsl(var(--primary))" } };
+
   return (
     <PageShell
       title="Worksheet"
       actions={
-        <Button size="sm" className="h-7 text-[12px] gap-1.5" onClick={openNew}>
-          <Plus className="h-3.5 w-3.5" /> New Log
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* Scope toggle for managers */}
+          {canSeeTeam && (
+            <div className="inline-flex items-center rounded-[6px] border border-border bg-card p-0.5">
+              {(["mine", "team"] as const).map((s) => (
+                <button key={s} type="button" onClick={() => setScope(s)}
+                  className={cn("rounded-[5px] px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    scope === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
+                  {s === "mine" ? "Mine" : <><Users className="inline h-3 w-3 mr-1" />Team</>}
+                </button>
+              ))}
+            </div>
+          )}
+          <Button size="sm" className="h-7 text-[12px] gap-1.5" onClick={openNew}>
+            <Plus className="h-3.5 w-3.5" /> New Log
+          </Button>
+        </div>
       }
     >
       <KpiStrip
         cells={[
           <StatCard key="today" label="Entries today" value={todayEntries.length} hint={todayEntries.length ? `${todayEntries.length} on ${shortDate(todayISO())}` : "No entries today yet"} icon={NotebookPen} />,
           <StatCard key="time" label="Time logged today" value={fmtMinutes(timeToday)} hint={timeToday ? "Across today's entries" : "Add an entry to log time"} icon={Clock} />,
-          <StatCard key="week" label="Logs Â· last 7 days" value={logsLast7} hint="Worksheet entries this week" icon={CalendarCheck2} />,
+          <StatCard key="week" label={scope === "team" ? "Team logs · last 7d" : "Logs · last 7 days"} value={logsLast7} hint="Worksheet entries this week" icon={scope === "team" ? Users : CalendarCheck2} />,
           <StatCard key="blockers" label="Blockers flagged" value={blockersCount} hint="Across all worksheet entries" tone={blockersCount ? "destructive" : "success"} icon={AlertTriangle} />,
         ]}
       />
 
-      <SectionCard title="My Logs" action={<span className="text-[11px] text-muted-foreground">{logs.length} entry(ies)</span>}>
+      {/* Project time breakdown chart — last 7 days */}
+      {projectTimeData.length > 0 && (
+        <SectionCard title="Time by Project · Last 7 Days">
+          <ChartContainer config={chartConfig} className="h-[120px] w-full">
+            <BarChart data={projectTimeData} layout="vertical" margin={{ left: 4, right: 12, top: 4, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
+              <XAxis type="number" domain={[0, "auto"]} tick={{ fontSize: 10 }} />
+              <YAxis dataKey="name" type="category" width={90} tick={{ fontSize: 10 }} />
+              <ChartTooltip content={<ChartTooltipContent />} />
+              <Bar dataKey="hours" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} maxBarSize={16} />
+            </BarChart>
+          </ChartContainer>
+        </SectionCard>
+      )}
+
+      <SectionCard title={scope === "team" ? "Team Logs" : "My Logs"} action={<span className="text-[11px] text-muted-foreground">{logs.length} entry(ies)</span>}>
         {logs.length === 0 ? (
           <EmptyState text="No worksheet entries yet. Start with 'New Log'." />
         ) : (
@@ -229,6 +291,7 @@ export default function Worksheet() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  {scope === "team" && <TableHead className="text-[11px]">Member</TableHead>}
                   <TableHead className="text-[11px]">Date</TableHead>
                   <TableHead className="text-[11px]">Time(s)</TableHead>
                   <TableHead className="text-[11px]">Project</TableHead>
@@ -240,6 +303,9 @@ export default function Worksheet() {
               <TableBody>
                 {logs.map((l) => (
                   <TableRow key={l.id} className="cursor-pointer" onClick={() => openEdit(l)}>
+                    {scope === "team" && (
+                      <TableCell className="text-[11px] whitespace-nowrap font-medium">{nameOf(l.user_id)}</TableCell>
+                    )}
                     <TableCell className="text-[11px] whitespace-nowrap">{shortDate(l.log_date)}</TableCell>
                     <TableCell className="whitespace-nowrap">
                       <div className="flex flex-wrap gap-1">

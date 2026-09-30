@@ -23,4 +23,6 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     details: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON string
     ip_address: Mapped[str | None] = mapped_column(String, nullable=True)
+    device: Mapped[str | None] = mapped_column(String, nullable=True)
+    location: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_ist, index=True)

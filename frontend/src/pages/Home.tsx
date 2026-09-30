@@ -294,7 +294,7 @@ export default function Home() {
           </Button>
         )}
         <Button asChild size="sm" variant="outline" className="h-9 text-[12px] gap-1.5">
-          <Link to="/tasks"><Plus className="h-3.5 w-3.5" /> Log Task</Link>
+          <Link to="/work?tab=tasks"><Plus className="h-3.5 w-3.5" /> Log Task</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="h-9 text-[12px] gap-1.5">
           <Link to="/leaves?apply=leave"><CalendarDays className="h-3.5 w-3.5" /> Apply Leave</Link>
@@ -361,7 +361,7 @@ export default function Home() {
       <div className="grid gap-4 lg:grid-cols-3">
         <SectionCard
           title={`Open tasks · ${openTasks.length}`}
-          action={<Link to="/tasks" className="text-[11px] text-primary hover:underline">View all</Link>}
+          action={<Link to="/work?tab=tasks" className="text-[11px] text-primary hover:underline">View all</Link>}
         >
           {openTasks.length === 0 ? (
             <EmptyState text="No open tasks. Nice." />
@@ -405,7 +405,7 @@ export default function Home() {
 
         <SectionCard
           title={`Worksheet hours · ${worksheetTotal}h`}
-          action={<Link to="/logs" className="text-[11px] text-primary hover:underline">Open worksheet</Link>}
+          action={<Link to="/work?tab=worksheet" className="text-[11px] text-primary hover:underline">Open worksheet</Link>}
         >
           <ChartContainer config={worksheetChartConfig} className="h-44 w-full">
             <BarChart data={worksheetTrend}>
@@ -483,7 +483,7 @@ export default function Home() {
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
           title="My Tasks"
-          action={<Link to="/tasks" className="text-[11px] text-primary hover:underline">View all</Link>}
+          action={<Link to="/work?tab=tasks" className="text-[11px] text-primary hover:underline">View all</Link>}
         >
           {openTasks.length === 0 ? (
             <EmptyState text="No open tasks. Nice." />
@@ -499,7 +499,7 @@ export default function Home() {
               </TableHeader>
               <TableBody>
                 {openTasks.slice(0, 6).map((t) => (
-                  <TableRow key={t.id} className="cursor-pointer" onClick={() => navigate("/tasks")}>
+                  <TableRow key={t.id} className="cursor-pointer" onClick={() => navigate("/work?tab=tasks")}>
                     <TableCell className="text-[12px]">{t.title}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{TASK_STATUS_LABELS[t.status]}</TableCell>
                     <TableCell className="text-[11px] text-muted-foreground">{t.due_date || "—"}</TableCell>

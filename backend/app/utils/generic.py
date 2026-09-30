@@ -30,6 +30,16 @@ def _audit(
         ip = request.client.host if request.client else None
     except Exception:
         ip = None
+    try:
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            ip = fwd.split(",")[0].strip()[:64]
+    except Exception:
+        pass
+    try:
+        ua = (request.headers.get("user-agent") or "")[:255] or None
+    except Exception:
+        ua = None
     return AuditLog(
         user_id=user.get("user_id", "unknown"),
         user_email=getattr(user.get("profile"), "email", None) if user.get("profile") else None,
@@ -39,6 +49,8 @@ def _audit(
         entity_id=entity_id,
         details=json.dumps(details, default=str) if details else None,
         ip_address=ip,
+        device=ua,
+        location=None,
     )
 
 

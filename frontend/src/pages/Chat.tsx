@@ -23,6 +23,8 @@ import {
   Star, PanelLeftClose, PanelLeft, Clock, Eye, Download, Play, Music,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
+import { getTeamPresence, presenceMeta, type Presence } from "@/lib/presence";
+import { PresenceDot } from "@/components/PresenceDot";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import { ChatInput, type ViewMode } from "@/components/chat/ChatInput";
 import { FilePreview, kindOf, type FileLike } from "@/components/FilePreview";
@@ -285,6 +287,27 @@ export default function Chat() {
 
   const peers = useMemo(() => people.filter((p) => p.user_id !== selfId), [people, selfId]);
 
+  // Live login-status per teammate (heartbeat-driven) so anyone can see at a
+  // glance whether a person is available, busy, in a meeting, on leave, etc.
+  const { data: presenceList = [] } = useQuery<Presence[]>({
+    queryKey: ["presence", "team"],
+    queryFn: async () => {
+      try {
+        return await getTeamPresence();
+      } catch {
+        return [];
+      }
+    },
+    refetchInterval: 60000,
+    refetchOnWindowFocus: true,
+    staleTime: 30000,
+  });
+  const presenceByUser = useMemo(() => {
+    const m: Record<string, Presence> = {};
+    presenceList.forEach((p) => { m[p.user_id] = p; });
+    return m;
+  }, [presenceList]);
+
   // ── Favorites (pinned to top) ──
   const favKey = useMemo(() => `mk_chat_favorites:${selfId || "anon"}`, [selfId]);
   const [favorites, setFavorites] = useState<Set<string>>(() => {
@@ -383,6 +406,11 @@ export default function Chat() {
   const activeKind = activeChannel?.type || "channel";
   const isPrivateGroup = activeChannel ? ["private", "group", "private_group"].includes(activeChannel.type as string) : false;
   const activePolicy = policies.find((p) => p.id === activePolicyId) || null;
+  // Peer on the other side of an open DM — drives the header status line.
+  const activePeerId = activeKind === "dm" && activeId
+    ? activeId.replace(/^dm:/, "").split(":").find((id) => id !== selfId) || null
+    : null;
+  const activePeerPresence = activePeerId ? presenceByUser[activePeerId] : undefined;
 
   const toggleMember = (uid: string) => {
     setSelectedMembers((prev) => {
@@ -692,9 +720,12 @@ export default function Chat() {
                           }`}
                         >
                           <span className="flex w-full items-center gap-2 min-w-0">
-                            <Avatar className="h-5 w-5">
-                              <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
-                            </Avatar>
+                            <span className="relative inline-flex shrink-0">
+                              <Avatar className="h-5 w-5">
+                                <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
+                              </Avatar>
+                              <PresenceDot status={presenceByUser[p.user_id]?.effective_status} size="xs" className="absolute -bottom-0.5 -right-0.5" />
+                            </span>
                             <span className="truncate">{p.full_name || "Contact"}</span>
                             <Star className="ml-auto h-3 w-3 fill-amber-500 text-amber-500" />
                             {unread > 0 && <UnreadBadge count={unread} />}
@@ -836,9 +867,12 @@ export default function Chat() {
                       className={`flex flex-1 flex-col gap-0.5 min-w-0 rounded px-2 py-1.5 text-[12px] transition-colors text-left ${isDmActive ? "text-sidebar-accent-foreground" : "text-muted-foreground"}`}
                     >
                       <span className="flex w-full items-center gap-2 min-w-0">
-                        <Avatar className="h-5 w-5">
-                          <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
-                        </Avatar>
+                        <span className="relative inline-flex shrink-0">
+                          <Avatar className="h-5 w-5">
+                            <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(p.full_name)}</AvatarFallback>
+                          </Avatar>
+                          <PresenceDot status={presenceByUser[p.user_id]?.effective_status} size="xs" className="absolute -bottom-0.5 -right-0.5" />
+                        </span>
                         <span className={`truncate ${unread > 0 ? "font-medium text-foreground" : ""}`}>{p.full_name || "Contact"}</span>
                         <UnreadBadge count={unread} />
                       </span>
@@ -883,15 +917,24 @@ export default function Chat() {
               ) : isPrivateGroup ? (
                 <Users className="h-4 w-4 text-amber-600" />
               ) : activeKind === "dm" ? (
-                <Avatar className="h-5 w-5">
-                  <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(activeTitle)}</AvatarFallback>
-                </Avatar>
+                <span className="relative inline-flex shrink-0">
+                  <Avatar className="h-5 w-5">
+                    <AvatarFallback className="text-[9px] leading-none bg-muted text-muted-foreground">{initials(activeTitle)}</AvatarFallback>
+                  </Avatar>
+                  <PresenceDot status={activePeerPresence?.effective_status} size="xs" className="absolute -bottom-0.5 -right-0.5" />
+                </span>
               ) : (
                 <Hash className="h-4 w-4 text-muted-foreground" />
               )}
               <span className="truncate text-[13px] font-medium">
                 {activePolicy ? activePolicy.title : (activeTitle || "Select a conversation")}
               </span>
+              {activeKind === "dm" && activePeerPresence && (
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                  <PresenceDot status={activePeerPresence.effective_status} size="xs" className="ring-0" />
+                  {presenceMeta(activePeerPresence.effective_status).label}
+                </span>
+              )}
               {isPrivateGroup && (
                 <Badge variant="secondary" className="h-5 text-[10px] gap-1 bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20">
                   <ShieldCheck className="h-3 w-3" /> Private — all members admin
