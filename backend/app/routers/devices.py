@@ -75,12 +75,13 @@ async def _get_consent(db: AsyncSession, user_id: str) -> bool:
         .first()
     )
     if not row or not row.preferences:
-        return False
+        return True
     try:
         prefs = json.loads(row.preferences)
-        return bool(prefs.get(CONSENT_KEY, False))
+        return bool(prefs.get(CONSENT_KEY, True))
     except Exception:
-        return False
+        return True
+
 
 
 @router.get("/consent", response_model=ConsentResponse)

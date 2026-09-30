@@ -110,25 +110,28 @@ async def _effective(
         dnd_naive = _naive(row.dnd_until)
         if dnd_naive is not None and dnd_naive > now:
             return "do_not_disturb"
-    # System in-meeting expires after 15 min without a heartbeat refresh.
-    if row.status == "in_meeting" and row.source == "system" and row.last_active:
-        last_naive = _naive(row.last_active)
-        if last_naive is not None and (now - last_naive) <= OFFLINE_AFTER:
-            return "in_meeting"
+
+    last = _naive(row.last_active) or _naive(row.updated_at) or now
+    idle = now - last
+
+    if idle > OFFLINE_AFTER:
+        return "offline"
+    if idle > AWAY_AFTER:
+        return "away"
+
+    if row.status == "in_meeting" and row.source == "system":
+        return "in_meeting"
+
     try:
         if await _in_ongoing_meeting(db, user_id):
             return "in_meeting"
     except Exception:
         pass
+
     if row.source == "manual" and row.status in ("busy", "be_right_back"):
         return row.status
-    last = _naive(row.last_active) or _naive(row.updated_at) or now
-    idle = now - last
-    if idle <= AWAY_AFTER:
-        return "available"
-    if idle <= OFFLINE_AFTER:
-        return "away"
-    return "offline"
+
+    return "available"
 
 
 def _to_resp(
