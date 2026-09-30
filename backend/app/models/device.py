@@ -19,9 +19,7 @@ from app.db.base import Base
 
 class DeviceSession(Base):
     __tablename__ = "device_sessions"
-    __table_args__ = (
-        UniqueConstraint("user_id", "device_id", name="uq_device_user_device"),
-    )
+    __table_args__ = (UniqueConstraint("user_id", "device_id", name="uq_device_user_device"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(String, index=True)

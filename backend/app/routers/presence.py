@@ -12,6 +12,7 @@ Effective-status priority:
 """
 
 from datetime import datetime, timedelta
+from typing import overload
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import or_, select
@@ -30,6 +31,14 @@ router = APIRouter(prefix="/api/presence", tags=["presence"])
 
 AWAY_AFTER = timedelta(minutes=5)
 OFFLINE_AFTER = timedelta(minutes=15)
+
+
+@overload
+def _naive(dt: None) -> None: ...
+
+
+@overload
+def _naive(dt: datetime) -> datetime: ...
 
 
 def _naive(dt: datetime | None) -> datetime | None:
@@ -95,20 +104,17 @@ async def _effective(
             return "on_leave"
     except Exception:
         pass
-    if (
-        row.source == "manual"
-        and row.status == "do_not_disturb"
-        and (row.dnd_until is None or _naive(row.dnd_until) > now)
-    ):
-        return "do_not_disturb"
+    if row.source == "manual" and row.status == "do_not_disturb":
+        if row.dnd_until is None:
+            return "do_not_disturb"
+        dnd_naive = _naive(row.dnd_until)
+        if dnd_naive is not None and dnd_naive > now:
+            return "do_not_disturb"
     # System in-meeting expires after 15 min without a heartbeat refresh.
-    if (
-        row.status == "in_meeting"
-        and row.source == "system"
-        and row.last_active
-        and (now - _naive(row.last_active)) <= OFFLINE_AFTER
-    ):
-        return "in_meeting"
+    if row.status == "in_meeting" and row.source == "system" and row.last_active:
+        last_naive = _naive(row.last_active)
+        if last_naive is not None and (now - last_naive) <= OFFLINE_AFTER:
+            return "in_meeting"
     try:
         if await _in_ongoing_meeting(db, user_id):
             return "in_meeting"
@@ -240,5 +246,8 @@ async def team_presence(db: AsyncSession = Depends(get_db), user=Depends(get_cur
         eff = await _effective(db, by_user.get(p.user_id), p.user_id, now)
         out.append(_to_resp(row, p.user_id, eff, p))
     # Most-recently-active first so online teammates surface at top.
-    out.sort(key=lambda d: (d["effective_status"] == "offline", str(d["last_active"] or "")), reverse=False)
+    out.sort(
+        key=lambda d: (d["effective_status"] == "offline", str(d["last_active"] or "")),
+        reverse=False,
+    )
     return out

@@ -22,6 +22,7 @@ from app.models.user import Profile
 
 logger = logging.getLogger("markom.notifications")
 
+
 # ─── Email templates (dict-driven) ──────────────────────────────
 def _wrap_html(content: str) -> str:
     return (

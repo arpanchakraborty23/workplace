@@ -154,7 +154,11 @@ async def signin(payload: SignInRequest, request: Request, db: AsyncSession = De
     # Login audit with device + IP (location attaches later via /api/devices).
     try:
         fwd = request.headers.get("x-forwarded-for")
-        ip = fwd.split(",")[0].strip()[:64] if fwd else (request.client.host if request.client else None)
+        ip = (
+            fwd.split(",")[0].strip()[:64]
+            if fwd
+            else (request.client.host if request.client else None)
+        )
         ua = (request.headers.get("user-agent") or "")[:255] or None
         db.add(
             AuditLog(

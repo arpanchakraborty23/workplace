@@ -12,7 +12,16 @@ def test_presence_model_shape():
 
 
 def test_status_vocab():
-    for s in ("available", "busy", "do_not_disturb", "be_right_back", "away", "offline", "in_meeting", "on_leave"):
+    for s in (
+        "available",
+        "busy",
+        "do_not_disturb",
+        "be_right_back",
+        "away",
+        "offline",
+        "in_meeting",
+        "on_leave",
+    ):
         assert s in STATUSES, f"missing status {s}"
     for s in ("available", "busy", "do_not_disturb", "be_right_back", "offline"):
         assert s in MANUAL_STATUSES
