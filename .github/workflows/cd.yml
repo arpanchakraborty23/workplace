@@ -47,6 +47,18 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v3
 
+      - name: Ensure Artifact Registry exists
+        run: |
+          if ! gcloud artifacts repositories describe ${{ env.REPOSITORY }} --location=${{ env.REGION }} >/dev/null 2>&1; then
+            echo "Creating Artifact Registry repository '${{ env.REPOSITORY }}' in ${{ env.REGION }}..."
+            gcloud artifacts repositories create ${{ env.REPOSITORY }} \
+              --repository-format=docker \
+              --location=${{ env.REGION }} \
+              --description="Docker repository for Cloud Run deployments"
+          else
+            echo "Repository '${{ env.REPOSITORY }}' already exists."
+          fi
+
       - name: Configure Docker
         run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
