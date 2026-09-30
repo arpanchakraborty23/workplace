@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { Tables } from "@/lib/db-types";
+import { registerDevice } from "@/lib/device";
+import { setMyPresence } from "@/lib/presence";
 import { resolveFallbackPermissions } from "@/lib/permissions";
 
 type Profile = Tables<"profiles">;
@@ -182,6 +184,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (cancelled) return;
           applyAuth(token, data.user, data.roles);
           saveAuth(token, data.user, data.roles);
+          void registerDevice();
           // Fetch effective permissions with the *fresh* roles, not a stale closure.
           const eff = await fetchPermissions(token);
           if (eff && Object.keys(eff).length > 0) {
@@ -242,6 +245,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyAuth(body.access_token, body.user, body.roles);
     const eff = await fetchPermissions(body.access_token);
     if (eff && Object.keys(eff).length > 0) setPermissions(eff);
+    void registerDevice();
   };
 
   const signIn = async (email: string, password: string) => {
@@ -256,12 +260,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyAuth(body.access_token, body.user, body.roles);
     const eff = await fetchPermissions(body.access_token);
     if (eff && Object.keys(eff).length > 0) setPermissions(eff);
+    void registerDevice();
   };
 
   const signOut = async () => {
     try {
       const token = localStorage.getItem(TOKEN_KEY);
-      if (token) await fetch(`${API}/api/auth/signout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      if (token) {
+        // Appear offline to the team immediately (else heartbeat-fade takes ~15 min).
+        try {
+          await setMyPresence("offline");
+        } catch {
+          /* best-effort — signout proceeds regardless */
+        }
+        await fetch(`${API}/api/auth/signout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      }
     } catch {}
     clearAuth();
     setUser(null);

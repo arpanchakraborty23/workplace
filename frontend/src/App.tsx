@@ -4,7 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSSE } from "@/hooks/use-sse";
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { LiveCallProvider } from "@/contexts/LiveCallContext";
@@ -15,6 +15,7 @@ import { Loader2 } from "lucide-react";
 const Auth = lazy(() => import("./pages/Auth"));
 const Index = lazy(() => import("./pages/Index"));
 const Home = lazy(() => import("./pages/Home"));
+const MyWork = lazy(() => import("./pages/MyWork"));
 const Tasks = lazy(() => import("./pages/Tasks"));
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectDetail = lazy(() => import("./pages/ProjectDetail"));
@@ -27,7 +28,6 @@ const Meetings = lazy(() => import("./pages/Meetings"));
 const GuestJoin = lazy(() => import("./pages/GuestJoin"));
 const CalendarPage = lazy(() => import("./pages/Calendar"));
 const DailyLogs = lazy(() => import("./pages/DailyLogs"));
-const Analytics = lazy(() => import("./pages/Analytics"));
 const Clients = lazy(() => import("./pages/Clients"));
 const ClientDetail = lazy(() => import("./pages/ClientDetail"));
 const Chat = lazy(() => import("./pages/Chat"));
@@ -107,7 +107,8 @@ const App = () => (
                   <Route path="/" element={<Index />} />
                   <Route path="/meet/:room" element={<GuestJoin />} />
                   <Route path="/home" element={<ProtectedRoute permission="home"><Home /></ProtectedRoute>} />
-                  <Route path="/tasks" element={<ProtectedRoute permission="tasks"><Tasks /></ProtectedRoute>} />
+                  <Route path="/work" element={<ProtectedRoute permission="tasks"><MyWork /></ProtectedRoute>} />
+                  <Route path="/tasks" element={<Navigate to="/work?tab=tasks" replace />} />
                   <Route path="/projects" element={<ProtectedRoute permission="projects"><Projects /></ProtectedRoute>} />
                   <Route path="/projects/:id/report" element={<ProtectedRoute permission="projects"><ProjectReport /></ProtectedRoute>} />
                   <Route path="/projects/:id" element={<ProtectedRoute permission="projects"><ProjectDetail /></ProtectedRoute>} />
@@ -115,7 +116,7 @@ const App = () => (
                   <Route path="/performance" element={<ProtectedRoute permission="performance"><Performance /></ProtectedRoute>} />
                   <Route path="/attendance" element={<ProtectedRoute permission="attendance"><Attendance /></ProtectedRoute>} />
                   <Route path="/leaves" element={<ProtectedRoute permission="leaves"><Leaves /></ProtectedRoute>} />
-                  <Route path="/logs" element={<ProtectedRoute permission="worksheet"><DailyLogs /></ProtectedRoute>} />
+                  <Route path="/logs" element={<Navigate to="/work?tab=worksheet" replace />} />
                   <Route path="/clients" element={<ProtectedRoute permission="clients"><Clients /></ProtectedRoute>} />
                   <Route path="/clients/:id" element={<ProtectedRoute permission="clients"><ClientDetail /></ProtectedRoute>} />
                   <Route path="/chat" element={<ProtectedRoute permission="chat"><Chat /></ProtectedRoute>} />
@@ -123,7 +124,7 @@ const App = () => (
                   <Route path="/files" element={<ProtectedRoute permission="files"><Files /></ProtectedRoute>} />
                   <Route path="/meetings" element={<ProtectedRoute permission="meetings"><Meetings /></ProtectedRoute>} />
                   <Route path="/calendar" element={<ProtectedRoute permission="calendar"><CalendarPage /></ProtectedRoute>} />
-                  <Route path="/analytics" element={<ProtectedRoute permission="analytics"><Analytics /></ProtectedRoute>} />
+                  <Route path="/analytics" element={<Navigate to="/home" replace />} />
                   <Route path="/settings" element={<ProtectedRoute permission="settings"><Settings /></ProtectedRoute>} />
                   <Route path="*" element={<NotFound />} />
                   </Routes>

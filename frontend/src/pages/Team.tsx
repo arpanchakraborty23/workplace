@@ -13,7 +13,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Search, Network, Users, Save, Shield, LayoutGrid, Pencil, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
-import { formatDistanceToNow } from "date-fns";
+import { getTeamPresence, type Presence } from "@/lib/presence";
+import { PresenceChip, PresenceDot } from "@/components/PresenceDot";
 
 const ROLES = [
   { value: "employee", label: "Employee" },
@@ -62,17 +63,38 @@ export default function Team() {
     },
   });
 
-  const { data: lastActive = {} } = useQuery<Record<string, string>>({
-    queryKey: ["audit_logs", "last-active"],
+  const { data: presenceList = [] } = useQuery<Presence[]>({
+    queryKey: ["presence", "team"],
     queryFn: async () => {
-      const rows = await apiList<any>("audit_logs", buildQuery({ order: "created_at.desc", limit: 400 }));
-      const m: Record<string, string> = {};
-      ((rows as any[]) || []).forEach((r) => {
-        if (r.user_id && !m[r.user_id]) m[r.user_id] = r.created_at;
-      });
-      return m;
+      try {
+        return await getTeamPresence();
+      } catch {
+        return [];
+      }
     },
+    refetchInterval: 60000,
+    refetchOnWindowFocus: true,
+    staleTime: 30000,
   });
+
+  // Login-based stats: who is actually signed in right now (heartbeat-driven),
+  // NOT working-time/attendance. on_leave resolves automatically from approved leaves.
+  const presenceByUser = useMemo(() => {
+    const m: Record<string, Presence> = {};
+    presenceList.forEach((p) => { m[p.user_id] = p; });
+    return m;
+  }, [presenceList]);
+
+  const presenceStats = useMemo(() => {
+    let online = 0, onLeave = 0, offline = 0;
+    people.forEach((p) => {
+      const s = presenceByUser[p.user_id]?.effective_status || "offline";
+      if (s === "on_leave") onLeave++;
+      else if (s === "offline") offline++;
+      else online++;
+    });
+    return { online, onLeave, offline, total: people.length };
+  }, [people, presenceByUser]);
 
   const changeRole = async (uid: string, next: string) => {
     try {
@@ -183,9 +205,12 @@ export default function Team() {
   const OrgNode = ({ p, depth }: { p: Profile; depth: number }) => (
     <div style={{ marginLeft: depth * 16 }} className="border-l border-border pl-3 py-1">
       <button onClick={() => openProfile(p)} className="flex items-center gap-2 hover:text-primary">
-        <Avatar className="h-5 w-5">
-          <AvatarFallback className="text-[9px]">{initials(p.full_name)}</AvatarFallback>
-        </Avatar>
+        <span className="relative inline-flex">
+          <Avatar className="h-5 w-5">
+            <AvatarFallback className="text-[9px]">{initials(p.full_name)}</AvatarFallback>
+          </Avatar>
+          <PresenceDot status={presenceByUser[p.user_id]?.effective_status} size="xs" className="absolute -bottom-0.5 -right-0.5" />
+        </span>
         <span className="text-[12px]">{p.full_name || "Unnamed"}</span>
         <span className="text-[10px] text-muted-foreground">{p.designation}</span>
         {roles[p.user_id] === "manager" && <span className="text-[10px] text-muted-foreground">(mgr)</span>}
@@ -229,6 +254,25 @@ export default function Team() {
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search employees" className="h-7 pl-7 text-[12px]" />
       </div>
 
+      {/* Live login-based headcount — heartbeat-driven, not working-time. */}
+      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1">
+          <PresenceDot status="available" size="xs" className="ring-0" />
+          <span className="font-semibold text-foreground">{presenceStats.online}</span>
+          <span className="text-muted-foreground">online now</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1">
+          <PresenceDot status="on_leave" size="xs" className="ring-0" />
+          <span className="font-semibold text-foreground">{presenceStats.onLeave}</span>
+          <span className="text-muted-foreground">on leave</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1">
+          <PresenceDot status="offline" size="xs" className="ring-0" />
+          <span className="font-semibold text-foreground">{presenceStats.offline}</span>
+          <span className="text-muted-foreground">offline</span>
+        </span>
+      </div>
+
       {view === "directory" ? (
         // Directory view: my employment details on the left + colleagues' working details on the right
         <div className="grid gap-4 lg:grid-cols-[290px_1fr]">
@@ -236,7 +280,7 @@ export default function Team() {
           {(() => {
             const me = people.find((p) => p.user_id === user?.id);
             if (!me) return null;
-            const la = lastActive[me.user_id];
+            const myPresence = presenceByUser[me.user_id];
             const row = (label: string, value: string) => (
               <div className="flex items-start justify-between gap-2 border-b border-border py-1.5 last:border-0">
                 <span className="shrink-0 text-[11px] text-muted-foreground">{label}</span>
@@ -247,10 +291,13 @@ export default function Team() {
               <div className="rounded-md border border-border bg-card p-3">
                 <div className="flex items-center justify-between pb-2">
                   <div className="flex items-center gap-2.5">
-                    <Avatar className="h-10 w-10">
-                      {me.avatar_url && <AvatarImage src={me.avatar_url} alt={me.full_name || "Me"} />}
-                      <AvatarFallback className="text-[13px]">{initials(me.full_name)}</AvatarFallback>
-                    </Avatar>
+                    <span className="relative inline-flex">
+                      <Avatar className="h-10 w-10">
+                        {me.avatar_url && <AvatarImage src={me.avatar_url} alt={me.full_name || "Me"} />}
+                        <AvatarFallback className="text-[13px]">{initials(me.full_name)}</AvatarFallback>
+                      </Avatar>
+                      <PresenceDot status={myPresence?.effective_status} size="sm" className="absolute bottom-0 right-0" />
+                    </span>
                     <div className="min-w-0">
                       <div className="truncate text-[14px] font-medium">{me.full_name || "Unnamed"}</div>
                       <Chip tone={roles[me.user_id] === "admin" ? "destructive" : roles[me.user_id] === "manager" ? "warning" : "muted"}>
@@ -260,6 +307,10 @@ export default function Team() {
                   </div>
                 </div>
                 <div className="mt-1">
+                  <div className="flex items-start justify-between gap-2 border-b border-border py-1.5">
+                    <span className="shrink-0 text-[11px] text-muted-foreground">Status</span>
+                    <PresenceChip status={myPresence?.effective_status} message={myPresence?.message} />
+                  </div>
                   {row("Employee #", empNumber(me.user_id, me.emp_no))}
                   {row("Joined", me.join_date || "")}
                   {row("Designation", me.designation || "")}
@@ -267,7 +318,6 @@ export default function Team() {
                   {row("Department", me.department || "")}
                   {row("Reporting manager", me.manager_id ? nameOf(me.manager_id) : "")}
                   {row("Employment type", me.employment_type || "")}
-                  {row("Last active", la ? formatDistanceToNow(new Date(la), { addSuffix: true }) : "")}
                   {row("Email", me.email || "")}
                 </div>
               </div>
@@ -284,15 +334,21 @@ export default function Team() {
                   {filtered.filter((p) => p.user_id !== user?.id).map((p) => (
                     <button key={p.user_id} onClick={() => openProfile(p)} className="text-left rounded-md border border-border bg-card p-3 hover:border-primary transition-colors">
                       <div className="flex items-center gap-2.5">
-                        <Avatar className="h-8 w-8">
-                          {p.avatar_url && <AvatarImage src={p.avatar_url} alt={p.full_name || "Employee"} />}
-                          <AvatarFallback className="text-[11px]">{initials(p.full_name)}</AvatarFallback>
-                        </Avatar>
+                        <span className="relative inline-flex shrink-0">
+                          <Avatar className="h-8 w-8">
+                            {p.avatar_url && <AvatarImage src={p.avatar_url} alt={p.full_name || "Employee"} />}
+                            <AvatarFallback className="text-[11px]">{initials(p.full_name)}</AvatarFallback>
+                          </Avatar>
+                          <PresenceDot status={presenceByUser[p.user_id]?.effective_status} size="xs" className="absolute bottom-0 right-0" />
+                        </span>
                         <div className="min-w-0">
                           <div className="text-[13px] truncate font-medium">{p.full_name || "Unnamed"}</div>
-                          <Chip tone={roles[p.user_id] === "admin" ? "destructive" : roles[p.user_id] === "manager" ? "warning" : "muted"}>
-                            {roles[p.user_id] || "employee"}
-                          </Chip>
+                          <div className="flex items-center gap-1.5">
+                            <Chip tone={roles[p.user_id] === "admin" ? "destructive" : roles[p.user_id] === "manager" ? "warning" : "muted"}>
+                              {roles[p.user_id] || "employee"}
+                            </Chip>
+                            <PresenceChip status={presenceByUser[p.user_id]?.effective_status} />
+                          </div>
                         </div>
                       </div>
                       <div className="mt-2 space-y-0.5 text-[10px] text-muted-foreground">
@@ -315,13 +371,16 @@ export default function Team() {
             {filtered.map((p) => (
               <button key={p.user_id} onClick={() => openProfile(p)} className="text-left rounded-md border border-border bg-card p-3 hover:border-primary transition-colors">
                 <div className="flex items-center gap-2.5">
-                  <Avatar className="h-8 w-8">
-                    {p.avatar_url && <AvatarImage src={p.avatar_url} alt={p.full_name || "Employee"} />}
-                    <AvatarFallback className="text-[11px]">{initials(p.full_name)}</AvatarFallback>
-                  </Avatar>
+                  <span className="relative inline-flex shrink-0">
+                    <Avatar className="h-8 w-8">
+                      {p.avatar_url && <AvatarImage src={p.avatar_url} alt={p.full_name || "Employee"} />}
+                      <AvatarFallback className="text-[11px]">{initials(p.full_name)}</AvatarFallback>
+                    </Avatar>
+                    <PresenceDot status={presenceByUser[p.user_id]?.effective_status} size="xs" className="absolute bottom-0 right-0" />
+                  </span>
                   <div className="min-w-0">
                     <div className="text-[13px] truncate">{p.full_name || "Unnamed"}</div>
-                    <div className="text-[11px] text-muted-foreground truncate">{p.designation || p.job_title || "—"}</div>
+                    <PresenceChip status={presenceByUser[p.user_id]?.effective_status} />
                   </div>
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -358,6 +417,7 @@ export default function Team() {
                         <AvatarFallback className="text-[12px]">{initials(active.full_name)}</AvatarFallback>
                       </Avatar>
                       <span className="text-[12px] text-muted-foreground">Role: {roles[active.user_id] || "employee"}</span>
+                      <PresenceChip status={presenceByUser[active.user_id]?.effective_status} message={presenceByUser[active.user_id]?.message} />
                     </div>
                     <div><Label className="text-[11px]">Full name</Label>
                       <Input className="h-8 text-[12px]" value={edit.full_name || ""} onChange={(e) => setEdit({ ...edit, full_name: e.target.value })} /></div>
@@ -409,6 +469,10 @@ export default function Team() {
                   </>
                 ) : (
                   <div className="space-y-2 text-[12px]">
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">Status: </span>
+                      <PresenceChip status={presenceByUser[active.user_id]?.effective_status} message={presenceByUser[active.user_id]?.message} />
+                    </div>
                     <div><span className="text-muted-foreground">Designation: </span>{active.designation || "—"}</div>
                     <div><span className="text-muted-foreground">Department: </span>{active.department || "—"}</div>
                     <div><span className="text-muted-foreground">Email: </span>{active.email || "—"}</div>

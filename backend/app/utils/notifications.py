@@ -1,6 +1,12 @@
+from __future__ import annotations
+
+import resend
+
+from app.core.events import event_bus
+from app.services.cache import invalidate_table
+
 """Shared notification helper — pushes in-app + optional Resend email."""
 
-from __future__ import annotations
 
 import asyncio
 import logging
@@ -16,47 +22,86 @@ from app.models.user import Profile
 
 logger = logging.getLogger("markom.notifications")
 
+
 # ─── Email templates (dict-driven) ──────────────────────────────
+def _wrap_html(content: str) -> str:
+    return (
+        '<div style="color: black; font-family: sans-serif;">'
+        '<img src="{app_url}/markom-logo.png" alt="Markom" style="height: 40px; margin-bottom: 20px; display: block;" />'
+        f"{content}"
+        "</div>"
+    )
+
+
 EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
     "task_assigned": {
         "subject": "Task assigned to you — {title}",
-        "html": "<p>Hi {name},</p><p>You have been assigned a new task:</p>"
-        "<p><strong>{title}</strong></p>"
-        '<p><a href="{app_url}/tasks">View Tasks</a></p>',
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>You have been assigned a new task:</p>"
+            "<p><strong>{title}</strong></p>"
+            '<p><a href="{app_url}/tasks">View Tasks</a></p>'
+        ),
     },
     "task_comment": {
         "subject": "New comment on {title}",
-        "html": "<p>Hi {name},</p><p>{actor} commented on <strong>{title}</strong>:</p>"
-        "<p><em>{comment}</em></p>"
-        '<p><a href="{app_url}/tasks">View Task</a></p>',
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>{actor} commented on <strong>{title}</strong>:</p>"
+            "<p><em>{comment}</em></p>"
+            '<p><a href="{app_url}/tasks">View Task</a></p>'
+        ),
     },
     "leave_request": {
         "subject": "Leave request from {actor}",
-        "html": "<p>Hi {name},</p><p>{actor} has submitted a leave request:</p>"
-        "<p><strong>{leave_type}</strong> · {from_date} → {to_date} ({days}d)</p>"
-        '<p><a href="{app_url}/leaves">Review</a></p>',
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>{actor} has submitted a leave request:</p>"
+            "<p><strong>{leave_type}</strong> · {from_date} → {to_date} ({days}d)</p>"
+            '<p><a href="{app_url}/leaves">Review</a></p>'
+        ),
     },
     "leave_approved": {
         "subject": "Your leave has been approved",
-        "html": "<p>Hi {name},</p><p>Your <strong>{leave_type}</strong> request "
-        "({from_date} → {to_date}) has been <strong>approved</strong>.</p>"
-        '<p><a href="{app_url}/leaves">View Leaves</a></p>',
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>Your <strong>{leave_type}</strong> request "
+            "({from_date} → {to_date}) has been <strong>approved</strong>.</p>"
+            '<p><a href="{app_url}/leaves">View Leaves</a></p>'
+        ),
     },
     "leave_rejected": {
         "subject": "Your leave has been rejected",
-        "html": "<p>Hi {name},</p><p>Your <strong>{leave_type}</strong> request "
-        "({from_date} → {to_date}) has been <strong>rejected</strong>.</p>"
-        '<p><a href="{app_url}/leaves">View Leaves</a></p>',
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>Your <strong>{leave_type}</strong> request "
+            "({from_date} → {to_date}) has been <strong>rejected</strong>.</p>"
+            '<p><a href="{app_url}/leaves">View Leaves</a></p>'
+        ),
     },
     "meeting_invite": {
         "subject": "Meeting: {title}",
-        "html": "<p>Hi {name},</p><p>You've been invited to <strong>{title}</strong>.</p>"
-        '<p><a href="{app_url}/meetings?room={room}">Join Meeting</a></p>',
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>You've been invited to <strong>{title}</strong>.</p>"
+            '<p><a href="{app_url}/meetings?room={room}">Join Meeting</a></p>'
+        ),
+    },
+    "daily_meeting": {
+        "subject": "Daily Meeting: {title} at {time} IST",
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>A recurring daily meeting <strong>{title}</strong> has been scheduled at <strong>{time} IST</strong> ({recurrence}).</p>"
+            "<p>Host: {actor}</p>"
+            '<p><a href="{app_url}/meetings?room={room}">Join Meeting Room</a></p>'
+        ),
+    },
+    "daily_meeting_reminder": {
+        "subject": "Reminder: Meeting {title} today at {time} IST",
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p>Your meeting <strong>{title}</strong> is scheduled for today at <strong>{time} IST</strong>.</p>"
+            '<p><a href="{app_url}/meetings?room={room}">Join Meeting Room</a></p>'
+        ),
     },
     "call_incoming": {
         "subject": "Incoming call from {actor}",
-        "html": "<p>Hi {name},</p><p><strong>{actor}</strong> is calling you.</p>"
-        '<p><a href="{app_url}/meetings?room={room}">Answer Call</a></p>',
+        "html": _wrap_html(
+            "<p>Hi {name},</p><p><strong>{actor}</strong> is calling you.</p>"
+            '<p><a href="{app_url}/meetings?room={room}">Answer Call</a></p>'
+        ),
     },
 }
 
@@ -67,8 +112,6 @@ def _send_resend_email(to: str, subject: str, html: str) -> dict:
         logger.info(f"[dev email] to={to} subject={subject}")
         return {"id": "dev-mock", "to": to}
     try:
-        import resend
-
         resend.api_key = settings.resend_api_key
         resp = resend.Emails.send(
             {
@@ -96,6 +139,8 @@ _PREF_MAP: dict[str, str] = {
     "leave_approved": "email_on_status_change",
     "leave_rejected": "email_on_status_change",
     "meeting_invite": "email_on_assignment",
+    "daily_meeting": "email_on_assignment",
+    "daily_meeting_reminder": "email_on_assignment",
     "call_incoming": "email_on_assignment",
 }
 
@@ -156,9 +201,6 @@ async def create_notification(
     await db.flush()
 
     try:
-        from app.core.events import event_bus
-        from app.services.cache import invalidate_table
-
         await invalidate_table("notifications", user_id)
         await event_bus.broadcast("notifications", "insert", n.id)
     except Exception as e:

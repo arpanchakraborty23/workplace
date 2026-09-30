@@ -75,6 +75,9 @@ export function useSSE() {
           if (msg.table) {
             queryClient.invalidateQueries({ queryKey: [msg.table], exact: false });
           }
+          if (msg.table === "messages" || msg.table === "channels" || msg.table === "chat_overview") {
+            queryClient.invalidateQueries({ queryKey: ["chat_overview"] });
+          }
         } catch {
           // malformed event — ignore
         }

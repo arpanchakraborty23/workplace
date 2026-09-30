@@ -1,3 +1,20 @@
+import asyncio as _asyncio
+import json
+import logging
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.models.workplace import AISession
+from app.services.ai_studio import (
+    AIStudioService,
+    _check_instant_reply,
+    _make_cache_key,
+    _save_docs_to_storage,
+)
+from app.services.cache import cache
+from app.utils.ai import _audit_identity, _extract_memory_background, _require_ai_studio_access
+
 """AI Studio Router — full ChatGPT / Gemini chatbot API with multi-modal capabilities.
 
 Endpoints:
@@ -8,8 +25,6 @@ Endpoints:
 - GET /api/ai/usage: Aggregated usage statistics, token analytics, and cost metrics for settings.
 """
 
-import json
-import logging
 import re
 import time
 import uuid
@@ -18,21 +33,17 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.ist import now_ist
-from app.core.roles import resolve_permissions
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.user import Profile, RolePermission, UserPermission
+from app.models.user import Profile
 from app.models.workplace import AIUsageLog
 from app.services.ai_studio import (
-    execute_ai_request,
     save_markdown_report_to_bucket,
-    stream_ai_request,
 )
 from app.services.model_pricing import (
     CURRENCY,
@@ -46,32 +57,6 @@ from app.services.model_pricing import (
 logger = logging.getLogger("markom")
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
-
-
-class ChatMessage(BaseModel):
-    role: str = "user"
-    content: str
-
-
-class FileAttachment(BaseModel):
-    file_name: str
-    mime_type: str
-    data: str  # base64 encoded
-
-
-class AIChatRequest(BaseModel):
-    message: str = Field(min_length=1)
-    model_mode: str = "chat"  # "chat" | "latest" | "gemini-2.5" | "web" | "image" | "video" | "policy" | "research"
-    session_id: str | None = None
-    history: list[ChatMessage] | None = None
-    policy_id: str | None = None
-    aspect_ratio: str | None = "1:1"
-    files: list[FileAttachment] | None = None
-
-
-class SaveMarkdownPayload(BaseModel):
-    title: str = "AI Report"
-    content: str
 
 
 AVAILABLE_MODELS = [
@@ -164,16 +149,9 @@ async def list_models():
     return AVAILABLE_MODELS
 
 
-class SaveSessionRequest(BaseModel):
-    id: str
-    title: str
-    history_json: str
-
-
 @router.get("/sessions")
 async def get_sessions(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     result = await db.execute(
         select(AISession).where(AISession.user_id == user_id).order_by(desc(AISession.updated_at))
@@ -187,7 +165,6 @@ async def get_session(
 ):
     """Retrieve full conversation history for a specific thread."""
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     result = await db.execute(
         select(AISession).where(AISession.id == session_id, AISession.user_id == user_id)
@@ -200,67 +177,13 @@ async def get_session(
 
 from fastapi import APIRouter, BackgroundTasks, Depends
 
+from app.schemas.ai import (
+    AIChatRequest,
+    SaveMarkdownPayload,
+    SaveSessionRequest,
+)
+
 # ... (down below) ...
-
-
-async def _extract_memory_background(user_id: str, history_json: str):
-    """Run an LLM extraction to pull key facts from the conversation history."""
-    try:
-        import json
-
-        from sqlalchemy import select
-
-        from app.db.session import async_session
-        from app.models.workplace import AIUserMemory
-
-        history = json.loads(history_json)
-        if not history or len(history) < 2:
-            return  # not enough context
-
-        prompt = (
-            "Analyze the following conversation and extract ONLY the most important "
-            "personal facts, preferences, or details about the user (e.g., 'color: blue', 'role: manager'). "
-            "Return a clean JSON object of key-value pairs. DO NOT return markdown formatting or backticks, just the raw JSON object {}. "
-            "If nothing new is worth saving, return {}.\n\n"
-            f"Conversation:\n{json.dumps(history[-4:])}"
-        )
-
-        from app.services.ai_studio import _call_gemini_api_generate
-
-        res = await _call_gemini_api_generate(
-            prompt=prompt,
-            model="gemini-3.6-flash",
-            system_instruction="You are a strict JSON memory extractor.",
-        )
-        if not res:
-            return
-
-        # clean backticks if any
-        res = res.strip()
-        if res.startswith("```json"):
-            res = res[7:-3].strip()
-        elif res.startswith("```"):
-            res = res[3:-3].strip()
-
-        new_mem = json.loads(res)
-        if not new_mem or not isinstance(new_mem, dict):
-            return
-
-        async with async_session() as db:
-            result = await db.execute(select(AIUserMemory).where(AIUserMemory.user_id == user_id))
-            mem_row = result.scalars().first()
-            if mem_row:
-                curr_mem = json.loads(mem_row.memory_json)
-                curr_mem.update(new_mem)
-                mem_row.memory_json = json.dumps(curr_mem)
-            else:
-                mem_row = AIUserMemory(user_id=user_id, memory_json=json.dumps(new_mem))
-                db.add(mem_row)
-            await db.commit()
-    except Exception as e:
-        import logging
-
-        logging.getLogger("markom").warning(f"Memory extraction failed: {e}")
 
 
 @router.post("/sessions")
@@ -271,12 +194,9 @@ async def save_session(
     user=Depends(get_current_user),
 ):
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     now = now_ist()
     try:
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
         stmt = (
             pg_insert(AISession)
             .values(
@@ -333,7 +253,6 @@ async def delete_session(
     session_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)
 ):
     user_id, _ = _audit_identity(user)
-    from app.models.workplace import AISession
 
     result = await db.execute(
         select(AISession).where(AISession.id == session_id, AISession.user_id == user_id)
@@ -345,57 +264,24 @@ async def delete_session(
     return {"status": "ok"}
 
 
-def _audit_identity(user) -> tuple[str | None, str | None]:
-    """Return (user_id, user_email) for AI cost-audit rows."""
-    if isinstance(user, dict):
-        user_id = user.get("user_id")
-        profile = user.get("profile")
-        user_email = getattr(profile, "email", None) if profile is not None else None
-        return user_id, user_email
-    return getattr(user, "id", None), getattr(user, "email", None)
-
-
-async def _require_ai_studio_access(db: AsyncSession, user) -> dict:
-    """Enforce AI Studio page permission (admin-only by default).
-
-    Admins always pass. Everyone else needs ``ai_studio`` granted via
-    Settings → Access Control (role matrix or per-user override).
-    """
-    roles = user.get("roles") if isinstance(user, dict) else getattr(user, "roles", [])
-    user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", "")
-    if "admin" in (roles or []) or "hr" in (roles or []):
-        return user
-    rp = (await db.execute(select(RolePermission))).scalars().all()
-    up = (await db.execute(select(UserPermission))).scalars().all()
-    role_rows = [(r.role, r.page_key, r.granted) for r in rp]
-    user_rows = [(u.user_id, u.page_key, u.granted) for u in up]
-    perms = resolve_permissions(list(roles or []), role_rows, user_rows, user_id or "")
-    if perms.get("ai_studio"):
-        return user
-    raise HTTPException(
-        status_code=403,
-        detail="Access Denied: Admin has not granted you access to AI Studio.",
-    )
-
-
 def normalize_model_name(raw_model: str, mode: str = "") -> str:
     """Normalize model string to standard display name."""
     m = (raw_model or "").lower()
     if "research" in m or mode == "research":
         return "Research Agent"
-    elif "3.6" in m:
+    if "3.6" in m:
         return "Gemini 3.6 Flash"
-    elif "latest" in m:
+    if "latest" in m:
         return "Gemini Flash Latest"
-    elif "2.5" in m or "2.0" in m or "local" in m:
+    if "2.5" in m or "2.0" in m or "local" in m:
         return "Gemini 2.5 Flash"
-    elif "imagen" in m or mode == "image":
+    if "imagen" in m or mode == "image":
         return "Imagen 3 Studio"
-    elif "veo" in m or mode == "video":
+    if "veo" in m or mode == "video":
         return "Veo 2 Video Studio"
-    elif "policy" in m or mode == "policy":
+    if "policy" in m or mode == "policy":
         return "Policy & HR RAG"
-    elif mode == "web":
+    if mode == "web":
         return "Google Search Grounding"
     return raw_model or "Gemini 3.6 Flash"
 
@@ -693,7 +579,7 @@ async def ai_chat(
             else []
         )
 
-        result = await execute_ai_request(
+        result = await AIStudioService.execute_ai_request(
             db=db,
             message=payload.message,
             model_mode=payload.model_mode,
@@ -764,10 +650,6 @@ async def ai_stream_endpoint(
     On a cache hit (Redis or instant-reply), the cached text is fake-streamed word-by-word
     so the UI experience is identical — no new tokens burned.
     """
-    import asyncio as _asyncio
-
-    from app.services.ai_studio import _check_instant_reply, _make_cache_key
-    from app.services.cache import cache
 
     await _require_ai_studio_access(db, user)
 
@@ -825,7 +707,7 @@ async def ai_stream_endpoint(
         sources = None
         user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", None)
         try:
-            async for item in stream_ai_request(
+            async for item in AIStudioService.stream_ai_request(
                 message=prompt,
                 model_mode=payload.model_mode,
                 history=history_list,
@@ -850,8 +732,6 @@ async def ai_stream_endpoint(
                     )
 
                     if wants_docs and len(accumulated_text) > 50:
-                        from app.services.ai_studio import _save_docs_to_storage
-
                         doc_title = prompt[:80] if len(prompt) <= 80 else f"{prompt[:77]}..."
                         try:
                             docs = await _save_docs_to_storage(
@@ -918,10 +798,9 @@ async def save_markdown_file(
     """Save an AI response or chat transcript as a .md file directly in GCS bucket."""
     await _require_ai_studio_access(db, user)
     user_id = user.get("user_id") if isinstance(user, dict) else getattr(user, "id", None)
-    result = await save_markdown_report_to_bucket(
+    return await save_markdown_report_to_bucket(
         db=db,
         title=payload.title,
         content=payload.content,
         user_id=user_id,
     )
-    return result

@@ -59,6 +59,35 @@ function parseJsonSafe(raw?: string | null): any {
   }
 }
 
+function getHumanReadableDetails(entityType: string, action: string, parsed: any): string {
+  if (!parsed || typeof parsed !== "object") return "";
+  
+  const parts = [];
+  
+  if (parsed.file_name) parts.push(`File: ${parsed.file_name}`);
+  else if (parsed.name) parts.push(`Name: ${parsed.name}`);
+  else if (parsed.title) parts.push(`Title: ${parsed.title}`);
+  else if (parsed.room_name) parts.push(`Room: ${parsed.room_name}`);
+  else if (parsed.email) parts.push(`Email: ${parsed.email}`);
+  
+  if (parsed.status) parts.push(`Status: ${parsed.status}`);
+  if (parsed.role) parts.push(`Role: ${parsed.role}`);
+
+  if (parts.length > 0) return parts.join(" • ");
+
+  const excludeKeys = ["id", "user_id", "created_at", "updated_at", "project_id", "task_id", "company_id"];
+  const relevantKeys = Object.keys(parsed).filter(k => !excludeKeys.includes(k) && parsed[k] !== null && parsed[k] !== "");
+  
+  if (relevantKeys.length > 0) {
+    return relevantKeys.slice(0, 3).map(k => {
+      const cleanKey = k.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+      return `${cleanKey}: ${String(parsed[k]).slice(0, 40)}`;
+    }).join(" • ");
+  }
+
+  return action === "delete" ? "Record deleted" : "Record updated";
+}
+
 export function CorporateLogsTab() {
   const { isAdmin } = useAuth();
   const [logs, setLogs] = useState<AuditRow[]>([]);
@@ -219,16 +248,12 @@ export function CorporateLogsTab() {
                       <td className="px-3 py-2 text-muted-foreground max-w-[280px]">
                         {parsed && typeof parsed === "object" ? (
                           <div className="flex items-center gap-1.5">
-                            <FileJson className="h-3.5 w-3.5 text-primary/70 shrink-0" />
-                            <span className="truncate font-mono text-[11px] text-foreground/80">
-                              {Object.keys(parsed)
-                                .slice(0, 3)
-                                .map((k) => `${k}: ${String(parsed[k]).slice(0, 15)}`)
-                                .join(", ")}
+                            <span className="truncate text-[11px] text-foreground/80">
+                              {getHumanReadableDetails(l.entity_type, l.action, parsed)}
                             </span>
                           </div>
                         ) : (
-                          <span className="truncate block font-mono text-[11px]">
+                          <span className="truncate block text-[11px]">
                             {l.details || "—"}
                           </span>
                         )}
@@ -243,7 +268,7 @@ export function CorporateLogsTab() {
                             setSelectedLog(l);
                           }}
                         >
-                          <Code2 className="h-3 w-3" /> View JSON
+                          Inspect
                         </Button>
                       </td>
                     </tr>
@@ -265,8 +290,8 @@ export function CorporateLogsTab() {
           <DialogHeader className="px-5 pt-5 pb-3 border-b border-border bg-card">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <Code2 className="h-4 w-4 text-primary" />
-                <DialogTitle className="text-[14px]">Audit Log JSON Inspector</DialogTitle>
+                <Search className="h-4 w-4 text-primary" />
+                <DialogTitle className="text-[14px]">Audit Log Inspector</DialogTitle>
               </div>
               {selectedLog && (
                 <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${ACTION_TONE[selectedLog.action]?.badge || "bg-muted text-muted-foreground"}`}>
@@ -320,7 +345,37 @@ export function CorporateLogsTab() {
                 </div>
               </div>
 
-              {/* Formatted JSON Payload Card */}
+              {/* Human Readable Details Card */}
+              {selectedParsedJson && typeof selectedParsedJson === "object" && (
+                <div className="rounded-lg border border-border bg-card">
+                  <div className="px-4 py-2.5 border-b border-border bg-muted/20">
+                    <h3 className="text-[12px] font-medium">Record Details</h3>
+                  </div>
+                  <div className="p-4 grid gap-4 sm:grid-cols-2 text-[12px]">
+                    {Object.entries(selectedParsedJson).map(([k, v]) => {
+                      if (v === null || v === "") return null;
+                      // Ignore raw UUIDs for relation fields (e.g. project_id, assigned_to) to keep it clean, unless it's the only info
+                      if (k.endsWith("_id") && typeof v === "string" && v.length > 20) return null;
+                      if (k === "id") return null;
+                      
+                      const cleanKey = k.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                      return (
+                        <div key={k} className="space-y-1">
+                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">{cleanKey}</span>
+                          <div className="font-medium break-words">
+                            {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {Object.keys(selectedParsedJson).length === 0 && (
+                      <div className="text-muted-foreground italic col-span-2">No additional fields recorded.</div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Formatted JSON Payload Card (Collapsible style or just below) */}
               <div className="rounded-lg border border-border bg-[#0d1117] text-[#e6edf3] overflow-hidden shadow-inner">
                 <div className="flex items-center justify-between px-3 py-2 bg-[#161b22] border-b border-[#30363d] text-[11px]">
                   <div className="flex items-center gap-2">

@@ -1,3 +1,12 @@
+from datetime import date as _date
+
+from sqlalchemy import select as sa_select
+
+from app.models.hr import LeaveType
+from app.models.user import Profile
+from app.utils.leaves import _days
+from app.utils.notifications import create_notification
+
 """Leave & WFH application endpoint — validates, auto-provisions yearly balance, creates request.
 
 Approval routing stays reporting-based: requests are approved by the requester's
@@ -6,35 +15,74 @@ direct manager_id (team_lead/manager) with admin fallback for top-of-org.
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import and_, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.hr import LeaveBalance, LeaveRequest, LeaveType
+from app.models.hr import LeaveBalance, LeaveRequest
+from app.schemas.leaves import ApplyPayload, DecidePayload
 from app.services.cache import invalidate_table
 
 router = APIRouter(prefix="/api/leaves", tags=["leaves"])
 
 
-class ApplyPayload(BaseModel):
-    leave_type_id: str | None = None  # required unless is_wfh
-    is_wfh: bool = False
-    from_date: str  # YYYY-MM-DD
-    to_date: str  # YYYY-MM-DD
-    reason: str = ""
+# ── List leaves (own or by employee for admin/manager/HR) ───────────
 
 
-def _days(a: str, b: str) -> int:
-    try:
-        d1 = datetime.strptime(a, "%Y-%m-%d")
-        d2 = datetime.strptime(b, "%Y-%m-%d")
-        return max(1, (d2 - d1).days + 1)
-    except Exception:
-        return 1
+@router.get("")
+async def list_leaves(
+    user_id: str | None = Query(
+        None, description="Filter by employee user_id (admin/manager/HR only)"
+    ),
+    limit: int = Query(50, le=200),
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    caller_id = user["user_id"]
+    caller_role = user.get("role", "employee")
+    is_privileged = caller_role in ("admin", "manager", "hr") or user.get("is_admin", False)
+
+    # Employees can only see their own leaves
+    target_id = user_id if (user_id and is_privileged) else caller_id
+
+    stmt = (
+        select(LeaveRequest)
+        .where(LeaveRequest.user_id == target_id)
+        .order_by(desc(LeaveRequest.from_date))
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+
+    # Gather leave type names in one query
+    lt_ids = {r.leave_type_id for r in rows if r.leave_type_id}
+    lt_map: dict = {}
+    if lt_ids:
+        lt_rows = (
+            (await db.execute(select(LeaveType).where(LeaveType.id.in_(lt_ids)))).scalars().all()
+        )
+        lt_map = {str(lt.id): lt.name for lt in lt_rows}
+
+    return [
+        {
+            "id": str(r.id),
+            "user_id": r.user_id,
+            "leave_type_id": str(r.leave_type_id) if r.leave_type_id else None,
+            "leave_type_name": lt_map.get(str(r.leave_type_id), "WFH")
+            if r.is_wfh
+            else lt_map.get(str(r.leave_type_id), "Leave"),
+            "from_date": r.from_date,
+            "to_date": r.to_date,
+            "reason": r.reason,
+            "status": r.status,
+            "is_wfh": r.is_wfh,
+            "approver_comment": r.approver_comment,
+            "decided_at": r.decided_at,
+        }
+        for r in rows
+    ]
 
 
 @router.post("/apply", status_code=201)
@@ -63,11 +111,6 @@ async def apply_leave(
 
         # Notify the reporting person so they see it in approvals
         try:
-            from sqlalchemy import select as sa_select
-
-            from app.models.user import Profile
-            from app.utils.notifications import create_notification
-
             me_prof = (
                 (await db.execute(sa_select(Profile).where(Profile.user_id == uid)))
                 .scalars()
@@ -191,11 +234,6 @@ async def apply_leave(
 
     # Notify the reporting person so they see it in approvals
     try:
-        from sqlalchemy import select as sa_select
-
-        from app.models.user import Profile
-        from app.utils.notifications import create_notification
-
         me_prof = (
             (await db.execute(sa_select(Profile).where(Profile.user_id == uid))).scalars().first()
         )
@@ -234,11 +272,6 @@ async def apply_leave(
 # ── Decide (approve / reject) ──────────────────────────────────────
 
 
-class DecidePayload(BaseModel):
-    status: str  # "approved" | "rejected"
-    reason: str = ""
-
-
 @router.post("/{request_id}/decide")
 async def decide_leave(
     request_id: str,
@@ -248,12 +281,6 @@ async def decide_leave(
 ):
     if payload.status not in ("approved", "rejected"):
         raise HTTPException(status_code=400, detail="Status must be 'approved' or 'rejected'")
-
-    from sqlalchemy import select as sa_select
-
-    from app.models.hr import LeaveType
-    from app.models.user import Profile
-    from app.utils.notifications import create_notification
 
     uid = user["user_id"]
     req = (
@@ -276,6 +303,15 @@ async def decide_leave(
     )
     boss_id = requester_prof.manager_id if requester_prof else None
     is_admin = user.get("is_admin", False) if isinstance(user, dict) else False
+
+    # ── Self-approval guard — nobody can approve/reject their own request ──
+    if uid == req.user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot approve or reject your own leave request",
+        )
+
+    # ── Authorisation: direct manager OR any admin (but NOT the requester) ──
     if uid != boss_id and not is_admin:
         raise HTTPException(status_code=403, detail="Not authorised to decide this request")
 
@@ -422,8 +458,6 @@ async def cancel_leave(
             .first()
         )
         if balance:
-            from datetime import date as _date
-
             days = (_date.fromisoformat(req.to_date) - _date.fromisoformat(req.from_date)).days + 1
             balance.used = max(0, balance.used - days)
             await db.commit()

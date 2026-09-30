@@ -403,6 +403,9 @@ export type Database = {
           auto_checkout_time?: string | null
           standard_daily_hours?: number | null
           fiscal_year_start?: string | null
+          score_weights_json?: string | null
+          tier_cutoffs_json?: string | null
+          kpi_targets_json?: string | null
         }
         Insert: {
           address?: string | null
@@ -423,6 +426,9 @@ export type Database = {
           auto_checkout_time?: string | null
           standard_daily_hours?: number | null
           fiscal_year_start?: string | null
+          score_weights_json?: string | null
+          tier_cutoffs_json?: string | null
+          kpi_targets_json?: string | null
         }
         Update: {
           address?: string | null
@@ -443,6 +449,9 @@ export type Database = {
           auto_checkout_time?: string | null
           standard_daily_hours?: number | null
           fiscal_year_start?: string | null
+          score_weights_json?: string | null
+          tier_cutoffs_json?: string | null
+          kpi_targets_json?: string | null
         }
         Relationships: []
       }
@@ -499,6 +508,7 @@ export type Database = {
           duration: string | null
           duration_minutes: number | null
           created_at: string
+          task_id: string | null
         }
         Insert: {
           id?: string
@@ -508,6 +518,7 @@ export type Database = {
           duration?: string | null
           duration_minutes?: number | null
           created_at?: string
+          task_id?: string | null
         }
         Update: {
           id?: string
@@ -517,6 +528,7 @@ export type Database = {
           duration?: string | null
           duration_minutes?: number | null
           created_at?: string
+          task_id?: string | null
         }
         Relationships: [
           {
@@ -962,6 +974,8 @@ export type Database = {
           entity_id: string | null
           details: string | null
           ip_address: string | null
+          device: string | null
+          location: string | null
           created_at: string
         }
         Insert: {
@@ -974,6 +988,8 @@ export type Database = {
           entity_id?: string | null
           details?: string | null
           ip_address?: string | null
+          device?: string | null
+          location?: string | null
           created_at?: string
         }
         Update: {
@@ -986,7 +1002,52 @@ export type Database = {
           entity_id?: string | null
           details?: string | null
           ip_address?: string | null
+          device?: string | null
+          location?: string | null
           created_at?: string
+        }
+        Relationships: []
+      }
+      device_sessions: {
+        Row: {
+          id: string
+          user_id: string
+          device_id: string
+          device_name: string | null
+          platform: string | null
+          user_agent: string | null
+          ip_address: string | null
+          latitude: number | null
+          longitude: number | null
+          accuracy_m: number | null
+          location_label: string | null
+          location_updated_at: string | null
+          is_active: boolean
+          last_seen: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          device_id: string
+          device_name?: string | null
+          platform?: string | null
+          user_agent?: string | null
+          ip_address?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          accuracy_m?: number | null
+          location_label?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          device_name?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          accuracy_m?: number | null
+          location_label?: string | null
+          is_active?: boolean
         }
         Relationships: []
       }

@@ -99,7 +99,7 @@ export function CardMeta({
           <MessageSquare className="h-3 w-3" /> {commentCount}
         </span>
       ) : null}
-      {check ? (
+      {check && check.total > 0 ? (
         <span className="inline-flex items-center gap-0.5">
           <ListChecks className="h-3 w-3" /> {check.done}/{check.total}
         </span>

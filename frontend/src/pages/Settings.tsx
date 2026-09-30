@@ -17,14 +17,21 @@ import {
   Mail, Trash2, Shield, Send, AlertTriangle, Loader2, Camera,
   CalendarDays as CalendarDaysIcon, Plus, Ban, Unlock,
   Globe, Moon, Sun, Lock, Eye, EyeOff, ShieldCheck, ScrollText, Activity, Clock,
-  Volume2, Play, Check, Sparkles, HardDrive,
+  Volume2, Play, Check, Sparkles, HardDrive, Gauge, MapPin, MonitorSmartphone, RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken } from "@/lib/api";
+import { apiList, apiCreate, apiUpdate, apiDelete, apiRpc, apiUpload, apiUpdatePassword, buildQuery, getToken, apiGet } from "@/lib/api";
+import {
+  fetchMyDevices, fetchDeviceConsent, setDeviceConsent, shareMyLocation,
+  revokeDevice, registerDevice, reverseGeocode, mapsLink, coordsLabel, getDeviceId,
+  type DeviceSession,
+} from "@/lib/device";
 import type { Tables } from "@/lib/db-types";
 import { PermissionsAdminTab } from "@/components/settings/PermissionsAdminTab";
+import { PerformanceCriteriaTab } from "@/components/settings/PerformanceCriteriaTab";
 import { PoliciesAdminTab } from "@/components/settings/PoliciesAdminTab";
 import { CorporateLogsTab } from "@/components/settings/CorporateLogsTab";
+import { DeviceAdminTab } from "@/components/settings/DeviceAdminTab";
 import { AIUsageTab } from "@/components/settings/AIUsageTab";
 import { StorageAdminTab } from "@/components/settings/StorageAdminTab";
 import {
@@ -38,12 +45,316 @@ const API = (import.meta.env.VITE_API_URL as string) || "http://localhost:8000";
 
 // ─── Profile Tab ───────────────────────────────────────────────────
 
+function timeAgo(iso?: string | null): string {
+  if (!iso) return "never";
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return "—";
+  const s = Math.floor((Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+/** Real location line for a device: stored label → reverse-geocoded area → raw coords + map link. */
+function DeviceLocation({ d }: { d: DeviceSession }) {
+  const [resolved, setResolved] = useState<string | null>(null);
+  useEffect(() => {
+    if (!d.location_label && d.latitude != null && d.longitude != null) {
+      let live = true;
+      reverseGeocode(d.latitude, d.longitude).then((l) => { if (live && l) setResolved(l); });
+      return () => { live = false; };
+    }
+  }, [d.latitude, d.longitude, d.location_label]);
+  const label = d.location_label || resolved;
+  if (label) {
+    return (
+      <span className="flex items-center gap-1.5 text-foreground">
+        <MapPin className="h-3 w-3 text-muted-foreground" /> {label}
+        {d.latitude != null && d.longitude != null && (
+          <a href={mapsLink(d.latitude, d.longitude)} target="_blank" rel="noreferrer"
+            className="text-[10px] text-primary hover:underline" title={coordsLabel(d.latitude, d.longitude)}>
+            Map
+          </a>
+        )}
+      </span>
+    );
+  }
+  if (d.latitude != null && d.longitude != null) {
+    return (
+      <a href={mapsLink(d.latitude, d.longitude)} target="_blank" rel="noreferrer"
+        className="flex items-center gap-1.5 text-foreground hover:underline"
+        title="Open in Google Maps">
+        <MapPin className="h-3 w-3 text-muted-foreground" /> {coordsLabel(d.latitude, d.longitude)}
+      </a>
+    );
+  }
+  return <span className="text-muted-foreground">Location off</span>;
+}
+
+function SecurityDevicesTab() {
+  const { user } = useAuth();
+  const [devices, setDevices] = useState<DeviceSession[]>([]);
+  const [devLoading, setDevLoading] = useState(true);
+  const [consent, setConsent] = useState(false);
+  const [savingConsent, setSavingConsent] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const [logs, setLogs] = useState<Tables<"audit_logs">[]>([]);
+  const myDeviceId = getDeviceId();
+
+  const reloadDevices = async () => {
+    try {
+      setDevices(await fetchMyDevices());
+    } catch {
+      setDevices([]);
+    }
+  };
+
+  useEffect(() => {
+    (async () => {
+      try {
+        if (!user) return;
+        await registerDevice();
+        const [devs, c] = await Promise.all([
+          fetchMyDevices().catch(() => [] as DeviceSession[]),
+          fetchDeviceConsent().catch(() => false),
+        ]);
+        setDevices(devs);
+        setConsent(c);
+      } catch {
+        setDevices([]);
+      } finally {
+        setDevLoading(false);
+      }
+      try {
+        if (user) setLogs(await apiGet<Tables<"audit_logs">[]>(`/api/audit-logs?limit=10&user_id=${user.id}`));
+      } catch {
+        setLogs([]);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  const toggleConsent = async (v: boolean) => {
+    setSavingConsent(true);
+    try {
+      const enabled = await setDeviceConsent(v);
+      setConsent(enabled);
+      toast({
+        title: enabled ? "Location tracking on" : "Location tracking off",
+        description: enabled
+          ? "Your browser location will be attached to this device."
+          : "Stored locations were cleared from all your devices.",
+      });
+      if (enabled) await handleShare();
+      else await reloadDevices();
+    } catch (e) {
+      toast({ title: "Error", description: e instanceof Error ? e.message : "Failed to save", variant: "destructive" });
+    }
+    setSavingConsent(false);
+  };
+
+  const handleShare = async () => {
+    setSharing(true);
+    try {
+      await shareMyLocation();
+      toast({ title: "Location shared", description: "Your current location is now on this device." });
+      await reloadDevices();
+    } catch (e) {
+      toast({ title: "Couldn't get location", description: e instanceof Error ? e.message : "Browser refused location access.", variant: "destructive" });
+    }
+    setSharing(false);
+  };
+
+  const handleRevoke = async (deviceId: string) => {
+    setRevoking(deviceId);
+    try {
+      await revokeDevice(deviceId);
+      toast({ title: "Device signed out" });
+      await reloadDevices();
+    } catch (e) {
+      toast({ title: "Error", description: e instanceof Error ? e.message : "Revoke failed", variant: "destructive" });
+    }
+    setRevoking(null);
+  };
+
+  return (
+    <div className="divide-y divide-border">
+      {/* Location tracking consent */}
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Location tracking</p>
+        <div className="flex items-center justify-between py-2 px-2 rounded hover:bg-muted/30">
+          <div>
+            <span className="text-[13px] font-medium">Share my location</span>
+            <p className="text-[11px] text-muted-foreground">Let this device attach your browser location (area name + coordinates) so managers can see where check-ins happen. Stored only with your consent.</p>
+          </div>
+          <Switch checked={consent} onCheckedChange={toggleConsent} disabled={savingConsent} className="scale-90" />
+        </div>
+        {consent && (
+          <div className="px-2 mt-1">
+            <Button onClick={handleShare} disabled={sharing} variant="outline" size="sm" className="h-7 text-[12px] gap-1.5">
+              {sharing ? <Loader2 className="h-3 w-3 animate-spin" /> : <MapPin className="h-3 w-3" />}
+              {sharing ? "Locating…" : "Share my current location"}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* My devices */}
+      <div className="px-4 md:px-6 py-4">
+        <div className="flex items-center justify-between mb-3">
+          <p className="text-[12px] text-muted-foreground font-medium">My devices &middot; {devices.length}</p>
+          <Button onClick={reloadDevices} variant="ghost" size="sm" className="h-6 text-[11px] gap-1">
+            <RefreshCw className="h-3 w-3" /> Refresh
+          </Button>
+        </div>
+        {devLoading ? (
+          <div className="flex justify-center py-6"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
+        ) : devices.length === 0 ? (
+          <div className="py-6 text-center text-[11px] text-muted-foreground">No devices registered yet.</div>
+        ) : (
+          <div className="space-y-3">
+            {devices.map((d) => (
+              <div key={d.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-border bg-muted/20">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <MonitorSmartphone className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="text-[12px] font-medium truncate">{d.device_name || "Unknown device"}</span>
+                    {d.device_id === myDeviceId && <Badge variant="secondary" className="text-[9px] h-4 px-1">This device</Badge>}
+                    {!d.is_active && <Badge variant="outline" className="text-[9px] h-4 px-1">Revoked</Badge>}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground mt-1">
+                    Last seen {timeAgo(d.last_seen)}
+                    {d.ip_address ? ` · ${d.ip_address}` : ""}
+                  </div>
+                </div>
+                <div className="flex flex-col items-start sm:items-end gap-1 text-[11px]">
+                  <DeviceLocation d={d} />
+                  {d.device_id !== myDeviceId && d.is_active && (
+                    <Button
+                      variant="ghost" size="sm" onClick={() => handleRevoke(d.device_id)}
+                      disabled={revoking === d.device_id}
+                      className="h-6 text-[11px] text-muted-foreground hover:text-destructive px-1"
+                    >
+                      {revoking === d.device_id ? <Loader2 className="h-3 w-3 animate-spin" /> : "Sign out device"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Recent activity */}
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Recent activity</p>
+        <p className="text-[11px] text-muted-foreground mb-4">Your recent logins and system activity. If you notice anything unusual, please change your password.</p>
+        {logs.length === 0 ? (
+          <div className="py-6 text-center text-[11px] text-muted-foreground">No recent activity found.</div>
+        ) : (
+          <div className="space-y-3">
+            {logs.map((log) => (
+              <div key={log.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-border bg-muted/20">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12px] font-medium uppercase">{log.action}</span>
+                    <Badge variant="outline" className="text-[9px] h-4 px-1 capitalize">{log.entity_type}</Badge>
+                  </div>
+                  <div className="text-[11px] text-muted-foreground mt-1">
+                    {new Date(log.created_at).toLocaleString()}
+                    {log.device ? ` · ${String(log.device).slice(0, 60)}` : ""}
+                  </div>
+                </div>
+                <div className="flex flex-col items-start sm:items-end text-[11px]">
+                  <span className="flex items-center gap-1.5 text-foreground">
+                    <Globe className="h-3 w-3 text-muted-foreground" /> {log.ip_address || "127.0.0.1"}
+                  </span>
+                  {log.location && <span className="flex items-center gap-1.5 text-foreground mt-0.5"><MapPin className="h-3 w-3 text-muted-foreground" /> {log.location}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ProfileTab() {
+  return (
+    <Tabs defaultValue="general" className="flex flex-col h-full relative">
+      <div className="px-4 md:px-6 pt-3 border-b border-border bg-card sticky top-0 z-10">
+        <TabsList className="bg-transparent h-auto p-0 gap-6">
+          <TabsTrigger value="general" className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary border-b-2 border-transparent rounded-none px-1 py-1.5 text-[12px]">
+            General Settings
+          </TabsTrigger>
+          <TabsTrigger value="notifications" className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary border-b-2 border-transparent rounded-none px-1 py-1.5 text-[12px]">
+            Notifications
+          </TabsTrigger>
+          <TabsTrigger value="security" className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary border-b-2 border-transparent rounded-none px-1 py-1.5 text-[12px]">
+            Security & Devices
+          </TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="general" className="m-0 focus-visible:outline-none">
+        <ProfileGeneralTab />
+      </TabsContent>
+      <TabsContent value="notifications" className="m-0 focus-visible:outline-none">
+        <NotificationsTab />
+      </TabsContent>
+      <TabsContent value="security" className="m-0 focus-visible:outline-none">
+        <SecurityDevicesTab />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function ProfileGeneralTab() {
   const { user, profile, refreshProfile } = useAuth();
   const [newPassword, setNewPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  
+  const [theme, setThemeState] = useState<string>(() => {
+    if (typeof window !== "undefined") return document.documentElement.classList.contains("dark") ? "dark" : "light";
+    return "dark";
+  });
+  const [language, setLanguage] = useState(() => localStorage.getItem("mk_lang") || "en");
+  const [timezone, setTimezone] = useState(() => localStorage.getItem("mk_tz") || "Asia/Kolkata");
+  const [dateFormat, setDateFormat] = useState(() => localStorage.getItem("mk_date_format") || "dd MMM yyyy");
+  const [compactMode, setCompactMode] = useState(() => localStorage.getItem("mk_compact") === "true");
+  const [savingGeneral, setSavingGeneral] = useState(false);
+
+  const toggleTheme = (value: string) => {
+    setThemeState(value);
+    if (value === "dark") { document.documentElement.classList.add("dark"); localStorage.setItem("theme", "dark"); }
+    else { document.documentElement.classList.remove("dark"); localStorage.setItem("theme", "light"); }
+  };
+
+  const handleSaveGeneral = async () => {
+    setSavingGeneral(true);
+    localStorage.setItem("mk_lang", language);
+    localStorage.setItem("mk_tz", timezone);
+    localStorage.setItem("mk_date_format", dateFormat);
+    localStorage.setItem("mk_compact", String(compactMode));
+    if (compactMode) {
+      document.documentElement.classList.add("compact");
+    } else {
+      document.documentElement.classList.remove("compact");
+    }
+    await new Promise(r => setTimeout(r, 300));
+    toast({ title: "Settings saved" });
+    setSavingGeneral(false);
+  };
+
+  const timezones = [
+    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo",
+    "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
+    "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC",
+  ];
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -170,6 +481,74 @@ function ProfileTab() {
         </div>
         <Button onClick={handleChangePassword} disabled={changingPassword || !newPassword} variant="outline" size="sm" className="h-7 text-[12px] mt-2">
           {changingPassword && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Update Password
+        </Button>
+      </div>
+
+      {/* General Settings */}
+      <div className="px-4 md:px-6 py-4 border-t border-border mt-4 pt-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Appearance</p>
+        <div className="flex items-center justify-between max-w-lg">
+          <span className="text-[13px]">Theme</span>
+          <Select value={theme} onValueChange={toggleTheme}>
+            <SelectTrigger className="w-[100px] h-7 text-[12px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="light"><span className="flex items-center gap-1.5"><Sun className="h-3 w-3" /> Light</span></SelectItem>
+              <SelectItem value="dark"><span className="flex items-center gap-1.5"><Moon className="h-3 w-3" /> Dark</span></SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex items-center justify-between max-w-lg mt-2">
+          <div>
+            <span className="text-[13px]">Compact Mode</span>
+            <p className="text-[11px] text-muted-foreground">Reduce spacing and padding throughout the UI</p>
+          </div>
+          <Switch checked={compactMode} onCheckedChange={setCompactMode} className="scale-90" />
+        </div>
+      </div>
+
+      <div className="px-4 md:px-6 py-4">
+        <p className="text-[12px] text-muted-foreground font-medium mb-3">Regional</p>
+        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
+          <div className="space-y-1">
+            <Label className="text-[12px]">Language</Label>
+            <Select value={language} onValueChange={setLanguage}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="hi">Hindi</SelectItem>
+                <SelectItem value="ar">Arabic</SelectItem>
+                <SelectItem value="es">Spanish</SelectItem>
+                <SelectItem value="fr">French</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Time Zone</Label>
+            <Select value={timezone} onValueChange={setTimezone}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {timezones.map(tz => <SelectItem key={tz} value={tz}>{tz.replace(/_/g, " ")}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[12px]">Date Format</Label>
+            <Select value={dateFormat} onValueChange={setDateFormat}>
+              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="dd MMM yyyy">26 Aug 2026</SelectItem>
+                <SelectItem value="dd/MM/yyyy">26/08/2026</SelectItem>
+                <SelectItem value="MM/dd/yyyy">08/26/2026</SelectItem>
+                <SelectItem value="yyyy-MM-dd">2026-08-26</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      <div className="px-4 md:px-6 py-4 pb-6">
+        <Button onClick={handleSaveGeneral} disabled={savingGeneral} size="sm" className="h-7 text-[12px]">
+          {savingGeneral && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save General Settings
         </Button>
       </div>
     </div>
@@ -651,118 +1030,7 @@ function NotificationsTab() {
   );
 }
 
-// ─── General Tab ───────────────────────────────────────────────────
 
-function GeneralTab() {
-  const [theme, setThemeState] = useState<string>(() => {
-    if (typeof window !== "undefined") return document.documentElement.classList.contains("dark") ? "dark" : "light";
-    return "dark";
-  });
-  const [language, setLanguage] = useState(() => localStorage.getItem("mk_lang") || "en");
-  const [timezone, setTimezone] = useState(() => localStorage.getItem("mk_tz") || "Asia/Kolkata");
-  const [dateFormat, setDateFormat] = useState(() => localStorage.getItem("mk_date_format") || "dd MMM yyyy");
-  const [compactMode, setCompactMode] = useState(() => localStorage.getItem("mk_compact") === "true");
-  const [saving, setSaving] = useState(false);
-
-  const toggleTheme = (value: string) => {
-    setThemeState(value);
-    if (value === "dark") { document.documentElement.classList.add("dark"); localStorage.setItem("theme", "dark"); }
-    else { document.documentElement.classList.remove("dark"); localStorage.setItem("theme", "light"); }
-  };
-
-  const handleSaveGeneral = async () => {
-    setSaving(true);
-    localStorage.setItem("mk_lang", language);
-    localStorage.setItem("mk_tz", timezone);
-    localStorage.setItem("mk_date_format", dateFormat);
-    localStorage.setItem("mk_compact", String(compactMode));
-    if (compactMode) {
-      document.documentElement.classList.add("compact");
-    } else {
-      document.documentElement.classList.remove("compact");
-    }
-    await new Promise(r => setTimeout(r, 300));
-    toast({ title: "Settings saved" });
-    setSaving(false);
-  };
-
-  const timezones = [
-    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo",
-    "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles",
-    "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC",
-  ];
-
-  return (
-    <div className="divide-y divide-border">
-      <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Appearance</p>
-        <div className="flex items-center justify-between max-w-lg">
-          <span className="text-[13px]">Theme</span>
-          <Select value={theme} onValueChange={toggleTheme}>
-            <SelectTrigger className="w-[100px] h-7 text-[12px]"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="light"><span className="flex items-center gap-1.5"><Sun className="h-3 w-3" /> Light</span></SelectItem>
-              <SelectItem value="dark"><span className="flex items-center gap-1.5"><Moon className="h-3 w-3" /> Dark</span></SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center justify-between max-w-lg mt-2">
-          <div>
-            <span className="text-[13px]">Compact Mode</span>
-            <p className="text-[11px] text-muted-foreground">Reduce spacing and padding throughout the UI</p>
-          </div>
-          <Switch checked={compactMode} onCheckedChange={setCompactMode} className="scale-90" />
-        </div>
-      </div>
-
-      <div className="px-4 md:px-6 py-4">
-        <p className="text-[12px] text-muted-foreground font-medium mb-3">Regional</p>
-        <div className="grid gap-3 sm:grid-cols-2 max-w-lg">
-          <div className="space-y-1">
-            <Label className="text-[12px]">Language</Label>
-            <Select value={language} onValueChange={setLanguage}>
-              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="en">English</SelectItem>
-                <SelectItem value="hi">Hindi</SelectItem>
-                <SelectItem value="ar">Arabic</SelectItem>
-                <SelectItem value="es">Spanish</SelectItem>
-                <SelectItem value="fr">French</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Time Zone</Label>
-            <Select value={timezone} onValueChange={setTimezone}>
-              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {timezones.map(tz => <SelectItem key={tz} value={tz}>{tz.replace(/_/g, " ")}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-[12px]">Date Format</Label>
-            <Select value={dateFormat} onValueChange={setDateFormat}>
-              <SelectTrigger className="h-8 text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="dd MMM yyyy">26 Aug 2026</SelectItem>
-                <SelectItem value="dd/MM/yyyy">26/08/2026</SelectItem>
-                <SelectItem value="MM/dd/yyyy">08/26/2026</SelectItem>
-                <SelectItem value="yyyy-MM-dd">2026-08-26</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      </div>
-
-      <div className="px-4 md:px-6 py-4">
-        <Button onClick={handleSaveGeneral} disabled={saving} size="sm" className="h-7 text-[12px]">
-          {saving && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />} Save Settings
-        </Button>
-      </div>
-    </div>
-  );
-}
 
 // ─── Leave Policy & Holidays Tab (admin) ──────────────────────────
 
@@ -802,14 +1070,8 @@ function LeaveAdminTab() {
     queryKey: ["company_settings"],
     queryFn: async () => {
       try {
-        const t = getToken();
-        const res = await fetch(`${API}/api/g/company_settings`, {
-          headers: t ? { Authorization: `Bearer ${t}` } : {},
-        });
-        if (!res.ok) return [];
-        const json = await res.json();
-        if (!json) return [];
-        return Array.isArray(json) ? json : [json];
+        const res = await apiList<Tables<"company_settings">>("company_settings");
+        return Array.isArray(res) ? res : [];
       } catch {
         return [];
       }
@@ -837,7 +1099,6 @@ function LeaveAdminTab() {
   const saveWorkingHours = async () => {
     setSavingWorkingHours(true);
     try {
-      const t = getToken();
       const payload: any = {
         work_start_time: workStartTime,
         work_end_time: workEndTime,
@@ -851,31 +1112,9 @@ function LeaveAdminTab() {
       }
 
       if (companySetting?.id) {
-        const res = await fetch(`${API}/api/g/company_settings?eq__id=${companySetting.id}`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...(t ? { Authorization: `Bearer ${t}` } : {}),
-          },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || "Failed to update working hours");
-        }
+        await apiUpdate("company_settings", `eq__id=${companySetting.id}`, payload);
       } else {
-        const res = await fetch(`${API}/api/g/company_settings`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(t ? { Authorization: `Bearer ${t}` } : {}),
-          },
-          body: JSON.stringify({ ...payload, company_name: "Markom Workplace" }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || "Failed to save working hours");
-        }
+        await apiCreate("company_settings", { ...payload, company_name: "Markom Workplace" });
       }
 
       toast({ title: "Working hours & attendance schedule saved" });
@@ -1090,7 +1329,7 @@ export default function Settings() {
             <div className="md:w-44 shrink-0 border-b md:border-b-0 md:border-r border-border">
               <TabsList className="flex md:flex-col items-stretch w-full bg-transparent h-auto p-1.5 gap-px">
                 <TabsTrigger value="profile" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <User className="h-3.5 w-3.5" /> Profile
+                  <User className="h-3.5 w-3.5" /> Personalization
                 </TabsTrigger>
                 {canManageHR && (
                   <TabsTrigger value="team" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
@@ -1107,9 +1346,19 @@ export default function Settings() {
                     <ShieldCheck className="h-3.5 w-3.5" /> Access Control
                   </TabsTrigger>
                 )}
+                {isAdmin && (
+                  <TabsTrigger value="performance-criteria" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <Gauge className="h-3.5 w-3.5" /> Performance Criteria
+                  </TabsTrigger>
+                )}
                 {canManageHR && (
                   <TabsTrigger value="policies" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
                     <ScrollText className="h-3.5 w-3.5" /> Policies
+                  </TabsTrigger>
+                )}
+                {canManageHR && (
+                  <TabsTrigger value="devices" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
+                    <MonitorSmartphone className="h-3.5 w-3.5" /> Devices
                   </TabsTrigger>
                 )}
                 {isAdmin && (
@@ -1117,12 +1366,7 @@ export default function Settings() {
                     <Activity className="h-3.5 w-3.5" /> Corporate Logs
                   </TabsTrigger>
                 )}
-                <TabsTrigger value="notifications" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <Bell className="h-3.5 w-3.5" /> Notifications
-                </TabsTrigger>
-                <TabsTrigger value="general" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full">
-                  <SettingsIcon className="h-3.5 w-3.5" /> General
-                </TabsTrigger>
+
                 <TabsTrigger value="ai-usage" className="justify-start gap-1.5 text-[12px] h-7 px-2 data-[state=active]:bg-muted w-full text-foreground font-medium">
                   <Sparkles className="h-3.5 w-3.5 text-primary" /> AI Usage & Cost
                 </TabsTrigger>
@@ -1139,10 +1383,11 @@ export default function Settings() {
               {canManageHR && <TabsContent value="team" className="m-0"><TeamTab /></TabsContent>}
               {canManageHR && <TabsContent value="storage" className="m-0"><StorageAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="permissions" className="m-0"><PermissionsAdminTab /></TabsContent>}
+              {isAdmin && <TabsContent value="performance-criteria" className="m-0"><PerformanceCriteriaTab /></TabsContent>}
               {canManageHR && <TabsContent value="policies" className="m-0"><PoliciesAdminTab /></TabsContent>}
+              {canManageHR && <TabsContent value="devices" className="m-0"><DeviceAdminTab /></TabsContent>}
               {isAdmin && <TabsContent value="logs" className="m-0"><CorporateLogsTab /></TabsContent>}
-              <TabsContent value="notifications" className="m-0"><NotificationsTab /></TabsContent>
-              <TabsContent value="general" className="m-0"><GeneralTab /></TabsContent>
+
               <TabsContent value="ai-usage" className="m-0"><AIUsageTab /></TabsContent>
               {canManageHR && <TabsContent value="leave" className="m-0"><LeaveAdminTab /></TabsContent>}
             </div>

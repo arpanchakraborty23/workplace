@@ -4,6 +4,7 @@ Usage:
     from app.services.redis import init_redis, close_redis, get_redis
 """
 
+import contextlib
 import logging
 
 import redis.asyncio as aioredis
@@ -38,10 +39,8 @@ async def init_redis() -> aioredis.Redis | None:
 async def close_redis() -> None:
     global _client
     if _client is not None:
-        try:
+        with contextlib.suppress(Exception):
             await _client.aclose()
-        except Exception:
-            pass
         _client = None
         logger.info("redis: connection closed")
 

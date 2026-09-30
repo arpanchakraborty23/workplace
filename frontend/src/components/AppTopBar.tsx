@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import { apiList, apiUpdate, buildQuery } from "@/lib/api";
 import { useNotificationSound } from "@/hooks/use-notification-sound";
+import { MANUAL_STATUSES, presenceMeta, setMyPresence, usePresence } from "@/lib/presence";
+import { PresenceDot } from "@/components/PresenceDot";
 
 function useBreadcrumbs() {
   const location = useLocation();
@@ -92,6 +94,9 @@ export function AppTopBar() {
   const inputRef = useRef<HTMLInputElement>(null);
   const unread = notifs.filter((n) => n.unread).length;
   const { play: playNotifSound } = useNotificationSound();
+  const { presence, refresh: refreshPresence } = usePresence();
+  const [settingPresence, setSettingPresence] = useState(false);
+  const presenceStatus = presence?.effective_status || "offline";
 
   const visibleGroups = useMemo(() => filterNavGroups(navGroups, permissions), [permissions]);
 
@@ -391,10 +396,13 @@ export function AppTopBar() {
         {/* Profile */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full" aria-label="Profile">
-              <Avatar className="h-7 w-7">
-                <AvatarFallback className="bg-primary/15 text-primary text-[11px] leading-none">{initials}</AvatarFallback>
-              </Avatar>
+            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full" aria-label={`Profile (${presenceMeta(presenceStatus).label})`}>
+              <span className="relative inline-flex">
+                <Avatar className="h-7 w-7">
+                  <AvatarFallback className="bg-primary/15 text-primary text-[11px] leading-none">{initials}</AvatarFallback>
+                </Avatar>
+                <PresenceDot status={presenceStatus} size="xs" className="absolute -bottom-0.5 -right-0.5" />
+              </span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
@@ -402,8 +410,38 @@ export function AppTopBar() {
               <div className="flex flex-col">
                 <span className="text-[12px] font-medium">{profile?.full_name || "User"}</span>
                 <span className="text-[11px] text-muted-foreground">{profile?.email || profile?.full_name || ""}</span>
+                <span className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <PresenceDot status={presenceStatus} size="xs" className="ring-0" />
+                  {presenceMeta(presenceStatus).label}
+                  {presence?.message ? <span className="truncate italic">· {presence.message}</span> : null}
+                </span>
               </div>
             </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {MANUAL_STATUSES.map((s) => (
+              <DropdownMenuItem
+                key={s.value}
+                className="text-[12px] gap-2"
+                disabled={settingPresence}
+                onSelect={async (e) => {
+                  e.preventDefault();
+                  setSettingPresence(true);
+                  try {
+                    await setMyPresence(s.value);
+                    await refreshPresence();
+                  } catch {
+                    /* keep last known */
+                  }
+                  setSettingPresence(false);
+                }}
+              >
+                <PresenceDot status={s.value} size="xs" className="ring-0" />
+                {s.label}
+                {presence?.status === s.value && presence?.source === "manual" && (
+                  <span className="ml-auto text-[10px] text-primary">●</span>
+                )}
+              </DropdownMenuItem>
+            ))}
             <DropdownMenuSeparator />
             {permissions.settings !== false && (
               <DropdownMenuItem className="text-[12px] gap-2" onSelect={() => navigate("/settings")}>

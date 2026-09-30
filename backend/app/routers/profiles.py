@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,21 +14,16 @@ from app.core.roles import (
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.user import Profile, RolePermission, UserPermission, UserRole
-from app.services.cache import invalidate_table
+from app.schemas.profiles import (
+    ProfileUpdate,
+    RolePermissionsPayload,
+    RoleUpdate,
+    UserPermissionsPayload,
+)
+from app.services.cache import CacheKeys, cache, invalidate_table
+from app.utils.profiles import _group_user_overrides, _load_permission_rows, _role_effective_matrix
 
 router = APIRouter(prefix="/api", tags=["profiles"])
-
-
-class ProfileUpdate(BaseModel):
-    full_name: str | None = None
-    department: str | None = None
-    designation: str | None = None
-    job_title: str | None = None
-    employment_type: str | None = None
-    join_date: str | None = None
-    phone: str | None = None
-    avatar_url: str | None = None
-    manager_id: str | None = None
 
 
 # Dict-driven field mapper instead of if/else
@@ -48,8 +42,7 @@ UPDATABLE_FIELDS = {
 
 @router.get("/profiles")
 async def list_profiles(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    rows = (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
-    return rows
+    return (await db.execute(select(Profile).order_by(Profile.full_name))).scalars().all()
 
 
 @router.get("/profiles/{user_id}")
@@ -85,8 +78,6 @@ async def update_profile(
     await event_bus.broadcast("profiles", "update", str(user_id) or "")
     await invalidate_table("profiles", str(user_id))
     try:
-        from app.services.cache import CacheKeys, cache
-
         await cache.delete(CacheKeys.user(user_id))
         cache.clear_l1()
     except Exception:
@@ -98,10 +89,6 @@ async def update_profile(
 async def list_roles(db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
     rows = (await db.execute(select(UserRole))).scalars().all()
     return [{"user_id": r.user_id, "role": r.role} for r in rows]
-
-
-class RoleUpdate(BaseModel):
-    role: str
 
 
 ROLE_TONE: dict[str, str] = {r: r for r in ROLES}  # admin/manager/team_lead/employee all valid
@@ -127,8 +114,6 @@ async def update_role(
     await invalidate_table("user_roles", str(user_id))
     # Session cache: force re-read from DB on next request (Option 3 — session ends -> DB)
     try:
-        from app.services.cache import CacheKeys, cache
-
         await cache.delete(CacheKeys.user(user_id))
         cache.clear_l1()
     except Exception:
@@ -139,30 +124,6 @@ async def update_role(
 # ---------------------------------------------------------------------------
 # Dynamic page-level permissions
 # ---------------------------------------------------------------------------
-
-
-async def _load_permission_rows(db: AsyncSession):
-    """Load all role_permissions + user_permissions rows once."""
-    rp = (await db.execute(select(RolePermission))).scalars().all()
-    up = (await db.execute(select(UserPermission))).scalars().all()
-    role_rows = [(r.role, r.page_key, r.granted) for r in rp]
-    user_rows = [(u.user_id, u.page_key, u.granted) for u in up]
-    return role_rows, user_rows
-
-
-def _role_effective_matrix(role_rows: list[tuple[str, str, bool]]) -> dict[str, dict[str, bool]]:
-    """Effective per-role matrix (defaults merged with stored role overrides)."""
-    matrix: dict[str, dict[str, bool]] = {}
-    for role in ROLES:
-        matrix[role] = resolve_permissions([role], role_rows, [], "")
-    return matrix
-
-
-def _group_user_overrides(user_rows: list[tuple[str, str, bool]]) -> dict[str, dict[str, bool]]:
-    out: dict[str, dict[str, bool]] = {}
-    for uid, pk, g in user_rows:
-        out.setdefault(uid, {})[pk] = g
-    return out
 
 
 @router.get("/permissions")
@@ -176,11 +137,6 @@ async def get_my_permissions(db: AsyncSession = Depends(get_db), cur=Depends(get
         "effective": effective,
         "user_overrides": overrides,
     }
-
-
-class RolePermissionsPayload(BaseModel):
-    role: str
-    permissions: dict[str, bool]  # full page -> granted map for that role
 
 
 @router.get("/admin/permissions/matrix")
@@ -246,10 +202,6 @@ async def get_user_permissions(
         "effective": effective,
         "user_overrides": overrides,
     }
-
-
-class UserPermissionsPayload(BaseModel):
-    permissions: dict[str, bool]  # page -> granted (subset = the overrides the admin wants)
 
 
 @router.put("/admin/permissions/user/{user_id}")

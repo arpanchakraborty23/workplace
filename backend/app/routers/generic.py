@@ -1,9 +1,21 @@
+import asyncio as _aio
+import re
+import uuid as _m_uuid
+import uuid as _uuid
+
+from app.core.ist import now_ist
+from app.db.session import async_session
+from app.models.workplace import Message as WorkplaceMessage
+from app.services.ai_studio import AIStudioService
+from app.services.attendance import run_auto_checkout
+from app.services.chat_stream import add_pending_message, get_pending_messages
+from app.services.policy_ai import process_policy_channel_message
+
 """Generic CRUD router using dict-driven dispatch — no if/else chains.
 Provides PostgREST-like query params for the frontend adapter.
 """
 
 import asyncio
-import json
 import logging
 import sys
 from datetime import datetime
@@ -33,6 +45,8 @@ logger = logging.getLogger("markom")
 router = APIRouter(prefix="/api", tags=["generic"])
 
 # Dict maps table name -> model class
+import contextlib
+
 from app.models.audit import AuditLog
 from app.models.hr import (
     Attendance,
@@ -65,31 +79,7 @@ from app.models.workplace import (
     Message,
     WorkplaceFile,
 )
-
-
-def _audit(
-    request: Request,
-    user: dict,
-    action: str,
-    entity_type: str,
-    entity_id: str | None,
-    details: dict | None = None,
-):
-    try:
-        ip = request.client.host if request.client else None
-    except Exception:
-        ip = None
-    return AuditLog(
-        user_id=user.get("user_id", "unknown"),
-        user_email=getattr(user.get("profile"), "email", None) if user.get("profile") else None,
-        user_name=getattr(user.get("profile"), "full_name", None) if user.get("profile") else None,
-        action=action,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        details=json.dumps(details, default=str) if details else None,
-        ip_address=ip,
-    )
-
+from app.utils.generic import _apply_filters, _audit, _serialize_row
 
 TABLE_MAP: dict[str, Any] = {
     "clients": Client,
@@ -124,61 +114,8 @@ TABLE_MAP: dict[str, Any] = {
 }
 
 
-def _serialize_row(obj: Any, model: Any) -> dict[str, Any]:
-    return {column.name: getattr(obj, column.name) for column in model.__table__.columns}
-
-
 # Operator map — dict dispatch
 OP_MAP: dict[str, Any] = {}
-
-
-def _coerce(colattr, v):
-    """Best-effort coercion of a query-string value to the column's Python type
-    so numeric/boolean comparisons work (URL params arrive as strings)."""
-    pytype = getattr(getattr(colattr, "type", None), "python_type", None)
-    if pytype is bool:
-        return v in (True, "true", "True", "1", 1)
-    if pytype in (int, float):
-        try:
-            return pytype(v)
-        except (TypeError, ValueError):
-            return v
-    return v
-
-
-def _apply_filters(stmt, model, params: dict):
-    # Canonical forms: `col=val` (eq) or `op__col=val` where op in
-    # eq/neq/gt/gte/lt/lte/in/ilike. `in` values are comma-separated.
-    # `ilike` does case-insensitive pattern match (%val%).
-    for k, v in params.items():
-        if k in ("order", "limit", "offset", "single", "select"):
-            continue
-        if "__" in k:
-            op, col = k.split("__", 1)
-        else:
-            op, col = "eq", k
-        if not hasattr(model, col):
-            continue
-        colattr = getattr(model, col)
-        if op == "in":
-            vals = v.split(",") if isinstance(v, str) else (v if isinstance(v, list) else [v])
-            vals = [_coerce(colattr, x) for x in vals]
-            stmt = stmt.where(colattr.in_(vals))
-        elif op == "eq":
-            stmt = stmt.where(colattr == _coerce(colattr, v))
-        elif op == "neq":
-            stmt = stmt.where(colattr != _coerce(colattr, v))
-        elif op == "gt":
-            stmt = stmt.where(colattr > _coerce(colattr, v))
-        elif op == "gte":
-            stmt = stmt.where(colattr >= _coerce(colattr, v))
-        elif op == "lt":
-            stmt = stmt.where(colattr < _coerce(colattr, v))
-        elif op == "lte":
-            stmt = stmt.where(colattr <= _coerce(colattr, v))
-        elif op == "ilike":
-            stmt = stmt.where(colattr.ilike(f"%{v}%"))
-    return stmt
 
 
 @router.get("/g/{table}")
@@ -194,8 +131,6 @@ async def generic_list(
         # even if the background scheduler was down at 21:00.
         if table == "attendance":
             try:
-                from app.services.attendance import run_auto_checkout
-
                 await run_auto_checkout(db)
             except Exception as ae:
                 logger.warning(f"lazy auto-checkout skipped: {ae}")
@@ -212,21 +147,21 @@ async def generic_list(
         team_lead = normalize_role(user.get("role")) == "team_lead"
         is_hr = normalize_role(user.get("role")) == "hr" or "hr" in user.get("roles", [])
 
-        # Employees cannot read projects/clients at all
+        # Employees cannot read blocked tables
         if table in EMPLOYEE_BLOCKED_TABLES and employee:
             raise HTTPException(
-                status_code=403, detail="Forbidden: employees cannot access projects or clients"
+                status_code=403, detail="Forbidden: employees cannot access this resource"
             )
 
-        # Team leads cannot read clients
+        # Team leads cannot read blocked tables
         if table in TEAM_LEAD_BLOCKED_TABLES and team_lead:
             raise HTTPException(
-                status_code=403, detail="Forbidden: team leads cannot access clients"
+                status_code=403, detail="Forbidden: team leads cannot access this resource"
             )
 
-        # HR cannot read clients (unless explicitly granted admin or manager)
+        # HR cannot read blocked tables (unless explicitly granted admin or manager)
         if table in HR_BLOCKED_TABLES and is_hr and not is_manager:
-            raise HTTPException(status_code=403, detail="Forbidden: HR cannot access clients")
+            raise HTTPException(status_code=403, detail="Forbidden: HR cannot access this resource")
 
         # Non-managers (team leads and employees) only see projects they are
         # connected to: lead, creator, project member, or assigned via task_assignees.
@@ -277,6 +212,72 @@ async def generic_list(
             }
             if allowed_set:
                 stmt = stmt.where(model.id.in_(allowed_set))
+            else:
+                stmt = stmt.where(model.id == None)
+        elif table == "clients" and not is_manager:
+            # Non-managers only see clients for projects they deal with
+            uid = user.get("user_id")
+            proj_client_ids = (
+                (
+                    await db.execute(
+                        select(Project.client_id)
+                        .where(
+                            Project.client_id.isnot(None),
+                            or_(Project.lead_id == uid, Project.created_by == uid),
+                        )
+                        .union_all(
+                            select(Project.client_id)
+                            .join(ProjectMember, ProjectMember.project_id == Project.id)
+                            .where(ProjectMember.user_id == uid, Project.client_id.isnot(None))
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assignee_task_ids = []
+            try:
+                assignee_task_ids = list(
+                    (
+                        await db.execute(
+                            select(TaskAssignee.task_id).where(TaskAssignee.user_id == uid)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            except Exception:
+                assignee_task_ids = []
+            task_client_ids: list[str | None] = []
+            if assignee_task_ids:
+                try:
+                    task_proj_ids = list(
+                        (
+                            await db.execute(
+                                select(Task.project_id).where(Task.id.in_(assignee_task_ids))
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    if task_proj_ids:
+                        task_client_ids = list(
+                            (
+                                await db.execute(
+                                    select(Project.client_id).where(
+                                        Project.id.in_([p for p in task_proj_ids if p is not None]),
+                                        Project.client_id.isnot(None),
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                except Exception:
+                    task_client_ids = []
+            allowed_client_set = {c for c in (list(proj_client_ids) + task_client_ids) if c}
+            if allowed_client_set:
+                stmt = stmt.where(model.id.in_(allowed_client_set))
             else:
                 stmt = stmt.where(model.id == None)
         elif table == "task_assignees" and not is_manager:
@@ -395,10 +396,8 @@ async def generic_list(
                     stmt = stmt.order_by(asc(col) if direction == "asc" else desc(col))
         stmt = stmt.limit(limit)
         if offset:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 stmt = stmt.offset(max(int(offset), 0))
-            except (TypeError, ValueError):
-                pass
 
         if table == "messages":
             res = await db.execute(stmt)
@@ -415,8 +414,6 @@ async def generic_list(
             # Fetch pending in-flight messages from Redis Stream buffer
             cid = q.get("eq__channel_id") or q.get("channel_id")
             if cid:
-                from app.services.chat_stream import get_pending_messages
-
                 pending = await get_pending_messages(str(cid))
                 for pmsg in pending:
                     pid = str(pmsg.get("id", ""))
@@ -521,10 +518,38 @@ async def generic_insert(
                 )
             clean["user_id"] = user.get("user_id")
 
-        # Attendance guard: reject multiple check-ins on the same day
+        # Attendance guard: reject check-in on weekends (Sat/Sun), holidays, and reject duplicates
         if table == "attendance":
             uid = clean.get("user_id") or user.get("user_id")
             wdate = clean.get("work_date")
+            if not wdate and clean.get("check_in"):
+                wdate = str(clean["check_in"])[:10]
+
+            if wdate:
+                # 1. Reject weekends (Saturday = 5, Sunday = 6)
+                try:
+                    d_obj = datetime.strptime(wdate, "%Y-%m-%d").date()
+                    if d_obj.weekday() in (5, 6):
+                        day_name = "Saturday" if d_obj.weekday() == 5 else "Sunday"
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Attendance check-in rejected: {day_name} ({wdate}) is an office off day (Weekend). Check-ins are not permitted on weekends.",
+                        )
+                except ValueError:
+                    pass
+
+                # 2. Reject company holidays
+                hol = (
+                    (await db.execute(select(CompanyHoliday).where(CompanyHoliday.date == wdate)))
+                    .scalars()
+                    .first()
+                )
+                if hol:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Attendance check-in rejected: {wdate} is an official office holiday ({hol.name}). Check-ins are not permitted on holidays.",
+                    )
+
             if uid and wdate:
                 existing_att = (
                     (
@@ -561,8 +586,6 @@ async def generic_insert(
                                 )
                             )
                             if not m_exists:
-                                import uuid as _m_uuid
-
                                 db.add(
                                     ChannelMember(
                                         id=str(_m_uuid.uuid4()),
@@ -581,8 +604,6 @@ async def generic_insert(
                 # generate id now so frontend gets real id even while queued (worker reuses it)
                 cols = {c.name for c in model.__table__.columns}
                 if "id" in cols and not clean.get("id"):
-                    import uuid as _uuid
-
                     clean["id"] = str(_uuid.uuid4())
                 # quick local cache for instant GET before worker commits (handles multiple hits)
                 try:
@@ -591,11 +612,8 @@ async def generic_insert(
                     queued_row = {**clean}
                     # ensure audit fields for preview
                     if "created_at" not in queued_row:
-                        from app.core.ist import now_ist
-
                         queued_row["created_at"] = now_ist().isoformat()
                     # we don't block on cache set
-                    import asyncio as _aio
 
                     # fire-and-forget cache warm
                     _aio.create_task(cache.set(f"queued:{clean.get('id')}", queued_row, ttl=10))
@@ -604,9 +622,6 @@ async def generic_insert(
 
                 # Chat real-time buffer: store in Redis with 120s TTL and broadcast immediately (<15ms)
                 if table == "messages" and clean.get("channel_id"):
-                    from app.core.ist import now_ist
-                    from app.services.chat_stream import add_pending_message
-
                     msg_preview = {**clean}
                     if "created_at" not in msg_preview:
                         msg_preview["created_at"] = now_ist().isoformat()
@@ -685,13 +700,6 @@ async def generic_insert(
 
                 async def _reply_ai_task():
                     try:
-                        import re
-
-                        from app.db.session import async_session
-                        from app.models.workplace import Message as WorkplaceMessage
-                        from app.services.ai_studio import execute_ai_request
-                        from app.services.policy_ai import process_policy_channel_message
-
                         async with async_session() as s:
                             if channel_id.startswith("policy:"):
                                 await process_policy_channel_message(s, channel_id, msg_content)
@@ -699,7 +707,9 @@ async def generic_insert(
                                 query_text = re.sub(
                                     r"^@ai\s*", "", msg_content, flags=re.IGNORECASE
                                 ).strip()
-                                ai_res = await execute_ai_request(s, query_text, model_mode="chat")
+                                ai_res = await AIStudioService.execute_ai_request(
+                                    s, query_text, model_mode="chat"
+                                )
                                 answer_text = ai_res.get("text", "")
                                 reply = WorkplaceMessage(
                                     channel_id=channel_id,
@@ -795,6 +805,34 @@ async def generic_update(
                         raise HTTPException(
                             status_code=400,
                             detail="Check-out has already been recorded for today. Second check-out or modification is not allowed.",
+                        )
+
+                # Reject check-in on weekend or holiday even if updating
+                wd = clean.get("work_date") or getattr(obj, "work_date", None)
+                if wd and ("check_in" in clean or not getattr(obj, "check_in", None)):
+                    try:
+                        d_obj = datetime.strptime(str(wd), "%Y-%m-%d").date()
+                        if d_obj.weekday() in (5, 6):
+                            day_name = "Saturday" if d_obj.weekday() == 5 else "Sunday"
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Attendance rejected: {day_name} ({wd}) is an office off day (Weekend). Check-ins are not permitted on weekends.",
+                            )
+                    except ValueError:
+                        pass
+                    hol = (
+                        (
+                            await db.execute(
+                                select(CompanyHoliday).where(CompanyHoliday.date == str(wd))
+                            )
+                        )
+                        .scalars()
+                        .first()
+                    )
+                    if hol:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Attendance rejected: {wd} is an official office holiday ({hol.name}). Check-ins are not permitted on holidays.",
                         )
 
                 # Early leave evaluation when check_out is being recorded
@@ -944,16 +982,12 @@ async def generic_delete(
             for ch in rows:
                 cid = getattr(ch, "id", None)
                 if cid:
-                    try:
+                    with contextlib.suppress(Exception):
                         await db.execute(
                             sa_delete(ChannelMember).where(ChannelMember.channel_id == cid)
                         )
-                    except Exception:
-                        pass
-                    try:
+                    with contextlib.suppress(Exception):
                         await db.execute(sa_delete(Message).where(Message.channel_id == cid))
-                    except Exception:
-                        pass
 
         # Cascade delete for projects
         if table == "projects":
@@ -1010,12 +1044,10 @@ async def generic_delete(
                                 pass
                         await db.delete(proj)
                     # Delete client-level files
-                    try:
+                    with contextlib.suppress(Exception):
                         await db.execute(
                             sa_delete(WorkplaceFile).where(WorkplaceFile.client_id == cid)
                         )
-                    except Exception:
-                        pass
 
         for obj in rows:
             try:

@@ -28,6 +28,7 @@ import {
   Eye,
   Download,
   HardDrive,
+  Loader2,
 } from "lucide-react";
 import { PageShell, KpiStrip, StatCard, Chip, EmptyState } from "@/components/workplace/PageShell";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -60,6 +61,40 @@ interface TeamAverages {
   total_employees: number;
   period_start: string;
   period_end: string;
+  prev_avg_score?: number | null;
+  prev_avg_completion_rate?: number | null;
+  avg_cycle_days?: number | null;
+  total_completed?: number;
+}
+
+interface CriteriaEcho {
+  weights: { completion: number; on_time: number; punctuality: number; hours: number };
+  cutoffs: { outstanding: number; exceeds: number; meets: number };
+  targets: {
+    major_priorities: string[];
+    urgent_multiplier: number;
+    high_multiplier: number;
+    target_cycle_days: number | null;
+    min_consistency_pct: number;
+    max_rework_pct: number;
+  };
+  effective_from: string | null;
+  decided_by: string;
+}
+
+interface CompanyBlock {
+  throughput: { total_completed: number; per_sub_period: { label: string; completed: number }[] };
+  on_time_rate: number;
+  tier_histogram: Record<string, number>;
+  absenteeism_rate: number;
+  avg_hours_fulfillment: number;
+  projects: { total: number; active: number; completed: number; overdue: number };
+  top_contributors: { user_id: string; full_name: string; contribution_share: number }[];
+}
+
+interface ScoreDeltas {
+  score: number | null;
+  completion_rate: number | null;
 }
 
 interface EmployeeSummary {
@@ -86,11 +121,23 @@ interface EmployeeSummary {
   logged_hours: number;
   target_hours: number;
   hours_fulfillment: number;
+  contribution_share?: number;
+  projects_count?: number;
+  high_impact_completed?: number;
+  impact_score?: number;
+  avg_cycle_days?: number | null;
+  rework_rate?: number;
+  checklist_depth?: number | null;
+  collaboration?: { comments: number; files: number; meetings: number; total: number };
+  worksheet_consistency?: number;
+  deltas?: ScoreDeltas;
 }
 
 interface TeamSummaryResponse {
   team_averages: TeamAverages;
   employees: EmployeeSummary[];
+  company?: CompanyBlock;
+  criteria?: CriteriaEcho;
 }
 
 interface EmployeeDetailResponse {
@@ -131,6 +178,14 @@ interface EmployeeDetailResponse {
     target_hours: number;
     hours_fulfillment: number;
     approved_leaves: number;
+    high_impact_completed?: number;
+    impact_score?: number;
+    avg_cycle_days?: number | null;
+    rework_rate?: number;
+    checklist_depth?: number | null;
+    worksheet_consistency?: number;
+    contribution_share?: number;
+    collaboration?: { comments: number; files: number; meetings: number; total: number };
   };
   task_status_distribution: { name: string; value: number; fill: string }[];
   task_priority_distribution: { name: string; value: number; fill: string }[];
@@ -172,6 +227,24 @@ interface EmployeeDetailResponse {
     growth_areas: string[];
     recommendation: string;
   };
+  project_contributions?: {
+    project_id: string | null;
+    project_name: string;
+    completed: number;
+    total: number;
+    share_pct: number;
+    high_impact: number;
+    role_in_project: string;
+  }[];
+  major_work?: {
+    id: string;
+    title: string;
+    project_name: string;
+    priority: string;
+    due_date: string | null;
+  }[];
+  deltas?: ScoreDeltas;
+  criteria?: CriteriaEcho;
 }
 
 const timelineChartConfig: ChartConfig = {
@@ -237,6 +310,22 @@ const getScoreProgressBg = (score: number) => {
   return "bg-rose-500";
 };
 
+function DeltaBadge({ value, suffix = "" }: { value: number | null | undefined; suffix?: string }) {
+  if (value == null) return null;
+  if (value === 0)
+    return <span className="text-muted-foreground text-[10px] font-medium">• 0{suffix}</span>;
+  const up = value > 0;
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 text-[10px] font-medium ${
+        up ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+      }`}
+    >
+      {up ? "▲" : "▼"} {Math.abs(Math.round(value * 10) / 10)}{suffix}
+    </span>
+  );
+}
+
 const QUARTERS = [
   { value: "Q1", label: "Q1 (Jan - Mar)" },
   { value: "Q2", label: "Q2 (Apr - Jun)" },
@@ -259,13 +348,25 @@ const MONTHS = [
   { value: "12", label: "December" },
 ];
 
+const WEEKS = [
+  { value: "1", label: "Week 1 (1–7)" },
+  { value: "2", label: "Week 2 (8–14)" },
+  { value: "3", label: "Week 3 (15–21)" },
+  { value: "4", label: "Week 4 (22–28)" },
+  { value: "5", label: "Week 5 (29+)" },
+];
+
+type PeriodType = "yearly" | "quarterly" | "monthly" | "weekly";
+type DrillTab = "overview" | "projects" | "tasks" | "attendance" | "worksheet" | "files" | "insights";
+
 export default function Performance() {
   const { user } = useAuth();
 
   // Top-level period filters
-  const [periodType, setPeriodType] = useState<"yearly" | "quarterly" | "monthly">("yearly");
+  const [periodType, setPeriodType] = useState<PeriodType>("yearly");
   const [year, setYear] = useState<number>(2026);
   const [period, setPeriod] = useState<string>("Q1");
+  const [week, setWeek] = useState<string>("1");
 
   // Search & view controls
   const [q, setQ] = useState("");
@@ -275,9 +376,10 @@ export default function Performance() {
 
   // Drilldown modal state
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [drillPeriodType, setDrillPeriodType] = useState<"yearly" | "quarterly" | "monthly">("yearly");
+  const [drillPeriodType, setDrillPeriodType] = useState<PeriodType>("yearly");
   const [drillPeriod, setDrillPeriod] = useState<string>("Q1");
-  const [drillTab, setDrillTab] = useState<"overview" | "tasks" | "attendance" | "worksheet" | "files" | "insights">("overview");
+  const [drillWeek, setDrillWeek] = useState<string>("1");
+  const [drillTab, setDrillTab] = useState<DrillTab>("overview");
   const [previewFile, setPreviewFile] = useState<any>(null);
   const [fileSearch, setFileSearch] = useState("");
 
@@ -286,6 +388,7 @@ export default function Performance() {
     setSelectedUserId(userId);
     setDrillPeriodType(periodType);
     setDrillPeriod(period);
+    setDrillWeek(week);
     setDrillTab("overview");
     setFileSearch("");
   };
@@ -309,83 +412,56 @@ export default function Performance() {
     },
   });
 
-  // 1. Fetch team summary from backend (with local fallback)
-  const { data: teamData, isLoading: teamLoading } = useQuery<TeamSummaryResponse>({
-    queryKey: ["performance", "team-summary", periodType, year, periodType === "yearly" ? "all" : period],
+  // 0. Backend liveness gate — the page never shows synthesized data.
+  // When health fails, queries stay disabled and an explicit error renders.
+  const {
+    data: health,
+    isLoading: healthLoading,
+    error: healthError,
+    refetch: refetchHealth,
+  } = useQuery<{ ok: boolean }>({
+    queryKey: ["performance", "health"],
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch(`${API}/api/performance/health`, { headers: getAuthHeader() });
+      if (!res.ok) throw new Error(`Performance service returned ${res.status}`);
+      return await res.json();
+    },
+  });
+  const backendDown = !!healthError || (health !== undefined && !health?.ok);
+
+  // 1. Fetch team summary from backend (sole source of truth — no mock fallback)
+  const {
+    data: teamData,
+    isLoading: teamLoading,
+    error: teamError,
+    refetch: refetchTeam,
+  } = useQuery<TeamSummaryResponse>({
+    queryKey: ["performance", "team-summary", periodType, year, periodType === "yearly" ? "all" : period, week],
+    enabled: !backendDown,
     queryFn: async () => {
       const pParam = periodType !== "yearly" ? `&period=${period}` : "";
-      try {
-        const headers = getAuthHeader();
-        const res = await fetch(
-          `${API}/api/performance/team-summary?period_type=${periodType}&year=${year}${pParam}`,
-          { headers }
-        );
-        if (res.ok) return await res.json();
-      } catch {}
-
-      // Fallback: mock synthesis
-      const profiles = await apiList<any>("profiles");
-      const tasks = (await apiList<any>("tasks")) || [];
-      const emps: EmployeeSummary[] = (profiles || []).map((p: any, idx: number) => {
-        const myTasks = tasks.filter((t: any) => t.assignee_id === p.user_id);
-        const doneTasks = myTasks.filter((t: any) => t.status === "done").length;
-        const totalTasks = myTasks.length || 8 + (idx % 6);
-        const completed = myTasks.length ? doneTasks : 6 + (idx % 5);
-        const completionRate = Math.round((completed / totalTasks) * 100);
-        const punctuality = Math.min(100, Math.max(70, 95 - (idx % 4) * 6));
-        const hours = 150 + (idx % 20);
-        const target = 160;
-        const fulfillment = Math.round((hours / target) * 100);
-        const score = Math.round((completionRate * 0.4 + 90 * 0.2 + punctuality * 0.25 + fulfillment * 0.15) * 10) / 10;
-        let tier = "Meets Expectations";
-        if (score >= 90) tier = "Outstanding";
-        else if (score >= 75) tier = "Exceeds Expectations";
-        else if (score < 60) tier = "Needs Improvement";
-
-        return {
-          user_id: p.user_id,
-          full_name: p.full_name || "Employee",
-          email: p.email || null,
-          avatar_url: p.avatar_url || null,
-          department: p.department || "Engineering",
-          designation: p.designation || "Staff",
-          emp_no: p.emp_no || `EMP-${p.user_id.slice(-4).toUpperCase()}`,
-          role: "employee",
-          score,
-          tier,
-          tasks_total: totalTasks,
-          tasks_completed: completed,
-          tasks_overdue: idx % 3 === 0 ? 1 : 0,
-          completion_rate: completionRate,
-          on_time_rate: 88 + (idx % 10),
-          present_days: 20,
-          late_days: idx % 3,
-          wfh_days: 2,
-          attendance_rate: 96,
-          punctuality_rate: punctuality,
-          logged_hours: hours,
-          target_hours: target,
-          hours_fulfillment: fulfillment,
-        };
-      });
-
-      return {
-        team_averages: {
-          avg_score: 84.6,
-          avg_completion_rate: 87.5,
-          avg_punctuality_rate: 91.8,
-          total_hours: emps.reduce((acc, e) => acc + e.logged_hours, 0),
-          total_employees: emps.length,
-          period_start: `${year}-01-01`,
-          period_end: `${year}-12-31`,
-        },
-        employees: emps.sort((a, b) => b.score - a.score),
-      };
+      const wParam = periodType === "weekly" ? `&week=${week}` : "";
+      const headers = getAuthHeader();
+      const res = await fetch(
+        `${API}/api/performance/team-summary?period_type=${periodType}&year=${year}${pParam}${wParam}`,
+        { headers }
+      );
+      if (!res.ok) {
+        if (res.status === 403) throw new Error("Access Denied: Admin has not granted you access to HR Performance Analytics.");
+        throw new Error(`Team summary request failed (${res.status})`);
+      }
+      return await res.json();
     },
   });
 
-  // 2. Fetch single employee detail for drilldown modal
-  const { data: empDetail, isLoading: detailLoading } = useQuery<EmployeeDetailResponse>({
+  // 2. Fetch single employee detail for drilldown modal (no mock fallback)
+  const {
+    data: empDetail,
+    isLoading: detailLoading,
+    error: detailError,
+    refetch: refetchDetail,
+  } = useQuery<EmployeeDetailResponse>({
     queryKey: [
       "performance",
       "employee",
@@ -393,117 +469,19 @@ export default function Performance() {
       drillPeriodType,
       year,
       drillPeriodType === "yearly" ? "all" : drillPeriod,
+      drillWeek,
     ],
-    enabled: !!selectedUserId,
+    enabled: !!selectedUserId && !backendDown,
     queryFn: async () => {
       const pParam = drillPeriodType !== "yearly" ? `&period=${drillPeriod}` : "";
-      try {
-        const headers = getAuthHeader();
-        const res = await fetch(
-          `${API}/api/performance/employee/${selectedUserId}?period_type=${drillPeriodType}&year=${year}${pParam}`,
-          { headers }
-        );
-        if (res.ok) return await res.json();
-      } catch {}
-
-      // Fallback detail
-      const current = teamData?.employees.find((e) => e.user_id === selectedUserId);
-      return {
-        profile: {
-          user_id: selectedUserId!,
-          full_name: current?.full_name || "Employee",
-          email: current?.email || "emp@markom.com",
-          avatar_url: current?.avatar_url || null,
-          department: current?.department || "Engineering",
-          designation: current?.designation || "Senior Specialist",
-          emp_no: current?.emp_no || "EMP-001",
-          role: "employee",
-          join_date: "2024-03-15",
-        },
-        score: current?.score || 88.4,
-        tier: current?.tier || "Exceeds Expectations",
-        period: {
-          type: drillPeriodType,
-          year,
-          period: drillPeriod,
-          start_date: `${year}-01-01`,
-          end_date: `${year}-12-31`,
-          working_days: 64,
-        },
-        metrics: {
-          tasks_total: current?.tasks_total || 14,
-          tasks_completed: current?.tasks_completed || 12,
-          tasks_overdue: current?.tasks_overdue || 0,
-          completion_rate: current?.completion_rate || 86,
-          on_time_rate: 92,
-          present_days: 60,
-          late_days: 3,
-          wfh_days: 6,
-          half_days: 1,
-          attendance_rate: 95,
-          punctuality_rate: current?.punctuality_rate || 94,
-          logged_hours: current?.logged_hours || 490,
-          target_hours: current?.target_hours || 512,
-          hours_fulfillment: current?.hours_fulfillment || 96,
-          approved_leaves: 2,
-        },
-        task_status_distribution: [
-          { name: "Done", value: 12, fill: "hsl(142, 70%, 40%)" },
-          { name: "In Progress", value: 2, fill: "hsl(38, 92%, 50%)" },
-          { name: "To Do", value: 1, fill: "hsl(234, 55%, 60%)" },
-          { name: "Blocked", value: 0, fill: "hsl(0, 72%, 51%)" },
-        ],
-        task_priority_distribution: [
-          { name: "Urgent", value: 2, fill: "hsl(0, 72%, 51%)" },
-          { name: "High", value: 5, fill: "hsl(25, 95%, 53%)" },
-          { name: "Medium", value: 6, fill: "hsl(38, 92%, 50%)" },
-          { name: "Low", value: 2, fill: "hsl(142, 70%, 40%)" },
-        ],
-        timeline: [
-          { label: "Jan", period_key: "1", tasks_completed: 4, tasks_created: 4, hours_logged: 164, punctuality_rate: 95 },
-          { label: "Feb", period_key: "2", tasks_completed: 5, tasks_created: 6, hours_logged: 158, punctuality_rate: 92 },
-          { label: "Mar", period_key: "3", tasks_completed: 3, tasks_created: 4, hours_logged: 168, punctuality_rate: 96 },
-        ],
-        recent_tasks: [
-          { id: "1", title: "API Route Security Audit", status: "done", priority: "urgent", due_date: "2026-03-01", project_name: "Core Workplace" },
-          { id: "2", title: "User Quota Storage Middleware", status: "done", priority: "high", due_date: "2026-03-04", project_name: "Core Workplace" },
-          { id: "3", title: "Implement Performance Drilldown UI", status: "in_progress", priority: "high", due_date: "2026-03-10", project_name: "Frontend V2" },
-        ],
-        attendance_log: [
-          { date: "2026-03-08", check_in: "09:25", check_out: "18:15", status: "present", work_minutes: 530, is_late: false },
-          { date: "2026-03-07", check_in: "09:40", check_out: "18:30", status: "present", work_minutes: 530, is_late: false },
-          { date: "2026-03-06", check_in: "10:15", check_out: "19:00", status: "late", work_minutes: 525, is_late: true },
-          { date: "2026-03-05", check_in: "09:10", check_out: "18:00", status: "wfh", work_minutes: 530, is_late: false },
-        ],
-        worksheet_highlights: [
-          {
-            date: "2026-03-08",
-            total_hours: 8.5,
-            entries: [
-              { task_title: "Performance Router API", hours: 5.0, description: "Calculated quarterly & monthly aggregations" },
-              { task_title: "Code Review", hours: 3.5, description: "Reviewed team storage quota endpoints" },
-            ],
-          },
-          {
-            date: "2026-03-07",
-            total_hours: 8.0,
-            entries: [
-              { task_title: "Storage UI Components", hours: 8.0, description: "Built donut chart & top consumer analytics" },
-            ],
-          },
-        ],
-        observations: {
-          strengths: [
-            "High task completion rate (86%+) and consistently delivers urgent deliverables.",
-            "Strong punctuality profile with 94% on-time check-ins.",
-            "Active daily worksheet logs keeping track of deep work hours.",
-          ],
-          growth_areas: [
-            "Ensure backlog items are estimated earlier to avoid end-of-period task crunches.",
-          ],
-          recommendation: "Excellent quarterly trajectory. Candidate for senior lead ownership in upcoming sprint cycles.",
-        },
-      };
+      const wParam = drillPeriodType === "weekly" ? `&week=${drillWeek}` : "";
+      const headers = getAuthHeader();
+      const res = await fetch(
+        `${API}/api/performance/employee/${selectedUserId}?period_type=${drillPeriodType}&year=${year}${pParam}${wParam}`,
+        { headers }
+      );
+      if (!res.ok) throw new Error(`Employee detail request failed (${res.status})`);
+      return await res.json();
     },
   });
 
@@ -543,6 +521,20 @@ export default function Performance() {
 
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < filteredEmployees.length - 1;
+
+  const pageLoading = healthLoading || (teamLoading && !teamData);
+  const pageError: string | null = backendDown
+    ? "The performance service is unreachable. Check that the backend is running and retry."
+    : teamError instanceof Error
+    ? teamError.message
+    : teamError
+    ? "Failed to load performance analytics."
+    : null;
+
+  const retryPage = () => {
+    refetchHealth();
+    refetchTeam();
+  };
 
   const goToPrev = () => {
     if (hasPrev) setSelectedUserId(filteredEmployees[currentIndex - 1].user_id);
@@ -586,6 +578,20 @@ export default function Performance() {
               }`}
             >
               Monthly
+            </button>
+            <button
+              onClick={() => {
+                setPeriodType("weekly");
+                if (!MONTHS.some((m) => m.value === period)) {
+                  setPeriod(String(new Date().getMonth() + 1));
+                }
+                setWeek("1");
+              }}
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                periodType === "weekly" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Weekly
             </button>
           </div>
 
@@ -632,6 +638,35 @@ export default function Performance() {
             </Select>
           )}
 
+          {periodType === "weekly" && (
+            <>
+              <Select value={period} onValueChange={setPeriod}>
+                <SelectTrigger className="h-7 w-[105px] text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MONTHS.map((m) => (
+                    <SelectItem key={m.value} value={m.value}>
+                      {m.label.slice(0, 3)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={week} onValueChange={setWeek}>
+                <SelectTrigger className="h-7 w-[120px] text-[11px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {WEEKS.map((w) => (
+                    <SelectItem key={w.value} value={w.value}>
+                      {w.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          )}
+
           {/* View Mode Toggle */}
           <div className="flex items-center rounded border border-border">
             <button
@@ -652,6 +687,28 @@ export default function Performance() {
         </div>
       }
     >
+      {pageLoading ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="rounded-md border border-border bg-card h-[92px] animate-pulse" />
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-[12px] text-muted-foreground py-8 justify-center">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading performance analytics…
+          </div>
+        </div>
+      ) : pageError ? (
+        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-8 text-center space-y-2">
+          <AlertTriangle className="h-6 w-6 text-destructive mx-auto" />
+          <p className="text-[13px] font-medium text-foreground">Performance data unavailable</p>
+          <p className="text-[11px] text-muted-foreground max-w-md mx-auto">{pageError}</p>
+          <Button size="sm" variant="outline" className="h-7 text-[12px] mt-2" onClick={retryPage}>
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <>
       {/* 1. Team-wide KPI strip */}
       <KpiStrip
         cells={[
@@ -666,6 +723,17 @@ export default function Performance() {
             }
             hint="Weighted composite index"
             icon={Award}
+            delta={
+              teamData?.team_averages?.prev_avg_score != null
+                ? `${teamData.team_averages.avg_score - teamData.team_averages.prev_avg_score >= 0 ? "+" : ""}${Math.round((teamData.team_averages.avg_score - teamData.team_averages.prev_avg_score) * 10) / 10} vs prev`
+                : undefined
+            }
+            deltaTone={
+              teamData?.team_averages?.prev_avg_score != null &&
+              teamData.team_averages.avg_score - teamData.team_averages.prev_avg_score < 0
+                ? "down"
+                : "up"
+            }
             tone={
               (teamData?.team_averages?.avg_score || 0) >= 80
                 ? "success"
@@ -680,6 +748,17 @@ export default function Performance() {
             value={`${teamData?.team_averages?.avg_completion_rate ?? "—"}%`}
             hint="Delivered vs assigned"
             icon={CheckCircle2}
+            delta={
+              teamData?.team_averages?.prev_avg_completion_rate != null
+                ? `${teamData.team_averages.avg_completion_rate - teamData.team_averages.prev_avg_completion_rate >= 0 ? "+" : ""}${Math.round((teamData.team_averages.avg_completion_rate - teamData.team_averages.prev_avg_completion_rate) * 10) / 10}% vs prev`
+                : undefined
+            }
+            deltaTone={
+              teamData?.team_averages?.prev_avg_completion_rate != null &&
+              teamData.team_averages.avg_completion_rate - teamData.team_averages.prev_avg_completion_rate < 0
+                ? "down"
+                : "up"
+            }
             tone={
               (teamData?.team_averages?.avg_completion_rate || 0) >= 80
                 ? "success"
@@ -712,6 +791,92 @@ export default function Performance() {
           />,
         ]}
       />
+
+      {/* 1b. Company Growth (delivery-based proxy) */}
+      {teamData?.company && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[12px] font-medium text-muted-foreground uppercase tracking-wider">
+              Company Growth
+            </h3>
+            {teamData.company.top_contributors.length > 0 && (
+              <p className="text-[11px] text-muted-foreground">
+                Top contributors:{" "}
+                {teamData.company.top_contributors
+                  .map((c) => `${c.full_name} (${c.contribution_share}%)`)
+                  .join(" • ")}
+              </p>
+            )}
+          </div>
+          <KpiStrip
+            cells={[
+              <StatCard
+                key="throughput"
+                label="Delivery Throughput"
+                value={teamData.company.throughput.total_completed}
+                hint={`${teamData.company.on_time_rate}% on-time delivery org-wide`}
+                icon={TrendingUp}
+                tone="success"
+              />,
+              <StatCard
+                key="projects"
+                label="Project Health"
+                value={`${teamData.company.projects.active}/${teamData.company.projects.total}`}
+                hint={`${teamData.company.projects.completed} done • ${teamData.company.projects.overdue} overdue`}
+                icon={Briefcase}
+                tone={teamData.company.projects.overdue > 0 ? "warning" : "info"}
+              />,
+              <StatCard
+                key="absent"
+                label="Absenteeism"
+                value={`${teamData.company.absenteeism_rate}%`}
+                hint={`${teamData.company.avg_hours_fulfillment}% avg hours fulfillment`}
+                icon={UserCheck}
+                tone={teamData.company.absenteeism_rate > 10 ? "warning" : "success"}
+              />,
+              <StatCard
+                key="talent"
+                label="Top Talent"
+                value={teamData.company.tier_histogram["Outstanding"] || 0}
+                hint={`Outstanding • E:${teamData.company.tier_histogram["Exceeds Expectations"] || 0} M:${teamData.company.tier_histogram["Meets Expectations"] || 0} N:${teamData.company.tier_histogram["Needs Improvement"] || 0}`}
+                icon={Award}
+                tone="primary"
+              />,
+            ]}
+          />
+          {teamData.company.throughput.per_sub_period.length > 0 && (
+            <div className="rounded-md border border-border bg-card p-4">
+              <div className="mb-2">
+                <h4 className="text-[13px] font-medium">Delivery Trend</h4>
+                <p className="text-[11px] text-muted-foreground">Tasks completed per sub-period</p>
+              </div>
+              <ChartContainer
+                config={{ completed: { label: "Completed", color: "hsl(142, 70%, 45%)" } }}
+                className="h-[150px] w-full"
+              >
+                <BarChart
+                  data={teamData.company.throughput.per_sub_period}
+                  margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.15} />
+                  <XAxis dataKey="label" tick={{ fontSize: 10 }} interval="preserveStartEnd" />
+                  <YAxis tick={{ fontSize: 10 }} allowDecimals={false} />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Bar dataKey="completed" name="Completed" fill="hsl(142, 70%, 45%)" radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ChartContainer>
+            </div>
+          )}
+          {teamData.criteria?.effective_from && (
+            <p className="text-[10px] text-muted-foreground">
+              Scoring criteria set by admin • effective{" "}
+              {new Date(teamData.criteria.effective_from).toLocaleDateString()} • weights C:
+              {teamData.criteria.weights.completion} / O:{teamData.criteria.weights.on_time} / P:
+              {teamData.criteria.weights.punctuality} / H:{teamData.criteria.weights.hours}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* 2. Search & Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -809,6 +974,7 @@ export default function Performance() {
                       <div className="text-[9px] text-muted-foreground uppercase tracking-wider mt-0.5 font-medium">
                         {emp.tier}
                       </div>
+                      <DeltaBadge value={emp.deltas?.score} />
                     </div>
                   </div>
 
@@ -839,6 +1005,18 @@ export default function Performance() {
                         </span>
                       </div>
                       <Progress value={emp.completion_rate} className="h-1.5" />
+                    </div>
+
+                    {/* Contribution & Impact */}
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted-foreground">
+                        Contribution <span className="font-medium text-foreground">{emp.contribution_share ?? "—"}%</span>
+                      </span>
+                      <span className="text-muted-foreground">
+                        <span className="font-medium text-foreground">{emp.high_impact_completed ?? 0}</span> major
+                        {" • "}
+                        {emp.avg_cycle_days != null ? `${emp.avg_cycle_days}d cycle` : "no cycle data"}
+                      </span>
                     </div>
 
                     {/* Attendance & Hours Pill Matrix */}
@@ -934,6 +1112,7 @@ export default function Performance() {
                           {emp.score.toFixed(1)}
                         </div>
                         <div className="text-[9px] text-muted-foreground mt-0.5">{emp.tier}</div>
+                        <DeltaBadge value={emp.deltas?.score} />
                       </td>
                       <td className="px-4 py-3 min-w-[140px]">
                         <div className="flex items-center justify-between text-[11px] mb-1">
@@ -963,12 +1142,29 @@ export default function Performance() {
             </table>
           </div>
         </div>
-      )}
+       )}
+      </>)}
 
       {/* 4. FULL EMPLOYEE PERFORMANCE DRILLDOWN DIALOG */}
       <Dialog open={!!selectedUserId} onOpenChange={(open) => !open && setSelectedUserId(null)}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto p-0 gap-0 border-border">
-          {empDetail && (
+          {detailLoading && !empDetail ? (
+            <div className="flex items-center justify-center gap-2 text-[12px] text-muted-foreground py-16">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading employee analysis…
+            </div>
+          ) : detailError && !empDetail ? (
+            <div className="p-8 text-center space-y-2">
+              <AlertTriangle className="h-6 w-6 text-destructive mx-auto" />
+              <p className="text-[13px] font-medium text-foreground">Employee detail unavailable</p>
+              <p className="text-[11px] text-muted-foreground">
+                {detailError instanceof Error ? detailError.message : "Failed to load employee detail."}
+              </p>
+              <Button size="sm" variant="outline" className="h-7 text-[12px] mt-2" onClick={() => refetchDetail()}>
+                Retry
+              </Button>
+            </div>
+          ) : (
+            empDetail && (
             <div className="flex flex-col">
               {/* Drilldown Header Banner */}
               <div className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur px-6 py-3.5 flex items-center justify-between gap-4">
@@ -1068,6 +1264,20 @@ export default function Performance() {
                     >
                       Monthly
                     </button>
+                    <button
+                      onClick={() => {
+                        setDrillPeriodType("weekly");
+                        if (!MONTHS.some((m) => m.value === drillPeriod)) {
+                          setDrillPeriod(String(new Date().getMonth() + 1));
+                        }
+                        setDrillWeek("1");
+                      }}
+                      className={`px-2 py-0.5 rounded font-medium ${
+                        drillPeriodType === "weekly" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Weekly
+                    </button>
                   </div>
 
                   {drillPeriodType === "quarterly" && (
@@ -1099,6 +1309,35 @@ export default function Performance() {
                       </SelectContent>
                     </Select>
                   )}
+
+                  {drillPeriodType === "weekly" && (
+                    <>
+                      <Select value={drillPeriod} onValueChange={setDrillPeriod}>
+                        <SelectTrigger className="h-6 w-[80px] text-[11px] bg-background">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {MONTHS.map((m) => (
+                            <SelectItem key={m.value} value={m.value}>
+                              {m.label.slice(0, 3)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select value={drillWeek} onValueChange={setDrillWeek}>
+                        <SelectTrigger className="h-6 w-[72px] text-[11px] bg-background">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {WEEKS.map((w) => (
+                            <SelectItem key={w.value} value={w.value}>
+                              W{w.value}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1125,6 +1364,9 @@ export default function Performance() {
                         } ${getTierColor(empDetail.tier).text} ${getTierColor(empDetail.tier).border}`}
                       >
                         {empDetail.tier}
+                      </div>
+                      <div className="mt-1">
+                        <DeltaBadge value={empDetail.deltas?.score} suffix=" vs prev" />
                       </div>
                     </div>
                   </div>
@@ -1287,10 +1529,13 @@ export default function Performance() {
                 </div>
 
                 {/* Tabbed Drilldown Sections: Tasks, Attendance, Worksheet, AI Insights */}
-                <Tabs value={drillTab} onValueChange={(v: any) => setDrillTab(v)} className="space-y-3">
+                <Tabs value={drillTab} onValueChange={(v) => setDrillTab(v as DrillTab)} className="space-y-3">
                   <TabsList className="h-8 bg-muted/60 p-0.5">
                     <TabsTrigger value="overview" className="h-7 text-[11px] px-3 gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 text-primary" /> AI Insights &amp; Growth
+                    </TabsTrigger>
+                    <TabsTrigger value="projects" className="h-7 text-[11px] px-3 gap-1.5">
+                      <Briefcase className="h-3.5 w-3.5" /> Projects &amp; Major Work
                     </TabsTrigger>
                     <TabsTrigger value="tasks" className="h-7 text-[11px] px-3 gap-1.5">
                       <CheckCircle2 className="h-3.5 w-3.5" /> Tasks ({empDetail.recent_tasks.length})
@@ -1354,8 +1599,103 @@ export default function Performance() {
                     </div>
                   </TabsContent>
 
+                  {/* PROJECTS & MAJOR WORK TAB */}
+                  <TabsContent value="projects" className="mt-0 space-y-3">
+                    <div className="rounded-md border border-border p-4">
+                      <h4 className="text-[13px] font-medium">Project Contributions</h4>
+                      <p className="text-[11px] text-muted-foreground mb-3">
+                        Share of completed work per project in this period
+                      </p>
+                      {(!empDetail.project_contributions || empDetail.project_contributions.length === 0) ? (
+                        <p className="text-[12px] text-muted-foreground py-4 text-center">
+                          No project-scoped tasks in this period
+                        </p>
+                      ) : (
+                        <div className="space-y-3">
+                          {empDetail.project_contributions.map((pc) => (
+                            <div key={pc.project_id || pc.project_name}>
+                              <div className="flex items-center justify-between text-[11px] mb-1">
+                                <span className="font-medium text-foreground">
+                                  {pc.project_name}{" "}
+                                  <span className="text-muted-foreground font-normal">
+                                    • {pc.role_in_project} • {pc.completed}/{pc.total} done
+                                    {pc.high_impact > 0 && ` • ${pc.high_impact} major`}
+                                  </span>
+                                </span>
+                                <span className="font-medium">{pc.share_pct}%</span>
+                              </div>
+                              <Progress value={Math.min(100, pc.share_pct)} className="h-1.5" />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-md border border-border p-4">
+                      <h4 className="text-[13px] font-medium">Major Work Delivered</h4>
+                      <p className="text-[11px] text-muted-foreground mb-3">
+                        Completed high-priority tasks, ordered by impact
+                      </p>
+                      {(!empDetail.major_work || empDetail.major_work.length === 0) ? (
+                        <p className="text-[12px] text-muted-foreground py-4 text-center">
+                          No major (urgent/high) deliveries in this period
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {empDetail.major_work.map((m) => (
+                            <div
+                              key={m.id}
+                              className="text-[11px] flex items-center justify-between gap-3 rounded bg-muted/20 border border-border/50 px-2.5 py-1.5"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-medium text-foreground truncate block">{m.title}</span>
+                                <span className="text-muted-foreground text-[10px]">{m.project_name}</span>
+                              </div>
+                              <span
+                                className={`shrink-0 inline-block px-1.5 py-0.5 rounded text-[9px] uppercase font-semibold ${
+                                  m.priority === "urgent"
+                                    ? "bg-rose-500/10 text-rose-500"
+                                    : "bg-orange-500/10 text-orange-500"
+                                }`}
+                              >
+                                {m.priority}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </TabsContent>
+
                   {/* TASKS TAB */}
-                  <TabsContent value="tasks" className="mt-0">
+                  <TabsContent value="tasks" className="mt-0 space-y-2.5">
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+                      <div className="rounded bg-muted/30 border border-border/40 px-2.5 py-1.5">
+                        <div className="text-muted-foreground">Avg cycle time</div>
+                        <div className="font-medium text-[13px]">
+                          {empDetail.metrics.avg_cycle_days != null ? `${empDetail.metrics.avg_cycle_days}d` : "—"}
+                        </div>
+                      </div>
+                      <div className="rounded bg-muted/30 border border-border/40 px-2.5 py-1.5">
+                        <div className="text-muted-foreground">Rework (blocked)</div>
+                        <div className="font-medium text-[13px]">{empDetail.metrics.rework_rate ?? "—"}%</div>
+                      </div>
+                      <div className="rounded bg-muted/30 border border-border/40 px-2.5 py-1.5">
+                        <div className="text-muted-foreground">Major delivered</div>
+                        <div className="font-medium text-[13px]">
+                          {empDetail.metrics.high_impact_completed ?? 0}
+                          {empDetail.metrics.impact_score != null && (
+                            <span className="text-muted-foreground font-normal"> ({empDetail.metrics.impact_score} pts)</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="rounded bg-muted/30 border border-border/40 px-2.5 py-1.5">
+                        <div className="text-muted-foreground">Checklist depth</div>
+                        <div className="font-medium text-[13px]">
+                          {empDetail.metrics.checklist_depth != null ? `${empDetail.metrics.checklist_depth}%` : "—"}
+                        </div>
+                      </div>
+                    </div>
                     <div className="rounded-md border border-border overflow-hidden">
                       <table className="w-full text-left text-[11px]">
                         <thead className="bg-muted/50 text-[10px] uppercase text-muted-foreground border-b border-border">
@@ -1604,8 +1944,22 @@ export default function Performance() {
                     )}
                   </TabsContent>
                 </Tabs>
+
+                {empDetail.criteria && (
+                  <p className="text-[10px] text-muted-foreground pt-1 border-t border-border/50">
+                    Criteria set by admin
+                    {empDetail.criteria.effective_from &&
+                      ` • effective ${new Date(empDetail.criteria.effective_from).toLocaleDateString()}`}{" "}
+                    • weights C:{empDetail.criteria.weights.completion} / O:
+                    {empDetail.criteria.weights.on_time} / P:{empDetail.criteria.weights.punctuality}{" "}
+                    / H:{empDetail.criteria.weights.hours} • tiers{" "}
+                    {empDetail.criteria.cutoffs.outstanding}/{empDetail.criteria.cutoffs.exceeds}/
+                    {empDetail.criteria.cutoffs.meets}
+                  </p>
+                )}
               </div>
             </div>
+            )
           )}
         </DialogContent>
       </Dialog>

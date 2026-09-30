@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
-import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_COLORS } from "@/hooks/use-workplace";
+import { AlertTriangle, Plus } from "lucide-react";
+import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITIES, PRIORITY_LABELS, PRIORITY_TONE, isOverdue } from "@/hooks/use-workplace";
 import { TaskCard } from "./TaskCard";
 import type { TaskBundle, TaskCallbacks } from "./types";
 
@@ -8,26 +8,102 @@ export function BoardView({
   bundle,
   callbacks,
   activeTaskId,
+  groupBy = "status",
 }: {
   bundle: TaskBundle;
   callbacks: TaskCallbacks;
   activeTaskId?: string | null;
+  groupBy?: "none" | "status" | "priority" | "assignee" | "project";
 }) {
+  const overdueCount = bundle.tasks.filter((t) => isOverdue(t.due_date) && t.status !== "completed").length;
+
+  let columns: { key: string; title: string; color?: string; tasks: any[]; defaultStatus: string }[] = [];
+
+  if (groupBy === "priority") {
+    for (const p of PRIORITIES) {
+      columns.push({
+        key: p,
+        title: PRIORITY_LABELS[p],
+        color: PRIORITY_TONE[p] === "destructive" ? "hsl(var(--destructive))" : PRIORITY_TONE[p] === "warning" ? "hsl(var(--warning))" : "hsl(var(--muted-foreground))",
+        tasks: bundle.tasks.filter((t) => (t.priority || "medium") === p),
+        defaultStatus: "todo",
+      });
+    }
+  } else if (groupBy === "assignee") {
+    const unassignedTasks = bundle.tasks.filter(t => !t.assigned_to && (!t.assignees || t.assignees.length === 0));
+    const allUsers = new Set<string>();
+    bundle.tasks.forEach(t => {
+      if (t.assigned_to) allUsers.add(t.assigned_to);
+      if (Array.isArray(t.assignees)) t.assignees.forEach(a => {
+        const uid = typeof a === "string" ? a : (a as any).user_id;
+        if (uid) allUsers.add(uid);
+      });
+    });
+    
+    if (unassignedTasks.length > 0) {
+      columns.push({ key: "unassigned", title: "Unassigned", tasks: unassignedTasks, defaultStatus: "todo" });
+    }
+    for (const uid of Array.from(allUsers).sort()) {
+      columns.push({
+        key: uid,
+        title: bundle.nameOf(uid),
+        tasks: bundle.tasks.filter(t => t.assigned_to === uid || (Array.isArray(t.assignees) && t.assignees.some(a => (typeof a === "string" ? a : (a as any).user_id) === uid))),
+        defaultStatus: "todo",
+      });
+    }
+  } else if (groupBy === "project") {
+    const noProjectTasks = bundle.tasks.filter(t => !t.project_id);
+    const allProjects = new Set<string>();
+    bundle.tasks.forEach(t => { if (t.project_id) allProjects.add(t.project_id); });
+    
+    if (noProjectTasks.length > 0) {
+      columns.push({ key: "none", title: "No project", tasks: noProjectTasks, defaultStatus: "todo" });
+    }
+    for (const pid of Array.from(allProjects).sort()) {
+      columns.push({
+        key: pid,
+        title: bundle.projectName(pid),
+        tasks: bundle.tasks.filter(t => t.project_id === pid),
+        defaultStatus: "todo",
+      });
+    }
+  } else {
+    // Default to status
+    for (const st of TASK_STATUSES) {
+      columns.push({
+        key: st,
+        title: TASK_STATUS_LABELS[st],
+        color: TASK_STATUS_COLORS[st],
+        tasks: bundle.tasks.filter((t) => t.status === st),
+        defaultStatus: st,
+      });
+    }
+  }
+
   return (
-    <div className="flex gap-3 overflow-x-auto pb-2">
-      {TASK_STATUSES.map((status) => (
-        <Column
-          key={status}
-          status={status}
-          title={TASK_STATUS_LABELS[status]}
-          color={TASK_STATUS_COLORS[status]}
-          count={bundle.tasks.filter((t) => t.status === status).length}
-          tasks={bundle.tasks.filter((t) => t.status === status)}
-          bundle={bundle}
-          callbacks={callbacks}
-          activeTaskId={activeTaskId}
-        />
-      ))}
+    <div className="flex flex-col gap-3">
+      {overdueCount > 0 && (
+        <div className="flex items-center gap-2 rounded-md bg-destructive/10 px-3 py-2 text-[12px] font-medium text-destructive">
+          <AlertTriangle className="h-4 w-4" />
+          {overdueCount} task{overdueCount !== 1 ? "s" : ""} overdue — please review and update due dates.
+        </div>
+      )}
+      <div className="flex gap-3 overflow-x-auto pb-2">
+        {columns.map((col) => (
+          <Column
+            key={col.key}
+            status={col.defaultStatus}
+            title={col.title}
+            color={col.color}
+            count={col.tasks.length}
+            tasks={col.tasks}
+            bundle={bundle}
+            callbacks={callbacks}
+            activeTaskId={activeTaskId}
+            allowAdd={groupBy === "status" || groupBy === "none"}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -41,6 +117,7 @@ function Column({
   bundle,
   callbacks,
   activeTaskId,
+  allowAdd = true,
 }: {
   status: string;
   title: string;
@@ -50,6 +127,7 @@ function Column({
   bundle: TaskBundle;
   callbacks: TaskCallbacks;
   activeTaskId?: string | null;
+  allowAdd?: boolean;
 }) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
@@ -113,7 +191,7 @@ function Column({
               </button>
             </div>
           </div>
-        ) : (
+        ) : allowAdd ? (
           <button
             type="button"
             onClick={() => setAdding(true)}
@@ -121,7 +199,7 @@ function Column({
           >
             <Plus className="h-3.5 w-3.5" /> Add
           </button>
-        )}
+        ) : null}
       </div>
     </div>
   );

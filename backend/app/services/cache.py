@@ -163,7 +163,7 @@ class CacheService:
                 cursor, keys = await client.scan(cursor=cursor, match=pattern, count=100)
                 if keys:
                     await client.delete(*keys)
-                if cursor == 0:
+                if int(cursor) == 0:
                     break
         except Exception as e:
             logger.warning("cache.delete_pattern failed for %s: %s", pattern, e)

@@ -1,150 +1,35 @@
+import contextlib
 import mimetypes
-import os
+import ssl as _ssl
 import uuid
+from datetime import datetime as _dt
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from google.cloud import storage  # noqa
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.hr import CompanySettings
 from app.models.user import Profile
 from app.models.workplace import UserStorageQuota, WorkplaceFile
+from app.schemas.storage import DefaultQuotaPayload, UserQuotaPayload
 from app.services.cache import cache
+from app.utils.storage import FILE_CATEGORIES, LOCAL_FALLBACK, _categorize, _get_gcs_bucket, _prefix
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
 # Dict-driven bucket config — no if/else. Multiple bucket keys map to the same
 # physical GCS bucket; a per-key path prefix keeps namespaces separate.
-BUCKET_MAP: dict[str, str] = {
-    "avatars": settings.gcp_bucket_avatars,
-    "workplace-files": settings.gcp_bucket_files,
-    "workplace_files": settings.gcp_bucket_files,
-    "recordings": settings.gcp_bucket_files,
-}
-
-PREFIX_MAP: dict[str, str] = {
-    "avatars": "avatars",
-    "workplace-files": "files",
-    "workplace_files": "files",
-    "recordings": "recordings",
-}
-
-LOCAL_FALLBACK = Path(__file__).resolve().parents[2] / "uploads"
-
-
-_gcs_client_cache: dict = {}
-
-
-def _get_gcs_bucket(bucket_key: str):
-    bucket_name = BUCKET_MAP.get(bucket_key)
-    if not bucket_name:
-        raise HTTPException(status_code=404, detail=f"Unknown bucket {bucket_key}")
-
-    credentials_path = settings.google_application_credentials or os.getenv(
-        "GOOGLE_APPLICATION_CREDENTIALS", ""
-    )
-    if credentials_path and not Path(credentials_path).is_file():
-        alt_p = Path(__file__).resolve().parents[2] / credentials_path
-        if alt_p.is_file():
-            credentials_path = str(alt_p)
-
-    has_creds = bool(credentials_path and Path(credentials_path).is_file())
-    if not has_creds and "GOOGLE_APPLICATION_CREDENTIALS" in os.environ:
-        # Clean invalid env var so Google Cloud client libraries can use ADC (e.g. on Cloud Run)
-        del os.environ["GOOGLE_APPLICATION_CREDENTIALS"]
-
-    has_project = bool(settings.gcp_project_id)
-    if not has_creds and not has_project and not os.getenv("K_SERVICE"):
-        LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
-        return LOCAL_FALLBACK, bucket_name, "local"
-
-    # Cached client per bucket
-    cache_key = bucket_name
-    if cache_key in _gcs_client_cache:
-        return _gcs_client_cache[cache_key], bucket_name, "gcs"
-    try:
-        from google.cloud import storage
-
-        client_kwargs = {"project": settings.gcp_project_id or None}
-        if has_creds:
-            from google.oauth2 import service_account
-
-            client_kwargs["credentials"] = service_account.Credentials.from_service_account_file(
-                credentials_path
-            )
-        client = storage.Client(**client_kwargs)
-        bucket = client.bucket(bucket_name)
-        _gcs_client_cache[cache_key] = bucket
-        return bucket, bucket_name, "gcs"
-    except Exception as exc:
-        import logging
-
-        logging.warning("GCS client initialization failed: %s. Falling back to local.", exc)
-        LOCAL_FALLBACK.mkdir(parents=True, exist_ok=True)
-        return LOCAL_FALLBACK, bucket_name, "local"
-
-
-def _prefix(bucket_key: str) -> str:
-    return PREFIX_MAP.get(bucket_key, "files")
 
 
 def build_content_proxy_url(bucket: str, path: str) -> str:
     return f"/api/storage/{bucket}/content?path={quote(path, safe='')}"
-
-
-FILE_CATEGORIES: dict[str, set[str]] = {
-    "Documents": {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf", "odt"},
-    "Images": {"png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tiff"},
-    "Videos": {"mp4", "webm", "mkv", "avi", "mov", "wmv", "m4v"},
-    "Audio": {"mp3", "wav", "m4a", "ogg", "aac", "flac"},
-    "Archives": {"zip", "rar", "7z", "tar", "gz", "bz2", "7zip"},
-    "Code & Text": {
-        "js",
-        "ts",
-        "jsx",
-        "tsx",
-        "py",
-        "json",
-        "html",
-        "css",
-        "md",
-        "sql",
-        "sh",
-        "xml",
-    },
-}
-
-
-def _categorize(filename: str, mime: str) -> str:
-    ext = (filename.split(".")[-1] if "." in filename else "").lower()
-    for cat, exts in FILE_CATEGORIES.items():
-        if ext in exts:
-            return cat
-    if "image/" in (mime or ""):
-        return "Images"
-    if "video/" in (mime or ""):
-        return "Videos"
-    if "audio/" in (mime or ""):
-        return "Audio"
-    if "pdf" in (mime or "") or "document" in (mime or "") or "sheet" in (mime or ""):
-        return "Documents"
-    return "Other"
-
-
-class UserQuotaPayload(BaseModel):
-    quota_bytes: int
-    is_unlimited: bool = False
-
-
-class DefaultQuotaPayload(BaseModel):
-    default_quota_mb: int
 
 
 @router.get("/overview")
@@ -430,7 +315,7 @@ async def upload(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
     # Temp store in Redis with TTL 2h — for fast preview/list before DB, auto-expire or removed when done
-    try:
+    with contextlib.suppress(Exception):
         await cache.set(
             f"temp:file:{dest_path}",
             {
@@ -441,8 +326,6 @@ async def upload(
             },
             ttl=7200,
         )
-    except Exception:
-        pass
     return {"path": dest_path, "fullPath": dest_path}
 
 
@@ -460,10 +343,6 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
     prefix = _prefix(bucket)
     full_path = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
     if mode == "gcs":
-        from datetime import timedelta
-
-        from google.cloud import storage  # noqa
-
         blob = backend.blob(full_path)
         try:
             if not blob.exists() and backend.blob(path).exists():
@@ -471,10 +350,8 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
             # expires is seconds from now — must be timedelta, int is treated as absolute timestamp (1970)
             url = blob.generate_signed_url(expiration=timedelta(seconds=expires), method="GET")
             result = {"signedUrl": url, "publicUrl": url}
-            try:
+            with contextlib.suppress(Exception):
                 await cache.set(cache_key, result, ttl=expires)
-            except Exception:
-                pass
             return result
         except Exception as exc:
             proxy_url = build_content_proxy_url(bucket, path)
@@ -484,19 +361,15 @@ async def signed_url(bucket: str, path: str, expires: int = 60, user=Depends(get
                 "fallback": True,
                 "reason": str(exc),
             }
-            try:
+            with contextlib.suppress(Exception):
                 await cache.set(cache_key, result, ttl=60)
-            except Exception:
-                pass
             return result
     else:
         # Local fallback: ensure prefix so DB paths without prefix still resolve (fix for old records)
         normalized = path if path.startswith(prefix + "/") else f"{prefix}/{path}"
         result = {"signedUrl": f"/media/{normalized}", "publicUrl": f"/media/{normalized}"}
-        try:
+        with contextlib.suppress(Exception):
             await cache.set(cache_key, result, ttl=expires)
-        except Exception:
-            pass
         return result
 
 
@@ -687,10 +560,8 @@ async def remove(bucket: str, paths: list[str] = Query(...), user=Depends(get_cu
     backend, _, mode = _get_gcs_bucket(bucket)
     for p in paths:
         if mode == "gcs":
-            try:
+            with contextlib.suppress(Exception):
                 backend.blob(p).delete()
-            except Exception:
-                pass
         else:
             fp = Path(backend) / p
             if fp.exists():
@@ -727,11 +598,9 @@ def store_recording_from_url(src_url: str, room: str) -> dict:
     Returns {path, mode, kind, size}. The caller stores the object path in the
     meeting row; the frontend resolves it to a signed/media URL exactly like
     avatars and files."""
-    import ssl as _ssl
 
     backend, _, mode = _get_gcs_bucket("recordings")
     stamp = int(uuid.uuid4().hex[:8], 16)
-    from datetime import datetime as _dt
 
     safe_room = "".join(c if c.isalnum() or c in "-_" else "_" for c in room) or "meeting"
     dest = f"recordings/{safe_room}-{_dt.now().strftime('%Y%m%d-%H%M%S')}-{stamp}.mp4"

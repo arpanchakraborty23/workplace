@@ -20,7 +20,12 @@ import io
 import logging
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from app.utils.media_watermark import _ffmpeg_exe, _load_font
 
 logger = logging.getLogger("markom")
 
@@ -45,18 +50,6 @@ def find_logo_path() -> Path | None:
     return None
 
 
-def _load_font(size: int):
-    """Best-effort truetype font, falling back to PIL's bitmap default."""
-    from PIL import ImageFont
-
-    for name in ("arial.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans.ttf"):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
-
-
 def apply_image_watermark(image_bytes: bytes) -> bytes:
     """Overlay logo + ``Markom Production`` pill onto PNG/JPEG bytes.
 
@@ -64,8 +57,6 @@ def apply_image_watermark(image_bytes: bytes) -> bytes:
     original bytes are returned so generation still succeeds.
     """
     try:
-        from PIL import Image, ImageDraw
-
         img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
         w, h = img.size
         overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -118,19 +109,6 @@ def apply_image_watermark(image_bytes: bytes) -> bytes:
         return image_bytes
 
 
-def _ffmpeg_exe() -> str | None:
-    """imageio-ffmpeg static binary first, then system ffmpeg on PATH."""
-    try:
-        import imageio_ffmpeg  # type: ignore
-
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and Path(exe).is_file():
-            return exe
-    except Exception:
-        pass
-    return shutil.which("ffmpeg")
-
-
 def synthesize_video_from_image(
     image_bytes: bytes,
     duration_sec: int = 5,
@@ -143,7 +121,6 @@ def synthesize_video_from_image(
     Raises RuntimeError when no ffmpeg encoder is available — callers must
     surface the error instead of substituting a stock/sample clip.
     """
-    from PIL import Image
 
     exe = _ffmpeg_exe()
     if not exe:
@@ -157,8 +134,6 @@ def synthesize_video_from_image(
         (int(poster.size[0] * scale) + 1, int(poster.size[1] * scale) + 1),
         Image.Resampling.LANCZOS,
     )
-
-    import tempfile
 
     total_frames = max(1, duration_sec * fps)
     zoom_from, zoom_to = 1.0, 1.14  # slow cinematic push-in
@@ -210,7 +185,6 @@ def synthesize_video_from_image(
             top = max(0, min(ch - height, top))
             frame = frame.crop((left, top, left + width, top + height))
             # Watermark every frame (cheap: draw text directly, no logo per frame)
-            from PIL import ImageDraw
 
             draw = ImageDraw.Draw(frame)
             font = _load_font(max(18, width // 52))
